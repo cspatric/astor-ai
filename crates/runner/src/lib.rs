@@ -3,5 +3,6 @@
 
 mod error;
 mod paths;
+mod text;
 
 pub use paths::Root;
