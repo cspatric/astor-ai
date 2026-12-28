@@ -1,0 +1,12 @@
+# Decisions
+
+The choices that were hard to make, what was turned down, and what they cost. When one of them changes, a new page says
+so and the old one stays.
+
+1. [Postgres is the queue](0001-postgres-is-the-queue.md)
+2. [One crate knows SQL](0002-one-crate-knows-sql.md)
+3. [A run goes on from what it saved](0003-a-run-goes-on-from-what-it-saved.md)
+4. [Astor writes the prompt itself](0004-astor-writes-the-prompt-itself.md)
+5. [Memory holds only the user's own words](0005-memory-holds-only-the-users-own-words.md)
+6. [The voice takes its place first](0006-the-voice-takes-its-place-first.md)
+7. [Tools run in a container of their own](0007-tools-run-in-a-container-of-their-own.md)
