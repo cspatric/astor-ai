@@ -1,0 +1,153 @@
+name: astor
+
+# Start it with `just up`, or with `docker compose up`, after `just setup` has
+# written the settings, and its own passwords, to .env, and `just models` has
+# downloaded what it listens and speaks with.
+#
+# How the pieces are kept apart:
+#
+#   your page or program ──▶ api ──▶ db ◀── worker ──▶ runner
+#                             │               └──────▶ ollama-bridge ──▶ Ollama, on this computer
+#                             └──▶ speech
+#
+# The API also reaches the runner and Ollama, through the same sockets, and the
+# worker also reaches speech.
+#
+# The runner executes what the model decides. It can reach the internet, to
+# install packages, but has no route to the API or to the database: the other
+# side talks to it through a Unix socket, and not through a network.
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: { max-size: 10m, max-file: "3" }
+
+x-astor: &astor
+  <<: *hardened
+  image: astor
+  build: { context: ., dockerfile: docker/astor.Dockerfile, target: astor }
+  user: "${HOST_UID:?run just setup}:${HOST_GID:?}"
+  environment:
+    DATABASE_URL: postgres://astor:${DB_PASSWORD:?}@db:5432/astor
+    OLLAMA_URL: unix:/run/ollama/ollama.sock
+    RUNNER_URL: unix:/run/runner/runner.sock
+    RUNNER_TOKEN: ${RUNNER_TOKEN:?}
+    SPEECH_URL: http://speech:8080
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
+    TZ: ${TZ:-UTC}
+    LOG_FORMAT: ${LOG_FORMAT:-text}
+    RUST_LOG: ${RUST_LOG:-info}
+  volumes: ["ollama-socket:/run/ollama", "runner-socket:/run/runner"]
+  # Long enough to give a job back in the middle of an answer.
+  stop_grace_period: 30s
+  depends_on:
+    db: { condition: service_healthy }
+    runner: { condition: service_healthy }
+    ollama-bridge: { condition: service_started }
+
+services:
+  # Answers requests, and leaves the work in the queue.
+  api:
+    <<: *astor
+    command: [api]
+    ports: ["127.0.0.1:${PORT:-8780}:8080"]
+    networks: [edge, data]
+
+  # Does the work. As many as needed: docker compose up --scale worker=3
+  worker:
+    <<: *astor
+    command: [worker]
+    networks: [data]
+
+  # The hands of the agent, which touch nothing but the workspace.
+  runner:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: docker/astor.Dockerfile
+      target: runner
+      args: { UID: "${HOST_UID:?}", GID: "${HOST_GID:?}" }
+    init: true
+    environment:
+      LISTEN: unix:/run/runner/runner.sock
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?}
+      WORKSPACE_ROOT: ${WORKSPACE_ROOT:?}
+      TZ: ${TZ:-UTC}
+      LANG: C.UTF-8
+    volumes:
+      - runner-socket:/run/runner
+      - runner-home:/home/agent
+      # The same path inside and outside, so what the agent says matches what you see.
+      - type: bind
+        source: ${WORKSPACE_ROOT:?}
+        target: ${WORKSPACE_ROOT:?}
+        bind: { create_host_path: false }
+    tmpfs: ["/tmp:exec,size=2g"]
+    networks: [outside]
+    pids_limit: 512
+    mem_limit: ${RUNNER_MEMORY:-4g}
+    cpus: ${RUNNER_CPUS:-2}
+
+  # Ollama only listens on this computer's loopback, which containers cannot reach.
+  ollama-bridge:
+    <<: *hardened
+    build: { context: docker, dockerfile: ollama-bridge.Dockerfile }
+    user: "${HOST_UID:?}:${HOST_GID:?}"
+    network_mode: host
+    command: ["TCP:${OLLAMA_ADDRESS:-127.0.0.1:11434}"]
+    volumes: ["ollama-socket:/run/ollama"]
+
+  # Listens and speaks. Its models are only in memory while in use.
+  speech:
+    <<: *hardened
+    build: { context: ., dockerfile: docker/speech.Dockerfile, target: light }
+    user: "${HOST_UID:?}:${HOST_GID:?}"
+    environment:
+      RUST_LOG: ${RUST_LOG:-info,ptts=warn}
+    networks: [data]
+    tmpfs: ["/tmp"]
+    mem_limit: 3g
+    volumes:
+      - type: bind
+        source: ${MODELS:-./models}
+        target: /models
+        read_only: true
+        bind: { create_host_path: false }
+
+  db:
+    <<: *hardened
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: astor
+      POSTGRES_DB: astor
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    volumes: ["db-data:/var/lib/postgresql"]
+    tmpfs: ["/tmp", "/var/run/postgresql:uid=70,gid=70"]
+    networks: [data]
+    shm_size: 128m
+    # Only what the image needs to hand its data folder to the postgres user.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U astor -d astor -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+networks:
+  edge: {}
+  # No way out to the internet for the database and the voice.
+  data: { internal: true }
+  outside: {}
+
+volumes:
+  db-data: {}
+  runner-home: {}
+  # Kept in memory: sockets left over from a crash vanish with the containers.
+  ollama-socket:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${HOST_UID:?},gid=${HOST_GID:?},mode=0700" }
+  runner-socket:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${HOST_UID:?},gid=${HOST_GID:?},mode=0700" }
