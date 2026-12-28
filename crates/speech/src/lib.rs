@@ -9,5 +9,6 @@ pub mod language;
 mod lazy;
 mod listen;
 mod samples;
+mod voice;
 mod wav;
 
