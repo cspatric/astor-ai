@@ -1,0 +1,121 @@
+//! What the model gets to read: the instructions, the tools, and as much of the
+//! thread as fits. When it does not fit, the start gives place to a summary.
+
+use std::sync::Arc;
+
+use super::Work;
+use crate::{
+    domain::{
+        budget::{Budget, size},
+        conversation::{Compaction, Conversation},
+        message::Message,
+        model::Model,
+        notes::system_prompt,
+        prompt::{self, plain_text},
+        run::{Phase, RunEvent},
+        settings::Settings,
+        thread::{NO_SUMMARY, SUMMARIZE, can_start_tail, cut_point, prompt},
+        tools::ToolRegistry,
+    },
+    ports::{Conversations, LanguageModel, ModelError, Request},
+};
+
+const LONGEST_SUMMARY: u32 = 1200;
+/// Low, because the work is mostly code and copying it exactly.
+const TEMPERATURE: f32 = 0.2;
+
+/// All that the next step depends on.
+pub(super) struct Scene {
+    pub conversation: Conversation,
+    /// From the first message to the end of the visible thread.
+    pub thread: Vec<Message>,
+    pub model: Model,
+    pub settings: Settings,
+}
+
+impl Scene {
+    pub fn budget(&self) -> Budget {
+        Budget::new(self.model.context_window, self.settings.summarize_at, self.conversation.effort)
+    }
+
+    pub fn compaction(&self) -> Option<&Compaction> {
+        self.conversation.compaction.as_ref()
+    }
+}
+
+pub struct ContextManager {
+    pub conversations: Arc<dyn Conversations>,
+    pub model: Arc<dyn LanguageModel>,
+    pub tools: Arc<ToolRegistry>,
+}
+
+impl ContextManager {
+    pub(super) fn request(&self, scene: &Scene, compaction: Option<&Compaction>, budget: &Budget) -> Request {
+        let system = system_prompt(&scene.settings.custom_instructions);
+        let tools = self.tools.offered(scene.conversation.mode);
+        let messages = prompt(&scene.thread, compaction);
+        Request {
+            model: scene.model.id.clone(),
+            context_window: scene.model.context_window,
+            max_tokens: budget.answer_tokens(size(&system, &tools, &messages)),
+            system: Some(system),
+            tools,
+            messages,
+            temperature: Some(TEMPERATURE),
+            linger: scene.settings.linger(),
+            ..Request::default()
+        }
+    }
+
+    /// Asks the model to summarize its own thread, all of it or all but the
+    /// latest `keep` tokens. The request extends the prompt it has just read, so
+    /// most of it comes from the cache.
+    pub(super) async fn compact(
+        &self,
+        work: &Work<'_>,
+        scene: &Scene,
+        full: Request,
+        budget: &Budget,
+        keep: Option<u32>,
+    ) -> Result<Option<Compaction>, super::AgentError> {
+        let previous = scene.compaction();
+        let thread = &scene.thread;
+        let covered = previous.and_then(|c| thread.iter().position(|m| m.id == c.upto)).map_or(0, |at| at + 1);
+        let open = &thread[covered..];
+        let cut = if let Some(keep) = keep {
+            let size = |message| prompt(std::slice::from_ref(message), None).iter().map(prompt::Message::length).sum();
+            let sizes: Vec<u32> = open.iter().map(|message| budget.tokens(size(message))).collect();
+            let can_start: Vec<bool> = open.iter().map(can_start_tail).collect();
+            cut_point(&sizes, &can_start, keep)
+        } else {
+            (open.len() > 1).then_some(open.len())
+        };
+        let Some(cut) = cut else { return Ok(None) };
+
+        work.phase(Phase::Compacting);
+        let upto = open[cut - 1].id;
+        let mut messages = prompt(&thread[..covered + cut], previous);
+        messages.push(prompt::Message::user(SUMMARIZE));
+        let request = Request { messages, max_tokens: LONGEST_SUMMARY, ..full };
+        let written = match self.model.complete(request, work.stop.token(), &mut |_| {}).await {
+            // Too long even to summarize: the only way forward is without it.
+            Err(ModelError::ContextOverflow) => String::new(),
+            // Anything else may work next time. A summary is kept for good, so a
+            // passing failure or a click on stop must not leave a bad one behind.
+            done => plain_text(&done?.blocks),
+        };
+        if work.stop.reason().is_some() {
+            return Ok(None);
+        }
+        let summary = if written.is_empty() { NO_SUMMARY.to_owned() } else { written };
+        let compaction = Compaction { upto, summary };
+        self.conversations.set_compaction(scene.conversation.id, &compaction).await?;
+        work.emit(RunEvent::Compacted { compaction: compaction.clone() });
+        Ok(Some(compaction))
+    }
+}
+
+/// Roughly how long the whole prompt is, in characters.
+pub(super) fn length(request: &Request) -> usize {
+    size(request.system.as_deref().unwrap_or_default(), &request.tools, &request.messages)
+}

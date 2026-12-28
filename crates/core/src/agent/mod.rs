@@ -5,28 +5,33 @@
 //! what lets another worker pick up a run where a crash left it, and lets the
 //! user turn a knob while the agent works.
 
-mod calls;
-mod compaction;
+mod context;
+mod executor;
+mod permissions;
 
 use std::{sync::Arc, time::Instant};
 
 use uuid::Uuid;
 
+pub use context::ContextManager;
+pub use executor::ToolExecutor;
+pub use permissions::PermissionManager;
+
+use context::{Scene, length};
+
 use crate::{
     domain::{
         Kind, Problem,
-        budget::{Budget, size},
+        budget::Budget,
         change,
-        conversation::{Compaction, Conversation, Effort},
-        message::{Block, Message, NewMessage},
-        model::Model,
-        notes::system_prompt,
+        conversation::Effort,
+        message::{Block, NewMessage},
         progress::{Progress, Step},
         prompt::{self, Role, StopReason, plain_text},
         run::{Delta, Phase, Run, RunEvent, RunKind, RunStatus},
-        settings::Settings,
         text::shorten,
-        thread, title, tools,
+        title,
+        tools::ToolRegistry,
     },
     ports::{
         Calls, Changes, Completion, Conversations, LanguageModel, Messages, ModelError, Models, Request, Runs,
@@ -35,8 +40,6 @@ use crate::{
     recorder::Recorder,
     stop::{Reason, Stop},
 };
-
-const TEMPERATURE: f32 = 0.2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -70,16 +73,15 @@ impl AgentError {
 }
 
 pub struct AgentRuntime {
-    pub conversations: Arc<dyn Conversations>,
-    pub messages: Arc<dyn Messages>,
-    pub runs: Arc<dyn Runs>,
-    pub calls: Arc<dyn Calls>,
-    pub changes: Arc<dyn Changes>,
-    pub settings: Arc<dyn SettingsStore>,
-    pub signals: Arc<dyn Signals>,
-    pub model: Arc<dyn LanguageModel>,
-    pub models: Arc<dyn Models>,
-    pub workspace: Arc<dyn Workspace>,
+    conversations: Arc<dyn Conversations>,
+    messages: Arc<dyn Messages>,
+    runs: Arc<dyn Runs>,
+    changes: Arc<dyn Changes>,
+    settings: Arc<dyn SettingsStore>,
+    model: Arc<dyn LanguageModel>,
+    models: Arc<dyn Models>,
+    context: ContextManager,
+    executor: ToolExecutor,
 }
 
 /// A run in the hands of this worker.
@@ -110,43 +112,44 @@ impl Work<'_> {
     }
 }
 
-/// All that the next step depends on.
-struct Scene {
-    conversation: Conversation,
-    /// From the first message to the end of the visible thread.
-    thread: Vec<Message>,
-    model: Model,
-    settings: Settings,
-}
-
-impl Scene {
-    fn budget(&self) -> Budget {
-        Budget::new(self.model.context_window, self.settings.summarize_at, self.conversation.effort)
-    }
-
-    fn request(&self, compaction: Option<&Compaction>, budget: &Budget) -> Request {
-        let system = system_prompt(&self.settings.custom_instructions);
-        let tools = tools::offered(self.conversation.mode);
-        let messages = thread::prompt(&self.thread, compaction);
-        Request {
-            model: self.model.id.clone(),
-            context_window: self.model.context_window,
-            max_tokens: budget.answer_tokens(size(&system, &tools, &messages)),
-            system: Some(system),
-            tools,
-            messages,
-            temperature: Some(TEMPERATURE),
-            linger: self.settings.linger(),
-            ..Request::default()
+impl AgentRuntime {
+    pub fn new<S>(
+        store: &Arc<S>,
+        signals: Arc<dyn Signals>,
+        model: Arc<dyn LanguageModel>,
+        models: Arc<dyn Models>,
+        workspace: Arc<dyn Workspace>,
+        tools: Arc<ToolRegistry>,
+    ) -> Self
+    where
+        S: Conversations + Messages + Runs + Calls + Changes + SettingsStore + 'static,
+    {
+        let permissions = PermissionManager {
+            conversations: store.clone(),
+            calls: store.clone(),
+            signals,
+            workspace: workspace.clone(),
+        };
+        Self {
+            conversations: store.clone(),
+            messages: store.clone(),
+            runs: store.clone(),
+            changes: store.clone(),
+            settings: store.clone(),
+            context: ContextManager { conversations: store.clone(), model: model.clone(), tools: tools.clone() },
+            executor: ToolExecutor {
+                tools,
+                permissions,
+                conversations: store.clone(),
+                calls: store.clone(),
+                changes: store.clone(),
+                workspace,
+            },
+            model,
+            models,
         }
     }
-}
 
-fn length(request: &Request) -> usize {
-    size(request.system.as_deref().unwrap_or_default(), &request.tools, &request.messages)
-}
-
-impl AgentRuntime {
     /// Works on a run until it ends or is told to stop.
     pub async fn work(&self, work: &Work<'_>) -> Result<RunStatus, AgentError> {
         match work.run.kind {
@@ -193,6 +196,38 @@ impl AgentRuntime {
         Ok(Scene { conversation, thread, model, settings })
     }
 
+    /// Does what the last message asked for, and saves the results as one
+    /// message. Tells whether the turn ends here.
+    async fn act(
+        &self,
+        work: &Work<'_>,
+        scene: &Scene,
+        progress: Progress,
+        budget: &Budget,
+    ) -> Result<bool, AgentError> {
+        let mut results = Vec::new();
+        let ended = self.executor.answer(work, &scene.conversation, progress, budget, &mut results).await;
+        // However it ended, what was done has to be known. When others go on
+        // with the run, they find it in the record of the calls.
+        let others_go_on = work.stop.is_out_of_hands() || matches!(ended, Err(AgentError::Store(_)));
+        if !results.is_empty() && !others_go_on {
+            self.save(work, NewMessage::from_user(scene.conversation.active_leaf_id, results)).await?;
+        }
+        ended
+    }
+
+    /// Summarizes because the user asked.
+    async fn compact_now(&self, work: &Work<'_>) -> Result<RunStatus, AgentError> {
+        let scene = self.scene(work.run.conversation_id).await?;
+        let budget = scene.budget();
+        let request = self.context.request(&scene, scene.compaction(), &budget);
+        let done = self.context.compact(work, &scene, request, &budget, None).await?;
+        if let Some(status) = work.stopped()? {
+            return Ok(status);
+        }
+        done.map(|_| RunStatus::Completed).ok_or(AgentError::NothingToSummarize)
+    }
+
     async fn save(&self, work: &Work<'_>, message: NewMessage) -> StoreResult<()> {
         let message = self.runs.append(work.ticket, message).await?;
         work.emit(RunEvent::Message { message: Box::new(message) });
@@ -230,19 +265,19 @@ impl AgentRuntime {
     /// One message, summarizing the thread first if it has grown too long.
     async fn write(&self, work: &Work<'_>, scene: &Scene, budget: &mut Budget) -> Result<Completion, AgentError> {
         let keep = budget.prompt_limit() / 2;
-        let request = scene.request(scene.conversation.compaction.as_ref(), budget);
+        let request = self.context.request(scene, scene.compaction(), budget);
         let too_long = budget.tokens(length(&request)) > budget.prompt_limit();
         let request = if too_long {
-            match self.compact(work, scene, request.clone(), budget, Some(keep)).await? {
-                Some(compaction) => scene.request(Some(&compaction), budget),
+            match self.context.compact(work, scene, request.clone(), budget, Some(keep)).await? {
+                Some(compaction) => self.context.request(scene, Some(&compaction), budget),
                 None => request,
             }
         } else {
             match self.complete(work, request.clone(), budget).await {
                 // The size was only an estimate. The server has the last word.
                 Err(ModelError::ContextOverflow) => {
-                    match self.compact(work, scene, request, budget, Some(keep)).await? {
-                        Some(compaction) => scene.request(Some(&compaction), budget),
+                    match self.context.compact(work, scene, request, budget, Some(keep)).await? {
+                        Some(compaction) => self.context.request(scene, Some(&compaction), budget),
                         None if work.stop.reason().is_some() => return Ok(Completion::cancelled()),
                         None => return Err(ModelError::ContextOverflow.into()),
                     }
@@ -284,7 +319,7 @@ impl AgentRuntime {
     pub async fn warm_up(&self, conversation: Uuid, stop: &Stop) -> Result<(), AgentError> {
         let scene = self.scene(conversation).await?;
         let budget = scene.budget();
-        let request = scene.request(scene.conversation.compaction.as_ref(), &budget);
+        let request = self.context.request(&scene, scene.compaction(), &budget);
         if budget.tokens(length(&request)) < budget.prompt_limit() {
             self.model.complete(Request { max_tokens: 1, ..request }, stop.token(), &mut |_| {}).await?;
         }
@@ -300,7 +335,7 @@ impl AgentRuntime {
         }
         // At the end of the very prompt that the model has just read, which
         // costs almost nothing.
-        let mut request = scene.request(scene.conversation.compaction.as_ref(), &scene.budget());
+        let mut request = self.context.request(&scene, scene.compaction(), &scene.budget());
         request.messages.push(prompt::Message::user(title::REQUEST));
         let request = Request { max_tokens: 32, urgency: Urgency::Background, ..request };
         let written = self.model.complete(request, stop.token(), &mut |_| {}).await?;

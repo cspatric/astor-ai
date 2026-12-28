@@ -7,7 +7,10 @@ use anyhow::Context as _;
 use astor_core::{
     agent::AgentRuntime,
     conversations::ConversationService,
-    domain::memory::{Lexicon, Sieve},
+    domain::{
+        memory::{Lexicon, Sieve},
+        tools::ToolRegistry,
+    },
     jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::TurnQueue,
     memory::{Learner, MemoryEngine},
@@ -30,6 +33,7 @@ pub struct Parts {
     /// The same models, one answer at a time.
     model: Arc<TurnQueue>,
     runner: Arc<Runner>,
+    tools: Arc<ToolRegistry>,
     lexicons: Arc<[Lexicon]>,
     sieve: Arc<Sieve>,
     speech: Option<Speech>,
@@ -65,6 +69,7 @@ impl Parts {
             model: Arc::new(TurnQueue::new(ollama.clone(), ollama.clone())),
             ollama,
             runner: Arc::new(runner),
+            tools: Arc::new(ToolRegistry::builtin()),
             sieve: Arc::new(Sieve::new(&lexicons)),
             lexicons: lexicons.into(),
             speech,
@@ -98,18 +103,14 @@ impl Parts {
 
     /// A worker with a handler for every kind of job.
     pub async fn worker(&self, name: String, timing: Timing) -> StoreResult<Arc<Worker>> {
-        let agent = Arc::new(AgentRuntime {
-            conversations: self.store.clone(),
-            messages: self.store.clone(),
-            runs: self.store.clone(),
-            calls: self.store.clone(),
-            changes: self.store.clone(),
-            settings: self.store.clone(),
-            signals: self.signals.clone(),
-            model: self.model.clone(),
-            models: self.ollama.clone(),
-            workspace: self.runner.clone(),
-        });
+        let agent = Arc::new(AgentRuntime::new(
+            &self.store,
+            self.signals.clone(),
+            self.model.clone(),
+            self.ollama.clone(),
+            self.runner.clone(),
+            self.tools.clone(),
+        ));
         let learner = Learner {
             conversations: self.store.clone(),
             memories: self.store.clone(),
