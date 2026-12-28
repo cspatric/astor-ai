@@ -1,0 +1,349 @@
+# API
+
+Everything that Astor does can be asked for through this API. The addresses below start at `http://localhost:8780`,
+unless you chose another port.
+
+- [Basics](#basics)
+- [Conversations](#conversations)
+- [Messages and answers](#messages-and-answers)
+- [Following an answer](#following-an-answer)
+- [Giving permission](#giving-permission)
+- [Changes to files](#changes-to-files)
+- [Memories](#memories)
+- [Models, folders, and settings](#models-folders-and-settings)
+- [Speech](#speech)
+- [The Messages API](#the-messages-api)
+- [Knowing what is going on](#knowing-what-is-going-on)
+- [Errors](#errors)
+
+## Basics
+
+Requests and answers are JSON. Ids are UUIDs, and dates are in UTC, such as `2026-01-31T12:00:00Z`. A request can be up
+to 32 MB. Every answer has an `x-request-id`, which is also in the log.
+
+There is no login, because the API only listens on your own computer. It has two other locks, against websites that you
+may have open: it only answers to the names in `ALLOWED_HOSTS`, and it refuses requests that come from the pages of any
+other address.
+
+## Conversations
+
+| | | |
+|---|---|---|
+| `GET` | `/v1/conversations` | Lists them, 50 at a time. `query` searches titles and messages, and `offset` skips some |
+| `POST` | `/v1/conversations` | Starts one. Answers `201` |
+| `GET` | `/v1/conversations/{id}` | One of them, with all its messages |
+| `PATCH` | `/v1/conversations/{id}` | Changes what you send, and nothing else |
+| `DELETE` | `/v1/conversations/{id}` | Deletes it, and stops what it was doing. Answers `204` |
+| `GET` | `/v1/conversations/{id}/export` | The conversation as Markdown |
+
+In the list, each one has `id`, `title`, `workspace`, `pinned`, `updated_at`, `running`, and `snippet`, the text around
+what `query` found.
+
+These are the choices of a conversation. When you start one, what you leave out comes from the settings:
+
+| | |
+|---|---|
+| `model` | The id of a [model](#models-folders-and-settings) |
+| `workspace` | The folder where the agent works, inside the one that you allowed |
+| `mode` | How much it may do without asking: `plan` only looks, `ask` asks before every edit and command, `accept_edits` asks before commands and before edits to what other programs run by themselves, such as `.vscode` and `.husky`, and `auto` only asks when a call may be a quote from a file |
+| `effort` | How hard it works: `low`, `medium`, `high`, or `max` |
+
+`PATCH` takes the same ones, and also `title`, `pinned`, and `active_leaf_id`. During an answer, `workspace` and
+`active_leaf_id` are refused with `conversation_busy`. The answer to `GET` adds to all of that:
+
+| | |
+|---|---|
+| `messages` | Every message, in every branch |
+| `active_leaf_id` | The last message of the branch in view |
+| `run_id` | The answer in progress, if there is one |
+| `last_status`, `last_error` | How the last answer ended |
+| `compaction` | The summary that stands in for the start of the conversation: `upto`, the last message that it covers, and `summary` |
+| `preview_token` | See [previews](#changes-to-files) |
+
+### Branches
+
+Messages are a tree. Each has a `parent_id`, and the branch in view goes from `active_leaf_id` up to the start. Editing
+a message is sending another one with the same `parent_id`, so the old one is still there. To go back to it, change
+`active_leaf_id`.
+
+### Messages
+
+```json
+{
+  "id": "01994c1e-…",
+  "parent_id": "01994c1d-…",
+  "run_id": "01994c1d-…",
+  "role": "assistant",
+  "content": [
+    { "type": "text", "text": "The total is rounded twice. Let me see where." },
+    { "type": "tool_use", "id": "call_…", "name": "search_files", "input": { "pattern": "round\\(" } }
+  ],
+  "model": "qwen3-coder:30b",
+  "stop_reason": "tool_use",
+  "input_tokens": 5120,
+  "cached_tokens": 4990,
+  "output_tokens": 48,
+  "duration_ms": 2900,
+  "created_at": "2026-01-31T12:00:00Z"
+}
+```
+
+| Block | What it has |
+|---|---|
+| `text` | `text` |
+| `attachment` | `name` and `text` of a file that came with the message |
+| `tool_use` | `id`, `name`, and `input` of something the model wants done. With a `defect`, it is not trusted as it is: `cut_off` and `unreadable` calls are refused, and a `quoted` one, which may be only an example, always needs permission to change anything |
+| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, and `denied` |
+| `review` | `changes`, a diff that the agent gives back to the model for it to check its own work |
+
+The model has these tools: `read_file`, `list_directory`, `find_files`, `search_files`, `edit_file`, `write_file`,
+`delete_file`, and `run_command`.
+
+## Messages and answers
+
+| | | |
+|---|---|---|
+| `POST` | `/v1/conversations/{id}/messages` | Sends a message |
+| `POST` | `/v1/conversations/{id}/runs` | Answers the message in `from_message_id` again, in another branch. With `{}`, answers the last one, if nobody has |
+| `POST` | `/v1/conversations/{id}/compact` | Summarizes the conversation now, to free room in the context |
+| `POST` | `/v1/conversations/{id}/warm-up` | Loads the model, so that the next answer starts sooner |
+| `POST` | `/v1/runs/{id}/cancel` | Stops an answer. What it already wrote stays |
+
+All of them answer `202` at once, and the work happens in the background. The first three give a `run_id` to
+[follow](#following-an-answer), and the first one also the `message` as it was saved. A conversation does one thing at a
+time: during an answer, those three are refused with `conversation_busy`, and a warm-up does nothing.
+
+A message can have:
+
+| | |
+|---|---|
+| `content` | A list of `{"type": "text", "text"}` and `{"type": "attachment", "name", "text"}` |
+| `parent_id` | The message that it follows. Leave it out for the end of the branch in view, or send `null` for the start |
+| `spoken` | `true` when it was said out loud, so that the answer is good to hear |
+| `pasted` | The pieces of the text that came from the clipboard, exactly as they were. Nothing in them is taken as something that the user said about themselves |
+
+## Following an answer
+
+`GET /v1/runs/{id}/events` is a stream of [server-sent events][sse]. It starts from the beginning, however late you
+arrive, and stays open until the answer ends.
+
+```
+id: 12
+data: {"type":"status","phase":"writing"}
+
+id: 13
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The total is "}}
+```
+
+If the connection drops, go on from the last `id` that you saw, with the header `last-event-id`, as browsers do by
+themselves, or with `?after=13`. The events of an answer are kept for 10 minutes after it ends, and deleted within the
+hour that follows, since its messages have everything. When there is nothing left to send, the answer is `204`.
+
+| Event | What it has |
+|---|---|
+| `status` | `phase`: `queued`, `loading_model`, `reading_prompt`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
+| `message_start` | `model`. A message begins |
+| `content_block_start` | `index` and `content_block` |
+| `content_block_delta` | `index` and `delta`: a `text_delta` with `text`, or an `input_json_delta` with `partial_json` |
+| `content_block_stop` | `index` |
+| `message` | `message`, finished and saved. It takes the place of what was streamed for it |
+| `approval_requested` | `tool_use_id`, `path`, and `preview`. See [below](#giving-permission) |
+| `approval_resolved` | `tool_use_id`. Somebody answered, or nobody has to any more |
+| `tool_start` | `tool_use_id` |
+| `tool_output` | `tool_use_id` and `data`: what a command is printing |
+| `tool_result` | `result`, a `tool_result` block |
+| `compacted` | `compaction` |
+| `mode` | `mode`. The user chose to stop being asked about edits |
+| `done` | `status` and `error`. It is always the last one |
+
+An answer ends as `completed`, `failed`, `cancelled`, or `interrupted`. The last one means that Astor stopped in the
+middle of it. Either way, everything up to that point is saved, and it can be [answered again](#messages-and-answers).
+
+[sse]: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
+
+## Giving permission
+
+An answer that needs permission waits after `approval_requested`, for as long as it takes. When the model wants to
+change a file, `preview` is the [diff](#changes-to-files) of what would change, and `path` is the file. It may not be
+the file that the model named, if that one is a link.
+
+```bash
+curl -X POST http://localhost:8780/v1/runs/$run/approvals/$tool_use_id \
+  -H 'content-type: application/json' -d '{"decision": "allow"}'
+```
+
+It answers `204`, or `409` when somebody decided before or the answer has ended.
+
+| `decision` | |
+|---|---|
+| `allow` | Do it |
+| `allow_always` | Do it, and stop asking in this conversation: about edits, which changes the mode to `accept_edits`, or about this exact command |
+| `deny` | Do not. The model reads your `feedback` and tries something else. Without any, the answer ends here |
+
+Permission is only for what was shown. If the file changes while the request waits, nothing is written, and the model is
+told to look at it again.
+
+## Changes to files
+
+| | | |
+|---|---|---|
+| `GET` | `/v1/conversations/{id}/changes` | What the agent changed in a conversation, in order |
+| `GET` | `/v1/changes/{id}` | One change, with its `diff` |
+| `POST` | `/v1/changes/{id}/revert` | Undoes it. Refused with `file_changed_since` if that would erase something newer |
+| `GET` | `/preview/{preview_token}/{path}` | A file of the folder as a page, isolated from everything else |
+
+A change has `id`, `path`, `kind` (`create`, `update`, or `delete`), `added`, `removed`, `created_at`, and
+`reverted_at`. What commands did to files is not here: only the edits of the agent.
+
+```json
+{
+  "hunks": [
+    {
+      "lines": [
+        { "tag": "ctx", "old": 11, "new": 11, "text": "def total(items):" },
+        { "tag": "del", "old": 12, "new": null, "text": "    return round(sum(items))" },
+        { "tag": "add", "old": null, "new": 12, "text": "    return sum(items)" }
+      ]
+    }
+  ],
+  "added": 1,
+  "removed": 1,
+  "truncated": false,
+  "binary": false
+}
+```
+
+## Memories
+
+| | | |
+|---|---|---|
+| `GET` | `/v1/memories` | All that Astor knows about the user |
+| `POST` | `/v1/memories` | Adds one, from `text` and `kind`. Answers `201` |
+| `PATCH` | `/v1/memories/{id}` | Corrects its `text` or its `kind` |
+| `DELETE` | `/v1/memories/{id}` | Forgets it, for good. Answers `204` |
+| `DELETE` | `/v1/memories` | Forgets everything |
+
+| | |
+|---|---|
+| `kind` | `identity`, `preference`, `work`, `project`, `setup`, `plan`, or `other` |
+| `text` | What is known, in the user's own words, in up to 200 characters |
+| `origin` | `told` when the user asked for it, and `learned` when Astor picked it up from what they said |
+| `evidence` | The sentence that it came from, when it says more |
+| `conversation_id` | Where it was said |
+| `replaced` | What was known until then |
+
+There is room for 200. Passwords and keys are refused.
+
+## Models, folders, and settings
+
+| | | |
+|---|---|---|
+| `GET` | `/v1/models` | The models in Ollama that can work with code and tools |
+| `POST` | `/v1/models/unload` | Takes the one in `model` out of memory, and the voice with it. Answers `204` |
+| `GET` | `/v1/workspaces` | The folders inside `path`, or inside the one that you allowed: `path`, `parent`, and `folders`, each with `name`, `path`, and `is_project` |
+| `GET` | `/v1/workspaces/files` | Up to 12 files of a `workspace` that match `query` |
+| `GET` | `/v1/settings` | |
+| `PUT` | `/v1/settings` | Replaces them all: what is left out goes back to its default |
+
+A model has `id`, `label`, `parameters`, `quantization`, `size_bytes`, and three sizes of its context: the one in use
+(`context_window`), its own (`default_context_window`), and the largest that it takes (`max_context_window`). Each token
+of context needs about `context_bytes_per_token` of memory.
+
+| Setting | Default | |
+|---|---|---|
+| `user_name` | | What to call the user in exported conversations |
+| `custom_instructions` | | Up to 4000 characters that every answer takes into account |
+| `default_model` | | For new conversations. Without one, the first there is |
+| `default_mode` | `ask` | |
+| `default_effort` | `medium` | |
+| `context_windows` | `{}` | Tokens of context by model id, from 4096 up |
+| `summarize_at` | `65` | How much of the context a conversation may fill before its start is summarized, from 40 to 80% |
+| `learn_about_me` | `true` | Pick up what the user says about themselves. When it is off, "Remember that…" is not kept either, and new conversations are not told what is known |
+| `voice` | | Who reads the answers. Without one, the first there is |
+| `send_after_dictation` | `false` | For whoever records the user: send a dictated message as soon as it is understood |
+
+## Speech
+
+| | | |
+|---|---|---|
+| `POST` | `/v1/audio/transcriptions` | The `text` of a recording: a form with a `file`, in WAV, mono, 16 bits, 16 kHz |
+| `POST` | `/v1/audio/speech` | Reads `input` out loud, up to 2000 characters |
+| `GET` | `/v1/audio/voices` | The voices, from the best to the lightest |
+| `GET` | `/v1/audio/listen` | A WebSocket for a spoken conversation |
+
+Speech comes as it is made, in raw samples of 16 bits at 24 kHz, mono. It is in the `voice` that you ask for, or else in
+the one from the settings. When that voice cannot speak, for lack of room in the graphics card, another one takes its
+place, and the header `voice` of the answer says which.
+
+A voice has `id`, `name`, `about`, and `lifelike`, for the ones that breathe.
+
+Send `/v1/audio/listen` the microphone in binary messages, with samples like the ones above but at 16 kHz, and it
+answers in JSON:
+
+| | |
+|---|---|
+| `{"type": "ready"}` | You can speak |
+| `{"type": "speech_start"}` | Somebody is speaking. It is time to be quiet, if you were reading something out loud |
+| `{"type": "partial", "text"}` | What was understood so far, which may still change |
+| `{"type": "final", "text"}` | They are done. Empty when it was only noise |
+
+## The Messages API
+
+`POST /v1/messages` speaks the format of [Anthropic's Messages API][messages], so that tools made for it can use your
+local models. It keeps nothing, and has nothing to do with the conversations above.
+
+It takes `model`, `messages`, `max_tokens`, `system`, `tools`, `temperature`, `top_p`, `stop_sequences`, and `stream`,
+with content blocks of `text`, `tool_use`, and `tool_result`. The last message has to be from the user. Images are
+refused, the other fields are ignored, and `stop_sequence` is always `null` in the answer. In `usage`,
+`cache_read_input_tokens` is how much of the prompt had already been read.
+
+[messages]: https://docs.anthropic.com/en/api/messages
+
+## Knowing what is going on
+
+`GET /v1/events` is another stream of server-sent events, for a page to know when to refresh what it shows:
+
+| | |
+|---|---|
+| `{"type": "conversation", "id"}` | Something changed in it |
+| `{"type": "memories"}` | Something changed in what is known about the user |
+| `{"type": "all"}` | Something may have been missed: refresh everything |
+
+| | |
+|---|---|
+| `GET /v1/status` | Whether each part works (`ollama`, `runner`, `database`, `speech`, `worker`), the models that are `loaded`, and the `memory_available` in this computer, in bytes |
+| `GET /health/live` | `200` while the process works |
+| `GET /health/ready` | `200` when it can answer requests, and `503` when it cannot reach the database |
+| `GET /metrics` | The queue, for Prometheus: `astor_jobs` by `state`, and `astor_oldest_job_seconds` |
+
+## Errors
+
+```json
+{
+  "type": "error",
+  "error": {
+    "type": "request_too_large",
+    "code": "message_too_long",
+    "message": "The message has about 61200 tokens and this model takes up to 20100. Send less text, or ask to have the file read a part at a time.",
+    "params": { "tokens": 61200, "max": 20100 }
+  }
+}
+```
+
+The `code` never changes, and `params` has the values in the sentence, so a page can say it in any language. The `error`
+of an answer that failed looks the same, without `type`.
+
+| Status | `type` | `code` |
+|---|---|---|
+| 400 | `invalid_request_error` | `invalid_request`, `message_empty`, `conversation_empty`, `not_a_request`, `title_empty`, `workspace_refused`, `workspace_gone`, `instructions_too_long`, `summary_out_of_range`, `context_too_small`, `memory_empty`, `memory_too_long`, `memory_is_secret`, `audio_invalid` |
+| 403 | `permission_error` | `origin_refused` |
+| 404 | `not_found_error` | `not_found`, `conversation_not_found`, `message_not_found`, `run_not_found`, `approval_not_found`, `change_not_found`, `memory_not_found`, `file_not_found`, `model_missing`, `no_model` |
+| 405 | `invalid_request_error` | `invalid_request` |
+| 409 | `conflict_error` | `conversation_busy`, `run_over`, `already_decided`, `already_reverted`, `file_changed_since`, `memory_known`, `too_many_memories` |
+| 413 | `request_too_large` | `invalid_request`, `message_too_long`, `context_overflow`, `file_too_large` |
+| 500 | `api_error` | `internal` |
+| 502 | `api_error` | `model_failed`, `answer_incomplete`, `speech_failed` |
+| 503 | `overloaded_error` | `model_unreachable`, `model_busy`, `runner_unreachable`, `speech_unreachable`, `database_unavailable` |
+
+An answer can also fail with `stuck`, when the model keeps repeating itself, with `too_many_steps`, or with
+`nothing_to_summarize`, when a conversation is too short to be summarized.
