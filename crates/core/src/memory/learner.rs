@@ -170,7 +170,8 @@ impl Learner {
         format: Value,
         stop: &Stop,
     ) -> Result<Option<T>, AgentError> {
-        let question = ask_for(model, system, question, format);
+        let linger = self.settings.load().await?.linger();
+        let question = Request { linger, ..ask_for(model, system, question, format) };
         let written = self.model.complete(question, stop.token(), &mut |_| {}).await?;
         if written.stop_reason == StopReason::Cancelled {
             return Err(ModelError::Preempted.into());

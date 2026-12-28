@@ -1,6 +1,6 @@
 //! What the user can adjust, and the limits of each choice.
 
-use std::{collections::BTreeMap, ops::RangeInclusive};
+use std::{collections::BTreeMap, ops::RangeInclusive, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,9 @@ pub struct Settings {
     pub send_after_dictation: bool,
     /// Who reads the answers. Empty for the first voice there is.
     pub voice: String,
+    /// Minutes without use after which the model and the voice leave the memory
+    /// and the graphics card.
+    pub release_after: u32,
     /// Keep what the user tells about themselves, for the next conversations.
     pub learn_about_me: bool,
 }
@@ -44,6 +47,7 @@ impl Default for Settings {
             summarize_at: 65,
             send_after_dictation: false,
             voice: String::new(),
+            release_after: 1,
             learn_about_me: true,
         }
     }
@@ -54,6 +58,14 @@ impl Settings {
 
     /// How much of the window may fill up before the summary.
     pub const SUMMARIZE_AT: RangeInclusive<u32> = 40..=80;
+
+    /// Up to a working day.
+    pub const RELEASE_AFTER: RangeInclusive<u32> = 1..=480;
+
+    /// How long what was used stays ready for the next time.
+    pub fn linger(&self) -> Duration {
+        Duration::from_mins(self.release_after.into())
+    }
 
     /// The model with the window that the user chose for it.
     pub fn apply_to(&self, model: Model) -> Model {
@@ -70,6 +82,11 @@ impl Settings {
             let (min, max) = (*Self::SUMMARIZE_AT.start(), *Self::SUMMARIZE_AT.end());
             let message = format!("The automatic summary must happen between {min}% and {max}% of the context.");
             return Err(Problem::invalid("summary_out_of_range", message).with("min", min).with("max", max));
+        }
+        if !Self::RELEASE_AFTER.contains(&self.release_after) {
+            let (min, max) = (*Self::RELEASE_AFTER.start(), *Self::RELEASE_AFTER.end());
+            let message = format!("The memory can be released after {min} to {max} minutes without use.");
+            return Err(Problem::invalid("release_out_of_range", message).with("min", min).with("max", max));
         }
         if self.context_windows.values().any(|window| *window < Model::SMALLEST_CONTEXT) {
             let message = format!("The context needs at least {} tokens.", Model::SMALLEST_CONTEXT);
@@ -93,6 +110,7 @@ mod tests {
         assert_eq!(code(|_| {}), None);
         assert_eq!(code(|s| s.custom_instructions = "x".repeat(4001)).as_deref(), Some("instructions_too_long"));
         assert_eq!(code(|s| s.summarize_at = 90).as_deref(), Some("summary_out_of_range"));
+        assert_eq!(code(|s| s.release_after = 0).as_deref(), Some("release_out_of_range"));
         let tiny = |s: &mut Settings| s.context_windows = [("m".to_owned(), 10)].into();
         assert_eq!(code(tiny).as_deref(), Some("context_too_small"));
     }

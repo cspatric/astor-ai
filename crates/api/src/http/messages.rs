@@ -119,6 +119,7 @@ pub async fn create(State(app): State<Arc<App>>, Json(body): Json<Body>) -> ApiR
         temperature: body.temperature,
         top_p: body.top_p,
         stop: body.stop_sequences,
+        linger: settings.linger(),
         ..Request::default()
     };
     // A long answer must not hold the shutdown.

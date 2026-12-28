@@ -547,3 +547,38 @@ async fn warming_up_reads_the_same_start_as_the_first_answer() {
     let saved = app.get(&chat).await;
     assert_eq!(saved["messages"].as_array().unwrap().len(), 2, "warming up leaves nothing behind");
 }
+
+#[tokio::test]
+async fn getting_ready_stops_when_nobody_wants_it_any_more() {
+    let app = TestApp::new().await;
+    let chat = app.conversation("ask").await;
+    for unload in [false, true] {
+        app.model.forget();
+        app.model.will_reply([Reply::text(&"a very long wait ".repeat(200)).slow(), Reply::text("Hello.")]);
+        app.send("POST", &format!("{chat}/warm-up"), Value::Null).await;
+        eventually(async || (app.model.turns().len() == 1).then_some(())).await;
+        let (method, path, body) = if unload {
+            ("POST", "/v1/models/unload".to_owned(), json!({ "model": "coder:latest" }))
+        } else {
+            ("DELETE", format!("{chat}/warm-up"), Value::Null)
+        };
+        let asked = std::time::Instant::now();
+        assert_eq!(app.send(method, &path, body).await.0, 204);
+        // The model does one thing at a time, so this has to wait for the other.
+        app.exchange(&chat, "Hi.").await;
+        assert!(asked.elapsed() < std::time::Duration::from_secs(5), "it went on for {:?}", asked.elapsed());
+    }
+}
+
+#[tokio::test]
+async fn the_model_leaves_the_memory_when_the_user_wants() {
+    let app = TestApp::new().await;
+    let chat = app.conversation("ask").await;
+    app.exchange(&chat, "Hi.").await;
+    assert_eq!(*app.model.linger.lock().unwrap(), Some(60));
+    let mut settings = app.get("/v1/settings").await;
+    settings["release_after"] = json!(5);
+    assert_eq!(app.send("PUT", "/v1/settings", settings).await.0, 200);
+    app.exchange(&chat, "And now?").await;
+    assert_eq!(*app.model.linger.lock().unwrap(), Some(300));
+}

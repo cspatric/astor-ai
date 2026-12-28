@@ -392,7 +392,7 @@ async fn the_voice_gets_its_place_on_the_card_before_the_model() {
     let app = TestApp::with(Setup { speech: Some(&address), ..Setup::default() }).await;
     let chat = app.conversation("ask").await;
     app.exchange(&chat, "Hi.").await;
-    assert!(request.await.unwrap().starts_with("POST /place "));
+    assert!(request.await.unwrap().starts_with("POST /place?linger=60 "));
     // With the model in, nobody asks again: this address does not answer any more.
     app.model.will_reply([Reply::text("Still here.")]);
     app.exchange(&chat, "Are you there?").await;

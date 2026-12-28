@@ -136,6 +136,7 @@ impl Scene {
             tools,
             messages,
             temperature: Some(TEMPERATURE),
+            linger: self.settings.linger(),
             ..Request::default()
         }
     }

@@ -57,15 +57,16 @@ impl Speech {
         &self,
         text: &str,
         voice: &str,
+        linger: Duration,
     ) -> Result<(Option<HeaderValue>, impl Stream<Item = reqwest::Result<Bytes>> + use<>), Problem> {
-        let request = self.0.post("/speech").json(&json!({ "input": text, "voice": voice }));
+        let request = self.0.post("/speech").query(&lasting(linger)).json(&json!({ "input": text, "voice": voice }));
         let response = succeeded(request.send().await.map_err(lost)?).await?;
         Ok((response.headers().get(VOICE).cloned(), response.bytes_stream()))
     }
 
     /// Gets the voice its place on the graphics card.
-    pub async fn take_place(&self) -> Result<(), Problem> {
-        let request = self.0.post("/place").timeout(Duration::from_secs(20));
+    pub async fn take_place(&self, linger: Duration) -> Result<(), Problem> {
+        let request = self.0.post("/place").query(&lasting(linger)).timeout(Duration::from_secs(20));
         succeeded(request.send().await.map_err(lost)?).await.map(drop)
     }
 
@@ -76,9 +77,21 @@ impl Speech {
     }
 
     /// Opens a conversation by voice, with the headers of the page that asked.
-    pub async fn listen(&self, headers: HeaderMap, voice: &str) -> Result<Response, Problem> {
-        self.0.get("/listen").query(&[("voice", voice)]).headers(headers).send().await.map_err(lost)
+    pub async fn listen(&self, headers: HeaderMap, voice: &str, linger: Duration) -> Result<Response, Problem> {
+        self.0
+            .get("/listen")
+            .query(&[("voice", voice)])
+            .query(&lasting(linger))
+            .headers(headers)
+            .send()
+            .await
+            .map_err(lost)
     }
+}
+
+/// How many seconds everything stays in memory without being used.
+fn lasting(linger: Duration) -> [(&'static str, u64); 1] {
+    [("linger", linger.as_secs())]
 }
 
 pub fn not_audio() -> Problem {

@@ -1,6 +1,13 @@
 //! What the rest of the application can ask from this service.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use anyhow::Context as _;
 use axum::{
@@ -33,8 +40,9 @@ use crate::{
 /// About 17 minutes of audio.
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const LONGEST_TEXT: usize = 2000;
-/// How long the models stay in memory after the last use.
-const IDLE: Duration = Duration::from_mins(10);
+/// Seconds that the models stay in memory after the last use, until somebody
+/// says otherwise.
+const LINGER: u64 = 60;
 /// The header that tells whose voice an answer is in.
 const VOICE: &str = "voice";
 
@@ -42,6 +50,7 @@ pub struct Speech {
     ears: Lazy<Ears>,
     voices: Voices,
     language: Arc<dyn Language>,
+    linger: AtomicU64,
 }
 
 impl Speech {
@@ -50,15 +59,21 @@ impl Speech {
         anyhow::ensure!(Ears::are_in(&folder), "missing files in {}", folder.display());
         let voices = Voices::open(&models.join("voices"), language.clone())?;
         let code = language.code();
-        Ok(Self { ears: Lazy::new(move || Ears::open(&folder, code, threads)), voices, language })
+        Ok(Self {
+            ears: Lazy::new(move || Ears::open(&folder, code, threads)),
+            voices,
+            language,
+            linger: LINGER.into(),
+        })
     }
 
     /// Gives the memory back to the models that write code, when nobody is talking.
     pub async fn rest(self: Arc<Self>) {
-        let mut minute = time::interval(Duration::from_mins(1));
+        let mut now_and_then = time::interval(Duration::from_secs(5));
         loop {
-            minute.tick().await;
-            self.clone().let_go(IDLE).await;
+            now_and_then.tick().await;
+            let linger = Duration::from_secs(self.linger.load(Ordering::Relaxed));
+            self.clone().let_go(linger).await;
         }
     }
 
@@ -82,6 +97,7 @@ pub fn router(speech: Arc<Speech>) -> Router {
         .route("/listen", get(listen))
         .route("/place", post(place))
         .route("/rest", post(rest))
+        .layer(middleware::from_fn_with_state(speech.clone(), settle))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(no_pages))
         .with_state(speech)
@@ -92,6 +108,19 @@ pub fn router(speech: Arc<Speech>) -> Router {
 async fn no_pages(request: Request, next: Next) -> Response {
     if request.headers().contains_key(header::ORIGIN) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+#[derive(Deserialize)]
+struct Lasting {
+    /// Seconds in memory after the last use, from now on.
+    linger: Option<u64>,
+}
+
+async fn settle(State(speech): Shared, Query(lasting): Query<Lasting>, request: Request, next: Next) -> Response {
+    if let Some(linger) = lasting.linger {
+        speech.linger.store(linger, Ordering::Relaxed);
     }
     next.run(request).await
 }
@@ -303,7 +332,7 @@ mod tests {
     /// The status and the body, or how the connection broke.
     async fn post(path: &str, body: impl Into<Vec<u8>>) -> (u16, std::io::Result<String>) {
         let ears = Lazy::new(|| anyhow::bail!("there are no models"));
-        let speech = Speech { ears, voices: Voices::stub(Script), language: Arc::new(English) };
+        let speech = Speech { ears, voices: Voices::stub(Script), language: Arc::new(English), linger: LINGER.into() };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}{path}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router(Arc::new(speech))).await });
@@ -325,7 +354,7 @@ mod tests {
     #[tokio::test]
     async fn web_pages_are_turned_away() {
         let ears = Lazy::new(|| anyhow::bail!("there are no models"));
-        let speech = Speech { ears, voices: Voices::stub(Script), language: Arc::new(English) };
+        let speech = Speech { ears, voices: Voices::stub(Script), language: Arc::new(English), linger: LINGER.into() };
         let routes = router(Arc::new(speech));
         let ask = async |method: &str, path: &str, origin: Option<&str>| {
             let mut request = Request::builder().method(method).uri(path);

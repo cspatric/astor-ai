@@ -70,6 +70,8 @@ pub struct Model {
     prompts: Mutex<Vec<String>>,
     /// The context size of the latest request.
     pub context: Mutex<u64>,
+    /// How long that request wants the model to stay, in seconds.
+    pub linger: Mutex<Option<u64>>,
     /// What goes wrong with the next summary.
     pub summary: Mutex<Option<Summary>>,
     /// Names of the models in memory, as `/api/ps` reports them.
@@ -143,6 +145,7 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     let prompt = body["prompt"].as_str().unwrap_or_default().to_owned();
     assert_eq!(body["raw"], true);
     *model.context.lock().unwrap() = body["options"]["num_ctx"].as_u64().unwrap();
+    *model.linger.lock().unwrap() = body["keep_alive"].as_u64();
     let about_the_user = prompt.contains(PICK) || prompt.contains(COMPARE);
     let reply = if about_the_user {
         assert!(body["format"].is_object());

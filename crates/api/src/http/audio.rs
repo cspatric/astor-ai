@@ -49,11 +49,9 @@ pub struct Speak {
 
 /// Text to speech: 16-bit samples at 24 kHz, sent as they are made.
 pub async fn speak(State(app): Shared, Json(body): Json<Speak>) -> ApiResult<Response> {
-    let voice = match body.voice {
-        Some(voice) => voice,
-        None => app.settings.load().await?.voice,
-    };
-    let (speaker, sound) = service(&app)?.speak(&body.input, &voice).await?;
+    let settings = app.settings.load().await?;
+    let voice = body.voice.as_ref().unwrap_or(&settings.voice);
+    let (speaker, sound) = service(&app)?.speak(&body.input, voice, settings.linger()).await?;
     let mut response = ([(header::CONTENT_TYPE, "audio/pcm")], Body::from_stream(sound)).into_response();
     if let Some(speaker) = speaker {
         response.headers_mut().insert(speech::VOICE, speaker);
@@ -64,9 +62,9 @@ pub async fn speak(State(app): Shared, Json(body): Json<Speak>) -> ApiResult<Res
 /// A conversation: the microphone goes one way, and what was understood comes
 /// back. The two ends speak WebSocket to each other, and this only connects them.
 pub async fn listen(State(app): Shared, mut request: Request) -> ApiResult<Response> {
-    let voice = app.settings.load().await?.voice;
+    let settings = app.settings.load().await?;
     let asked = [header::CONNECTION, header::UPGRADE, header::SEC_WEBSOCKET_KEY, header::SEC_WEBSOCKET_VERSION];
-    let answer = service(&app)?.listen(only(request.headers(), &asked), &voice).await?;
+    let answer = service(&app)?.listen(only(request.headers(), &asked), &settings.voice, settings.linger()).await?;
     if answer.status() != StatusCode::SWITCHING_PROTOCOLS {
         return Err(Problem::invalid("invalid_request", "This address only speaks WebSocket.").into());
     }

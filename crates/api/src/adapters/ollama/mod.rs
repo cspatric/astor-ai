@@ -71,6 +71,9 @@ struct Generate<'a> {
     shift: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     format: Option<&'a Value>,
+    /// Seconds in memory after this. Without it, Ollama uses its own idea.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    keep_alive: Option<u64>,
     options: Options<'a>,
 }
 
@@ -194,7 +197,8 @@ impl Ollama {
             for other in loaded {
                 self.unload(&other.name).await?;
             }
-            if let Some(Err(problem)) = OptionFuture::from(self.voice.as_ref().map(Speech::take_place)).await {
+            let place = self.voice.as_ref().map(|voice| voice.take_place(request.linger));
+            if let Some(Err(problem)) = OptionFuture::from(place).await {
                 tracing::warn!("the voice gets no place on the graphics card: {problem}");
             }
         }
@@ -209,6 +213,7 @@ impl Ollama {
             truncate: false,
             shift: false,
             format: request.format.as_ref(),
+            keep_alive: Some(request.linger.as_secs()).filter(|seconds| *seconds > 0),
             options: Options {
                 num_ctx: request.context_window,
                 num_predict: request.max_tokens,

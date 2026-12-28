@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use crate::domain::{
     Kind, Problem,
@@ -80,6 +80,9 @@ pub struct Request {
     /// A JSON schema that the answer must follow.
     pub format: Option<serde_json::Value>,
     pub urgency: Urgency,
+    /// How long the model stays in memory after this, for the next request. When
+    /// it is zero, whoever serves the models decides.
+    pub linger: Duration,
 }
 
 /// The answer as it is being written.

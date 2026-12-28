@@ -107,6 +107,7 @@ The model has these tools: `read_file`, `list_directory`, `find_files`, `search_
 | `POST` | `/v1/conversations/{id}/runs` | Answers the message in `from_message_id` again, in another branch. With `{}`, answers the last one, if nobody has |
 | `POST` | `/v1/conversations/{id}/compact` | Summarizes the conversation now, to free room in the context |
 | `POST` | `/v1/conversations/{id}/warm-up` | Loads the model, so that the next answer starts sooner |
+| `DELETE` | `/v1/conversations/{id}/warm-up` | Stops doing so, when no answer is wanted after all. Answers `204` |
 | `POST` | `/v1/runs/{id}/cancel` | Stops an answer. What it already wrote stays |
 
 All of them answer `202` at once, and the work happens in the background. The first three give a `run_id` to
@@ -259,6 +260,7 @@ of context needs about `context_bytes_per_token` of memory.
 | `context_windows` | `{}` | Tokens of context by model id, from 4096 up |
 | `summarize_at` | `65` | How much of the context a conversation may fill before its start is summarized, from 40 to 80% |
 | `learn_about_me` | `true` | Pick up what the user says about themselves. When it is off, "Remember that…" is not kept either, and new conversations are not told what is known |
+| `release_after` | `1` | Minutes without use after which the model and the voice leave the memory and the graphics card, up to 480 |
 | `voice` | | Who reads the answers. Without one, the first there is |
 | `send_after_dictation` | `false` | For whoever records the user: send a dictated message as soon as it is understood |
 
