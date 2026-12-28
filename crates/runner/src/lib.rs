@@ -4,5 +4,6 @@
 mod error;
 mod paths;
 mod text;
+mod tools;
 
 pub use paths::Root;
