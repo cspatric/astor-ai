@@ -1,39 +1,53 @@
 #!/usr/bin/env bash
-# Makes a lifelike voice from a recording.
-# usage: scripts/add-voice ID NAME RECORDING TEXT
+# Makes a lifelike voice from a recording, for each engine installed.
+# usage: scripts/add-voice ID NAME LOCALE RECORDING TEXT
 #
-# The best recording is a WAV of 5 to 15 seconds, without noise or music, of
-# somebody who agreed to it. TEXT is what it says, word for word.
+# LOCALE is the language and the country, as in en-GB. The best recording is a
+# WAV of 5 to 15 seconds, without noise or music, of somebody who agreed to it.
+# TEXT is what it says, word for word.
 set -euo pipefail
 
-[ $# = 4 ] || { sed -n '3s/^# //p' "$0" >&2; exit 2; }
-id=$1 name=$2 recording=$(realpath --canonicalize-existing "$3") text=$4
+[ $# = 5 ] || { sed -n '3s/^# //p' "$0" >&2; exit 2; }
+id=$1 name=$2 locale=$3 recording=$(realpath --canonicalize-existing "$4") text=$5
 cd "$(dirname "$0")/.."
 models=$(sed -n 's/^MODELS=//p' .env)
-folder=${models:-./models}/voices/qwen
+voices=${models:-./models}/voices
 [[ $id =~ ^[a-z0-9-]+$ ]] || { echo "the id can have a-z, 0-9, and -" >&2; exit 1; }
-[ -f "$folder/codec.gguf" ] || { echo "first run: just models --lifelike" >&2; exit 1; }
+[[ $locale =~ ^[a-z]{2,3}-[A-Z]{2}$ ]] || { echo "the locale is like en-GB" >&2; exit 1; }
 [ "$(head -c 4 "$recording")" = RIFF ] || { echo "$recording is not a WAV file" >&2; exit 1; }
 
 work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
-cp "$recording" "$work/$id.wav"
-if ! docker compose -f compose.yaml -f compose.gpu.yaml run --build --rm --no-deps --volume "$work:/voice" \
-  --env LD_LIBRARY_PATH=/opt/qwen --entrypoint /opt/qwen/qwen-codec speech --device CPU \
-  --model /models/voices/qwen/codec.gguf --talker /models/voices/qwen/talker.gguf -i "/voice/$id.wav" &> "$work/log"; then
-  tail -n 20 "$work/log" >&2
-  exit 1
-fi
 
-printf '%s\n' "$text" > "$folder/$id.txt"
-mv "$work/$id.rvq" "$work/$id.spk" "$folder/"
-python3 - "$folder/voices.json" "$id" "$name" <<'PYTHON'
+# Writes the recording in the codes of an engine: ENGINE CODEC PARTS OPTIONS...
+imitate() {
+  local engine=$1 codec=$2 parts=$3 part
+  shift 3
+  [ -f "$voices/$engine/codec.gguf" ] || return 0
+  cp "$recording" "$work/$id.wav"
+  if ! docker compose -f compose.yaml -f compose.gpu.yaml run --build --rm --no-deps --volume "$work:/voice" \
+    --env LD_LIBRARY_PATH=/opt/lifelike --entrypoint "/opt/lifelike/$codec" speech --device CPU \
+    --model "/models/voices/$engine/codec.gguf" "$@" -i "/voice/$id.wav" &> "$work/log"; then
+    tail -n 20 "$work/log" >&2
+    exit 1
+  fi
+  for part in $parts; do mv "$work/$id.$part" "$voices/$engine/"; done
+  printf '%s\n' "$text" > "$voices/$engine/$id.txt"
+  python3 - "$voices/$engine/voices.json" "$id" "$name" "$locale" <<'PYTHON'
 import json, pathlib, sys
 
-path, id, name = pathlib.Path(sys.argv[1]), *sys.argv[2:]
+path, id, name, locale = pathlib.Path(sys.argv[1]), *sys.argv[2:]
 kit = json.loads(path.read_text())
-kit["voices"] = [voice for voice in kit["voices"] if voice["id"] != id] + [{"id": id, "name": name}]
+kit["voices"] = [voice for voice in kit["voices"] if voice["id"] != id] + [{"id": id, "name": name, "locale": locale}]
 path.write_text(json.dumps(kit, indent=2, ensure_ascii=False) + "\n")
 PYTHON
+  echo "$name has the id $engine/$id."
+  made=yes
+}
+
+made=
+imitate omnivoice omnivoice-codec "rvq"
+imitate qwen qwen-codec "rvq spk" --talker /models/voices/qwen/talker.gguf
+[ "$made" ] || { echo "first run: just models --lifelike" >&2; exit 1; }
 # The service reads the list of voices when it starts.
-echo "$name has the id qwen/$id. To hear it, run: docker compose restart speech"
+echo "To hear it, run: docker compose restart speech"

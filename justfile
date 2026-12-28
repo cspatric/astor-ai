@@ -14,7 +14,7 @@ default:
 setup FOLDER:
     @scripts/setup "$1"
 
-# Download what Astor listens and speaks with. --lifelike for the voices that need a graphics card
+# Download what Astor listens and speaks with. --lifelike and --omnivoice for the voices that need a graphics card
 models *OPTIONS:
     @scripts/models "$@"
 
@@ -34,7 +34,7 @@ logs *SERVICES:
     {{compose}} logs --follow --tail 100 "$@"
 
 # Make a lifelike voice from a recording of somebody who agreed to it
-voice ID NAME RECORDING TEXT:
+voice ID NAME LOCALE RECORDING TEXT:
     @scripts/add-voice "$@"
 
 # Start a Postgres for the tests, kept in memory

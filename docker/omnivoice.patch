@@ -1,0 +1,68 @@
+diff --git a/tools/tts-server.cpp b/tools/tts-server.cpp
+index cf903d0..88fb7f1 100644
+--- a/tools/tts-server.cpp
++++ b/tools/tts-server.cpp
+@@ -54,6 +54,8 @@ static void print_usage(const char * prog) {
+             "  --host <ip>             Listen address (default: 127.0.0.1)\n"
+             "  --port <n>              Listen port (default: 8080)\n"
+             "  --lang <str>            Language label when a request omits one (default 'None')\n"
++            "  --steps <n>             Refinement passes: fewer are faster (default 32)\n"
++            "  --temperature <x>       Variety of the intonation (default 0)\n"
+             "  --no-fa                 Disable flash attention\n"
+             "  --clamp-fp16            Clamp hidden states to FP16 range\n",
+             prog);
+@@ -74,6 +76,8 @@ int main(int argc, char ** argv) {
+     server_config cfg;
+     bool          use_fa     = true;
+     bool          clamp_fp16 = false;
++    int           steps       = 32;
++    float         temperature = 0.0f;
+ 
+     for (int i = 1; i < argc; i++) {
+         const char * arg = argv[i];
+@@ -89,6 +93,10 @@ int main(int argc, char ** argv) {
+             cfg.port = std::atoi(argv[++i]);
+         } else if (!std::strcmp(arg, "--lang") && i + 1 < argc) {
+             lang = argv[++i];
++        } else if (!std::strcmp(arg, "--steps") && i + 1 < argc) {
++            steps = std::atoi(argv[++i]);
++        } else if (!std::strcmp(arg, "--temperature") && i + 1 < argc) {
++            temperature = (float) std::atof(argv[++i]);
+         } else if (!std::strcmp(arg, "--no-fa")) {
+             use_fa = false;
+         } else if (!std::strcmp(arg, "--clamp-fp16")) {
+@@ -209,7 +217,7 @@ int main(int argc, char ** argv) {
+     // granularity, the same path either way. A named voice injects its
+     // pre-encoded reference ; an unknown name is rejected instead of
+     // silently falling back to voice design.
+-    be.synthesize = [ov, &lang](const tts_request & req, const tts_sink & sink, std::string & err) -> int {
++    be.synthesize = [ov, &lang, steps, temperature](const tts_request & req, const tts_sink & sink, std::string & err) -> int {
+         struct ov_tts_params p;
+         ov_tts_default_params(&p);
+         p.text = req.input.c_str();
+@@ -247,15 +255,19 @@ int main(int argc, char ** argv) {
+         // the MaskGIT sampler for reproducible output.
+         p.mg_seed = (req.seed < 0) ? (uint64_t) std::random_device{}() : (uint64_t) req.seed;
+ 
+-        // Trampoline : the C ABI on_chunk forwards to the C++ sink.
+-        const tts_sink * sink_ptr = &sink;
+-        p.on_chunk                = [](const float * s, int ns, void * u) -> bool {
+-            return (*static_cast<const tts_sink *>(u))(s, ns);
+-        };
+-        p.on_chunk_user_data = (void *) sink_ptr;
++        p.mg_num_step          = steps;
++        p.mg_class_temperature = temperature;
++
++        // Whole and as it was made: the streaming path removes the silences,
++        // and with them the pauses and the breaths.
++        p.chunk_duration_sec = 0.0f;
++        p.postproc           = false;
+ 
+         struct ov_audio out = {};
+         enum ov_status  rc  = ov_synthesize(ov, &p, &out);
++        if (rc == OV_STATUS_OK) {
++            sink(out.samples, out.n_samples);
++        }
+         ov_audio_free(&out);
+         if (rc != OV_STATUS_OK) {
+             err = ov_last_error();

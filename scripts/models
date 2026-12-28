@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # Downloads the models that listen and speak. Every file is pinned and checked.
-# usage: scripts/models [--lifelike] [FOLDER]
+# usage: scripts/models [--lifelike] [--omnivoice] [FOLDER]
 #
 # With --lifelike, also gets the voices that breathe, which need a graphics card.
+# With --omnivoice, the ones with the best intonation, for the same card. Their
+# license, CC BY-NC 4.0, does not allow commercial use.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 # Where the settings say, unless they say nothing.
-folder=$(sed -n 's/^MODELS=//p' "$here/.env" 2> /dev/null || true) lifelike=
+folder=$(sed -n 's/^MODELS=//p' "$here/.env" 2> /dev/null || true) lifelike= omnivoice=
 folder=${folder:-models}
 [[ $folder = /* ]] || folder=$here/$folder
 for argument; do
   case $argument in
     --lifelike) lifelike=yes ;;
+    --omnivoice) omnivoice=yes ;;
     -*) sed -n '3s/^# //p' "$0" >&2; exit 2 ;;
     *) folder=$argument ;;
   esac
@@ -58,6 +61,15 @@ speaker easton LMDIYE0Oa377Qh6Z 45c582673cb20edb04ddcca2b5a8865ddfb0a82599efadb2
 speaker maeve 6PWnV0Nq4wu7RVBT 56494ee67d533ad227ff0dfd0b1c13ff5aa91f1ad6e596e66c2986ba3005e844
 cp "$here/voices/phonon/voices.json" "$folder/voices/phonon/"
 
+# Copies the recordings that an engine imitates, and the list of them. Leaves
+# what is there alone, as it may have voices of your own by now.
+imitate() {
+  local file
+  for file in "$here/voices/$1"/*; do
+    [ -e "$folder/voices/$1/${file##*/}" ] || cp "$file" "$folder/voices/$1/"
+  done
+}
+
 # Speaks on the graphics card, as a person would.
 if [ "$lifelike" ]; then
   qwen=Serveurperso/Qwen3-TTS-GGUF/resolve/b7ee2e8c7459c3bea99da23e3d178125a7d1713c
@@ -65,9 +77,14 @@ if [ "$lifelike" ]; then
     ea393ebaf2167ea23ce9fc18b093822851358a950d7075cd47ab4f6ce23e887d $qwen/qwen-talker-1.7b-base-Q4_K_M.gguf
   fetch voices/qwen/codec.gguf \
     1883beeed99348fc35e23dd225e9082f93f6f8c109330a33d935baa8acdbfd94 $qwen/qwen-tokenizer-12hz-Q8_0.gguf
-  # Without touching the list, which may have voices of your own by now.
-  for file in "$here"/voices/qwen/*; do
-    [ -e "$folder/voices/qwen/${file##*/}" ] || cp "$file" "$folder/voices/qwen/"
-  done
+  imitate qwen
+fi
+if [ "$omnivoice" ]; then
+  omni=Serveurperso/OmniVoice-GGUF/resolve/017094167b5c9ed565a5076ac9b3b93c5ecf5c73
+  fetch voices/omnivoice/talker.gguf \
+    2882d887921798aea13d45236556bdf8012842ab6f8cd2690943eead6289f298 $omni/omnivoice-base-Q8_0.gguf
+  fetch voices/omnivoice/codec.gguf \
+    c2179e4cf528b19fea22a5be94c34c083877bb5fc28ac0245d2b4299a262dcec $omni/omnivoice-tokenizer-BF16.gguf
+  imitate omnivoice
 fi
 echo "Everything is in $folder."
