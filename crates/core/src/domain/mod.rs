@@ -5,6 +5,7 @@
 #[macro_use]
 mod words;
 
+pub mod budget;
 pub mod change;
 pub mod conversation;
 pub mod diff;
@@ -12,14 +13,17 @@ pub mod effort;
 pub mod memory;
 pub mod message;
 pub mod model;
+pub mod notes;
 pub mod output;
 pub mod problem;
 pub mod prompt;
 pub mod run;
 pub mod settings;
 pub mod text;
+pub mod thread;
 pub mod title;
 pub mod tools;
+pub mod transcript;
 
 pub use problem::{Kind, Problem};
 pub use words::UnknownWord;

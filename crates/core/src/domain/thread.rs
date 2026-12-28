@@ -1,0 +1,208 @@
+//! From the messages that are kept to the prompt that a model reads, and what
+//! to leave out when it no longer fits.
+
+use std::collections::HashSet;
+
+use crate::domain::{
+    conversation::Compaction,
+    effort::review_request,
+    memory,
+    message::{self, Message},
+    notes,
+    prompt::{self, Block, Role},
+};
+
+/// Asks the model to condense its own thread.
+pub const SUMMARIZE: &str = "The conversation is getting too long. Write a summary that will replace it, so you can continue the work without the earlier messages. Do not call functions. Do not repeat what is in <about_the_user> or <context>, because you will still have it. Include: what the user asked for and any preferences they stated; what was done, with file paths; decisions made; the current state; and what is left to do. Be specific and brief.";
+
+/// Takes the place of a summary when even writing one was impossible.
+pub const NO_SUMMARY: &str = "[Earlier messages were removed for lack of space.]";
+
+const UNKNOWN: &str = "Error: there is no record of how this ended. It may not have run, or only in part. Check the current state before you try again.";
+
+pub fn prompt(thread: &[Message], compaction: Option<&Compaction>) -> Vec<prompt::Message> {
+    let mut out = Vec::new();
+    let mut rest = thread;
+    if let Some(compaction) = compaction
+        && let Some(at) = thread.iter().position(|message| message.id == compaction.upto)
+    {
+        // What was told only once may have been in the part that was dropped.
+        let told: Vec<&str> =
+            [memory::SECTION, "context"].iter().filter_map(|tag| notes::latest(&thread[..=at], tag)).collect();
+        out.push(prompt::Message::user(format!(
+            "{}\n\nSummary of the conversation so far:\n{}\n\nContinue from here.",
+            told.join("\n\n"),
+            compaction.summary
+        )));
+        rest = &thread[at + 1..];
+    }
+    out.extend(rest.iter().map(convert));
+    close_open_calls(&mut out);
+    out
+}
+
+fn convert(message: &Message) -> prompt::Message {
+    let mut blocks: Vec<Block> = message.notes.iter().map(Block::text).collect();
+    blocks.extend(message.content.iter().map(|block| match block {
+        message::Block::Text { text } => Block::text(text),
+        message::Block::Attachment { name, text } => {
+            Block::text(format!("<attachment name=\"{name}\">\n{text}\n</attachment>"))
+        }
+        message::Block::ToolUse { id, name, input, .. } => {
+            Block::ToolUse { id: id.clone(), name: name.clone(), input: input.clone() }
+        }
+        message::Block::ToolResult { tool_use_id, content, is_error, .. } => {
+            Block::ToolResult { tool_use_id: tool_use_id.clone(), content: content.clone(), is_error: *is_error }
+        }
+        message::Block::Review { changes } => Block::text(review_request(changes)),
+    }));
+    prompt::Message { role: message.role, blocks, raw: message.raw.clone() }
+}
+
+/// A run that was stopped or failed can leave calls without results. The model
+/// must see an answer to each one, or it tends to assume they worked.
+fn close_open_calls(messages: &mut Vec<prompt::Message>) {
+    let mut at = 0;
+    while at < messages.len() {
+        let calls: Vec<String> = messages[at]
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::ToolUse { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        at += 1;
+        if calls.is_empty() {
+            continue;
+        }
+        if messages.get(at).is_none_or(|next| next.role != Role::User) {
+            messages.insert(at, prompt::Message { role: Role::User, blocks: Vec::new(), raw: None });
+        }
+        let next = &mut messages[at];
+        let answered: HashSet<&str> = next
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::ToolResult { tool_use_id, .. } => Some(tool_use_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let missing: Vec<Block> = calls
+            .iter()
+            .filter(|id| !answered.contains(id.as_str()))
+            .map(|id| Block::ToolResult { tool_use_id: id.clone(), content: UNKNOWN.into(), is_error: true })
+            .collect();
+        next.blocks.splice(0..0, missing);
+    }
+}
+
+/// Where to cut a thread for a summary. Everything before the returned index
+/// goes into it; the rest, of at most `keep` tokens, stays word for word.
+/// `None` when there is nothing to drop.
+pub fn cut_point(sizes: &[u32], can_start: &[bool], keep: u32) -> Option<usize> {
+    let mut tail = 0;
+    let mut best = None;
+    for at in (1..sizes.len()).rev() {
+        tail += sizes[at];
+        if tail > keep && best.is_some() {
+            break;
+        }
+        if can_start[at] {
+            best = Some(at);
+        }
+    }
+    best
+}
+
+/// Tool results must stay with the call they answer.
+pub fn can_start_tail(message: &Message) -> bool {
+    !message.content.iter().any(|block| matches!(block, message::Block::ToolResult { .. }))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::domain::message::{Block, ResultDetails};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    pub fn message(role: Role, content: Vec<Block>) -> Message {
+        Message {
+            id: Uuid::now_v7(),
+            parent_id: None,
+            run_id: None,
+            role,
+            content,
+            raw: None,
+            notes: None,
+            pasted: Vec::new(),
+            model: None,
+            stop_reason: None,
+            input_tokens: None,
+            cached_tokens: None,
+            output_tokens: None,
+            duration_ms: None,
+            created_at: jiff::Timestamp::UNIX_EPOCH,
+        }
+    }
+
+    pub fn text(text: &str) -> Block {
+        Block::Text { text: text.into() }
+    }
+
+    pub fn call(id: &str) -> Block {
+        Block::ToolUse { id: id.into(), name: "read_file".into(), input: json!({"path": "a"}), defect: None }
+    }
+
+    pub fn result(id: &str) -> Block {
+        Block::ToolResult {
+            tool_use_id: id.into(),
+            content: "ok".into(),
+            is_error: false,
+            details: ResultDetails::default(),
+        }
+    }
+
+    #[test]
+    fn interrupted_calls_get_an_answer() {
+        let thread = [
+            message(Role::User, vec![text("hi")]),
+            message(Role::Assistant, vec![call("1"), call("2")]),
+            message(Role::User, vec![result("1")]),
+            message(Role::Assistant, vec![call("3")]),
+        ];
+        let messages = prompt(&thread, None);
+        assert_eq!(messages.len(), 5);
+        let answers =
+            |at: usize| messages[at].blocks.iter().filter(|b| matches!(b, prompt::Block::ToolResult { .. })).count();
+        assert_eq!((answers(2), answers(4)), (2, 1));
+    }
+
+    #[test]
+    fn a_summary_replaces_the_start_but_keeps_what_was_told_once() {
+        let mut first = message(Role::User, vec![text("first")]);
+        first.notes = Some(
+            "<about_the_user>\n- Uses Linux\n</about_the_user>\n\n<context>\nWorking folder: /x\n</context>".into(),
+        );
+        let thread = [first, message(Role::Assistant, vec![text("r1")]), message(Role::User, vec![text("second")])];
+        let compaction = Compaction { upto: thread[1].id, summary: "SUMMARY".into() };
+        let messages = prompt(&thread, Some(&compaction));
+        assert_eq!(messages.len(), 2);
+        let prompt::Block::Text { text } = &messages[0].blocks[0] else { panic!() };
+        assert!(text.contains("Working folder: /x") && text.contains("Uses Linux") && text.contains("SUMMARY"));
+        assert!(!text.contains("first"));
+        let other_branch = Compaction { upto: Uuid::now_v7(), summary: "SUMMARY".into() };
+        assert_eq!(prompt(&thread, Some(&other_branch)).len(), 3);
+    }
+
+    #[test]
+    fn cuts_keep_recent_messages_and_whole_exchanges() {
+        let sizes = [100, 50, 400, 50, 30, 20];
+        let can_start = [true, true, false, true, false, true];
+        assert_eq!(cut_point(&sizes, &can_start, 120), Some(3));
+        assert_eq!(cut_point(&sizes, &can_start, 10), Some(5));
+        assert_eq!(cut_point(&sizes, &can_start, 10_000), Some(1));
+        assert_eq!(cut_point(&[500], &[true], 100), None);
+    }
+}
