@@ -1,0 +1,8 @@
+{
+  "engine": "phonon",
+  "voices": [
+    { "id": "zoey", "name": "Zoey", "about": "American, warm" },
+    { "id": "easton", "name": "Easton", "about": "American, relaxed" },
+    { "id": "maeve", "name": "Maeve", "about": "British, bright" }
+  ]
+}

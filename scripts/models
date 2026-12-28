@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Downloads the models that listen and speak. Every file is pinned and checked.
+# usage: scripts/models [--lifelike] [FOLDER]
+#
+# With --lifelike, also gets the voices that breathe, which need a graphics card.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+# Where the settings say, unless they say nothing.
+folder=$(sed -n 's/^MODELS=//p' "$here/.env" 2> /dev/null || true) lifelike=
+folder=${folder:-models}
+[[ $folder = /* ]] || folder=$here/$folder
+for argument; do
+  case $argument in
+    --lifelike) lifelike=yes ;;
+    -*) sed -n '3s/^# //p' "$0" >&2; exit 2 ;;
+    *) folder=$argument ;;
+  esac
+done
+
+fetch() {
+  local file=$folder/$1 sum=$2 url=https://huggingface.co/$3
+  [ ! -f "$file" ] || return 0
+  mkdir -p "$(dirname "$file")"
+  echo "$1"
+  curl --fail --location --no-progress-meter --retry 5 --continue-at - --output "$file.part" "$url"
+  if ! sha256sum --check --status <<< "$sum  $file.part"; then
+    rm "$file.part"
+    echo "$1 arrived damaged: try again" >&2
+    exit 1
+  fi
+  mv "$file.part" "$file"
+}
+
+# Understands speech, notices it, and tells when somebody is done talking.
+fetch ears/cohere-transcribe-2.0-nano-Q8_0.gguf \
+  2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89 \
+  handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf
+fetch ears/silero-vad-v6.2-F32.gguf \
+  0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6 \
+  handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf
+fetch ears/smart-turn-v3.2-Q8_0.gguf \
+  23ff4cde7f41b2466cfe39ef273ef67d84c00fe203a732b808eafceecdb25982 \
+  handy-computer/smart-turn-v3.2-gguf/resolve/c298dfe77553dc2f15a2b2ffee6d256abf96e82a/smart-turn-v3.2-Q8_0.gguf
+
+# Speaks on the processor.
+phonon=gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f
+fetch voices/phonon/config.json b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85 $phonon/config.json
+fetch voices/phonon/tokenizer.json 691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936 $phonon/tokenizer.json
+fetch voices/phonon/model.q8.gguf \
+  a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae $phonon/model.q8.gguf
+speaker() {
+  fetch "voices/phonon/voices/$1.safetensors" "$3" \
+    "gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/$2.safetensors"
+}
+speaker zoey NbpkqMVS3CJeq2j8 97c7f8c253413574406ab80dd23f49c3ebb2517163b00a9bf86b9c4cf43e7e23
+speaker easton LMDIYE0Oa377Qh6Z 45c582673cb20edb04ddcca2b5a8865ddfb0a82599efadb269021e87d20fbdd4
+speaker maeve 6PWnV0Nq4wu7RVBT 56494ee67d533ad227ff0dfd0b1c13ff5aa91f1ad6e596e66c2986ba3005e844
+cp "$here/voices/phonon/voices.json" "$folder/voices/phonon/"
+
+# Speaks on the graphics card, as a person would.
+if [ "$lifelike" ]; then
+  qwen=Serveurperso/Qwen3-TTS-GGUF/resolve/b7ee2e8c7459c3bea99da23e3d178125a7d1713c
+  fetch voices/qwen/talker.gguf \
+    ea393ebaf2167ea23ce9fc18b093822851358a950d7075cd47ab4f6ce23e887d $qwen/qwen-talker-1.7b-base-Q4_K_M.gguf
+  fetch voices/qwen/codec.gguf \
+    1883beeed99348fc35e23dd225e9082f93f6f8c109330a33d935baa8acdbfd94 $qwen/qwen-tokenizer-12hz-Q8_0.gguf
+  # Without touching the list, which may have voices of your own by now.
+  for file in "$here"/voices/qwen/*; do
+    [ -e "$folder/voices/qwen/${file##*/}" ] || cp "$file" "$folder/voices/qwen/"
+  done
+fi
+echo "Everything is in $folder."
