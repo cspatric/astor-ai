@@ -2,7 +2,7 @@
 //!
 //! It comes with English. For another language, implement
 //! [`Language`](language::Language) in a crate of your own, and give it to
-//! [`run`] in its `main`.
+//! [`run`] in its `main`, before or after the ones you want to keep.
 
 mod ears;
 mod http;

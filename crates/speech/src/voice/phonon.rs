@@ -1,4 +1,5 @@
-//! A small engine that runs on the processor, for models in the Phonon format.
+//! A small engine that runs on the processor, for models in the Phonon format. A
+//! model speaks a single language.
 
 use std::{
     path::{Path, PathBuf},
@@ -12,7 +13,7 @@ use ptts::{
     synth::{DeviceKind, Quant, SpeechOptions, Synth},
 };
 
-use super::{Engine, RATE};
+use super::{Engine, Line, RATE};
 use crate::{language::Language, lazy::Lazy, samples::to_bytes};
 
 pub struct Phonon(Lazy<Synth>);
@@ -26,8 +27,8 @@ impl Phonon {
 }
 
 impl Engine for Phonon {
-    fn say(&self, voice: &str, text: &str, play: &mut dyn FnMut(&[u8]) -> bool) -> anyhow::Result<()> {
-        for piece in self.0.get()?.stream_with(text, &SpeechOptions::default().voice(voice))? {
+    fn say(&self, line: &Line<'_>, play: &mut dyn FnMut(&[u8]) -> bool) -> anyhow::Result<()> {
+        for piece in self.0.get()?.stream_with(line.text, &SpeechOptions::default().voice(line.voice))? {
             if !play(&to_bytes(&piece?)) {
                 break;
             }

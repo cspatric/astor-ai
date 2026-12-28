@@ -29,11 +29,11 @@ use tokio_stream::{StreamExt as _, wrappers::UnboundedReceiverStream};
 
 use crate::{
     ears::Ears,
-    language::Language,
+    language::Languages,
     lazy::Lazy,
     listen::{FRAME, Heard, Listener, Step},
     samples::from_bytes,
-    voice::{Voice, Voices},
+    voice::{Choice, Speaker, Voices},
     wav::read_wav,
 };
 
@@ -49,20 +49,20 @@ const VOICE: &str = "voice";
 pub struct Speech {
     ears: Lazy<Ears>,
     voices: Voices,
-    language: Arc<dyn Language>,
+    languages: Languages,
     linger: AtomicU64,
 }
 
 impl Speech {
-    pub fn open(models: &Path, language: Arc<dyn Language>, threads: i32) -> anyhow::Result<Self> {
+    pub fn open(models: &Path, languages: Languages, threads: i32) -> anyhow::Result<Self> {
         let folder = models.join("ears");
         anyhow::ensure!(Ears::are_in(&folder), "missing files in {}", folder.display());
-        let voices = Voices::open(&models.join("voices"), language.clone())?;
-        let code = language.code();
+        let voices = Voices::open(&models.join("voices"), languages.clone())?;
+        let code = languages.main().code();
         Ok(Self {
             ears: Lazy::new(move || Ears::open(&folder, code, threads)),
             voices,
-            language,
+            languages,
             linger: LINGER.into(),
         })
     }
@@ -151,8 +151,8 @@ impl axum::response::IntoResponse for Failure {
 
 /// Models fill whatever is free on the graphics card. This is for whoever is
 /// about to load one, so that the voice gets there first.
-async fn place(State(speech): Shared) -> Answer<StatusCode> {
-    let work = spawn_blocking(move || speech.voices.take_place());
+async fn place(State(speech): Shared, Query(chosen): Query<Chosen>) -> Answer<StatusCode> {
+    let work = spawn_blocking(move || speech.voices.take_place(&chosen.voices()));
     work.await.context("the voice engine crashed")??;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -163,15 +163,19 @@ async fn rest(State(speech): Shared) -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-async fn voices(State(speech): Shared) -> Json<Vec<Voice>> {
+async fn voices(State(speech): Shared) -> Json<Vec<Choice>> {
     Json(speech.voices.list())
 }
 
 #[derive(Deserialize)]
 struct SpeakBody {
     input: String,
+    /// The voices chosen for each language, in any order.
     #[serde(default)]
-    voice: String,
+    voices: Vec<String>,
+    /// What came before, which tells the language when the input does not.
+    #[serde(default)]
+    before: String,
 }
 
 /// Answers with 16-bit samples, at [`crate::voice::RATE`], as they are made.
@@ -185,8 +189,8 @@ async fn speak(State(speech): Shared, Json(body): Json<SpeakBody>) -> Answer<Res
     let player = sender.clone();
     let work = spawn_blocking(move || {
         let play =
-            |voice: &Voice, piece: &[u8]| player.send(Ok((voice.id.clone(), Bytes::copy_from_slice(piece)))).is_ok();
-        speech.voices.say(&body.voice, &body.input, play)
+            |speaker: &Speaker, piece: &[u8]| player.send(Ok((speaker.clone(), Bytes::copy_from_slice(piece)))).is_ok();
+        speech.voices.say(&body.voices, &body.input, &body.before, play)
     });
     tokio::spawn(async move {
         if let Err(error) = work.await.context("the voice engine crashed").flatten() {
@@ -196,7 +200,7 @@ async fn speak(State(speech): Shared, Json(body): Json<SpeakBody>) -> Answer<Res
     });
     // Waits for the first sound, so that a failure is an error and not silence.
     let Some(first) = sound.recv().await else { return Ok(().into_response()) };
-    let (voice, first) = first?;
+    let (speaker, first) = first?;
     // A later failure has to break the connection, or half a sentence would seem whole.
     let rest = UnboundedReceiverStream::new(sound).map(|piece| match piece {
         Ok((_, piece)) => Ok(piece),
@@ -206,7 +210,11 @@ async fn speak(State(speech): Shared, Json(body): Json<SpeakBody>) -> Answer<Res
         }
     });
     let sound = tokio_stream::once(Ok(first)).chain(rest);
-    let headers = [(header::CONTENT_TYPE.as_str(), "audio/pcm"), (VOICE, voice.as_str())];
+    let headers = [
+        (header::CONTENT_TYPE.as_str(), "audio/pcm"),
+        (header::CONTENT_LANGUAGE.as_str(), speaker.language),
+        (VOICE, speaker.voice.as_str()),
+    ];
     Ok((headers, Body::from_stream(sound)).into_response())
 }
 
@@ -225,19 +233,26 @@ async fn transcribe(State(speech): Shared, wav: Bytes) -> Answer<Json<Transcript
     Ok(Json(Transcription { text: work.await.context("the recognizer crashed")?? }))
 }
 
+/// Who is going to speak, so that they can get ready.
 #[derive(Deserialize)]
-struct ListenQuery {
-    /// Who is going to answer, so that they can get ready.
+struct Chosen {
+    /// One or more, with commas between them.
     #[serde(default)]
-    voice: String,
+    voices: String,
+}
+
+impl Chosen {
+    fn voices(&self) -> Vec<String> {
+        self.voices.split(',').map(str::to_owned).collect()
+    }
 }
 
 /// Receives the microphone as 16-bit samples and reports what is said.
-async fn listen(State(speech): Shared, Query(query): Query<ListenQuery>, upgrade: WebSocketUpgrade) -> Response {
+async fn listen(State(speech): Shared, Query(chosen): Query<Chosen>, upgrade: WebSocketUpgrade) -> Response {
     upgrade.on_upgrade(async move |mut socket| {
         let voices = speech.clone();
         spawn_blocking(move || {
-            if let Err(error) = voices.voices.warm_up(&query.voice) {
+            if let Err(error) = voices.voices.warm_up(&chosen.voices()) {
                 tracing::warn!("cannot warm up the voice: {error:#}");
             }
         });
@@ -252,7 +267,7 @@ async fn converse(speech: &Arc<Speech>, socket: &mut WebSocket) -> anyhow::Resul
     let loading = speech.clone();
     let ears = spawn_blocking(move || loading.ears.get()).await??;
     let mut detector = ears.detector()?;
-    let mut listener = Listener::new(speech.language.links());
+    let mut listener = Listener::new(speech.languages.main().links());
     let (reader, mut readings) = mpsc::unbounded_channel();
     let mut waiting = Vec::new();
     report(socket, &Heard::Ready).await?;
@@ -307,14 +322,17 @@ mod tests {
     use tower::ServiceExt as _;
 
     use super::*;
-    use crate::{language::English, voice::Engine};
+    use crate::{
+        language::English,
+        voice::{Engine, Line},
+    };
 
     /// Plays each word as a piece of sound, until one tells it to fail or to panic.
     struct Script;
 
     impl Engine for Script {
-        fn say(&self, _: &str, text: &str, play: &mut dyn FnMut(&[u8]) -> bool) -> anyhow::Result<()> {
-            for word in text.split(' ') {
+        fn say(&self, line: &Line<'_>, play: &mut dyn FnMut(&[u8]) -> bool) -> anyhow::Result<()> {
+            for word in line.text.split(' ') {
                 match word {
                     "fail" => anyhow::bail!("the card is full"),
                     "panic" => panic!("on purpose"),
@@ -332,7 +350,12 @@ mod tests {
     /// The status and the body, or how the connection broke.
     async fn post(path: &str, body: impl Into<Vec<u8>>) -> (u16, std::io::Result<String>) {
         let ears = Lazy::new(|| anyhow::bail!("there are no models"));
-        let speech = Speech { ears, voices: Voices::stub(Script), language: Arc::new(English), linger: LINGER.into() };
+        let speech = Speech {
+            ears,
+            voices: Voices::stub(Script),
+            languages: Languages::new(vec![Arc::new(English)]),
+            linger: LINGER.into(),
+        };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}{path}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router(Arc::new(speech))).await });
@@ -354,7 +377,12 @@ mod tests {
     #[tokio::test]
     async fn web_pages_are_turned_away() {
         let ears = Lazy::new(|| anyhow::bail!("there are no models"));
-        let speech = Speech { ears, voices: Voices::stub(Script), language: Arc::new(English), linger: LINGER.into() };
+        let speech = Speech {
+            ears,
+            voices: Voices::stub(Script),
+            languages: Languages::new(vec![Arc::new(English)]),
+            linger: LINGER.into(),
+        };
         let routes = router(Arc::new(speech));
         let ask = async |method: &str, path: &str, origin: Option<&str>| {
             let mut request = Request::builder().method(method).uri(path);

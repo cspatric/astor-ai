@@ -1,8 +1,8 @@
 {
   "engine": "qwen",
   "voices": [
-    { "id": "june", "name": "June", "about": "American, warm and friendly" },
-    { "id": "milo", "name": "Milo", "about": "American, relaxed and low" },
-    { "id": "iris", "name": "Iris", "about": "British, calm" }
+    { "id": "june", "name": "June", "about": "Warm and friendly", "locale": "en-US" },
+    { "id": "milo", "name": "Milo", "about": "Relaxed and low", "locale": "en-US" },
+    { "id": "iris", "name": "Iris", "about": "Calm", "locale": "en-GB" }
   ]
 }

@@ -1,0 +1,9 @@
+{
+  "engine": "omnivoice",
+  "voices": [
+    { "id": "maya", "name": "Maya", "about": "Lively, breathes a lot", "locale": "en-US" },
+    { "id": "ethan", "name": "Ethan", "about": "Low and calm", "locale": "en-US" },
+    { "id": "alice", "name": "Alice", "about": "Clear and friendly", "locale": "en-GB" },
+    { "id": "henry", "name": "Henry", "about": "Low, like a narrator", "locale": "en-GB" }
+  ]
+}

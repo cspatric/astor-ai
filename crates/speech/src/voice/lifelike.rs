@@ -1,8 +1,9 @@
-//! A lifelike engine: it breathes, hesitates, and has the accent of whoever was
-//! recorded. It needs a graphics card.
+//! Lifelike engines: they breathe, hesitate, and have the accent of whoever was
+//! recorded. They need a graphics card.
 //!
-//! It is a program of its own, qwentts.cpp, because only stopping it gives back
-//! all the memory of the card, which the models that write also want.
+//! Each one is a program of its own, qwentts.cpp or omnivoice.cpp, because only
+//! stopping it gives back all the memory of the card, which the models that write
+//! also want. The two are siblings, and answer to the same requests.
 
 use std::{
     collections::VecDeque,
@@ -18,16 +19,14 @@ use std::{
 
 use anyhow::{Context as _, bail, ensure};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use serde_json::json;
+use serde_json::{Value, json};
 use ureq::Agent;
 
-use super::{Engine, ThisText, trim::Trim};
-use crate::{language::Language, lazy::Lazy};
+use super::{Engine, Line, ThisText, trim::Trim};
+use crate::lazy::Lazy;
 
 const TALKER: &str = "talker.gguf";
 const CODEC: &str = "codec.gguf";
-/// Where the program is. Its libraries are next to it.
-const PROGRAM: &str = "QWEN_SERVER";
 const CARD: &str = "/dev/nvidiactl";
 
 const TIME_TO_START: Duration = Duration::from_secs(60);
@@ -35,53 +34,72 @@ const TIME_TO_START: Duration = Duration::from_secs(60);
 /// that stopped working.
 const TIME_TO_ANSWER: Duration = Duration::from_secs(20);
 
-/// What there is of each voice: a recording, in the codes of the codec, how the
-/// voice sounds, and what is said in the recording.
-const PARTS: [&str; 3] = ["rvq", "spk", "txt"];
-
-/// Steady enough to keep the accent, and free enough to have some life.
-const TEMPERATURE: f32 = 0.75;
-const TOP_P: f32 = 0.95;
 /// The same sentence always comes out the same.
 const SEED: u32 = 7;
 
-pub struct Qwen {
-    server: Lazy<Server>,
-    web: Agent,
-    language: &'static str,
+/// What one program has different from the other.
+pub struct Make {
+    /// The variable that says where it is. Its libraries are next to it.
+    program: &'static str,
+    /// What there is of each voice: a recording, in the codes of the codec, what
+    /// is said in it, and sometimes how the voice sounds.
+    parts: &'static [&'static str],
+    options: &'static [&'static str],
+    /// How to say a text of so many characters.
+    manner: fn(usize) -> Value,
 }
 
-impl Qwen {
-    pub fn new(folder: &Path, language: &dyn Language) -> anyhow::Result<Self> {
+/// Speaks as it goes, one word after the other, so it starts sooner.
+pub static QWEN: Make = Make {
+    program: "QWEN_SERVER",
+    parts: &["rvq", "txt", "spk"],
+    options: &[],
+    // Steady enough to keep the accent, and free enough to have some life. About
+    // 0.8 frames per character are normal. Once in a while it does not know when
+    // to stop, and this is where it does.
+    manner: |length| json!({ "temperature": 0.75, "top_p": 0.95, "max_new_tokens": length * 5 / 4 + 25 }),
+};
+
+/// Plans the whole sentence before saying it. That takes a little longer to
+/// start, and the intonation is better for it.
+pub static OMNIVOICE: Make = Make {
+    program: "OMNIVOICE_SERVER",
+    parts: &["rvq", "txt"],
+    // With 8 passes it swallows words. With 16 it sounds the same as with 12.
+    options: &["--steps", "12", "--temperature", "0.6"],
+    manner: |_| json!({}),
+};
+
+pub struct Lifelike {
+    make: &'static Make,
+    server: Lazy<Server>,
+    web: Agent,
+}
+
+impl Lifelike {
+    pub fn new(make: &'static Make, folder: &Path) -> anyhow::Result<Self> {
         for file in [TALKER, CODEC] {
             ensure!(folder.join(file).is_file(), "there is no {file}");
         }
         ensure!(Path::new(CARD).exists(), "there is no graphics card");
-        let program = std::env::var_os(PROGRAM).with_context(|| format!("{PROGRAM} is not set"))?;
-        Ok(Self::with(program.into(), folder, language.name(), TIME_TO_ANSWER))
+        let program = std::env::var_os(make.program).with_context(|| format!("{} is not set", make.program))?;
+        Ok(Self::with(make, program.into(), folder, TIME_TO_ANSWER))
     }
 
-    fn with(program: PathBuf, folder: &Path, language: &'static str, patience: Duration) -> Self {
+    fn with(make: &'static Make, program: PathBuf, folder: &Path, patience: Duration) -> Self {
         // Without the proxy of the environment, which is for other computers.
         let web: Agent = Agent::config_builder().proxy(None).timeout_per_read(Some(patience)).build().into();
         let (folder, caller) = (folder.to_owned(), web.clone());
-        Self { server: Lazy::new(move || Server::start(&program, &folder, language, &caller)), web, language }
+        Self { make, server: Lazy::new(move || Server::start(make, &program, &folder, &caller)), web }
     }
 
-    fn ask(&self, server: Arc<Server>, voice: &str, text: &str) -> anyhow::Result<(Arc<Server>, ureq::Body)> {
-        // About 0.8 frames per character are normal. Once in a while it does not
-        // know when to stop, and this is where it does.
-        let most = text.chars().count() * 5 / 4 + 25;
-        let request = json!({
-            "input": text,
-            "voice": voice,
-            "language": self.language,
-            "response_format": "pcm",
-            "seed": SEED,
-            "temperature": TEMPERATURE,
-            "top_p": TOP_P,
-            "max_new_tokens": most,
-        });
+    fn ask(&self, server: Arc<Server>, line: &Line<'_>) -> anyhow::Result<(Arc<Server>, ureq::Body)> {
+        let mut request = (self.make.manner)(line.text.chars().count());
+        request["input"] = line.text.into();
+        request["voice"] = line.voice.into();
+        request["language"] = line.language.into();
+        request["response_format"] = "pcm".into();
+        request["seed"] = SEED.into();
         match self.web.post(server.at("/v1/audio/speech")).send_json(request) {
             Ok(response) => Ok((server, response.into_body())),
             Err(error @ ureq::Error::StatusCode(_)) => {
@@ -99,16 +117,16 @@ impl Qwen {
     }
 }
 
-impl Engine for Qwen {
-    fn say(&self, voice: &str, text: &str, play: &mut dyn FnMut(&[u8]) -> bool) -> anyhow::Result<()> {
-        let (server, body) = self.ask(self.server.get()?, voice, text).or_else(|error| {
+impl Engine for Lifelike {
+    fn say(&self, line: &Line<'_>, play: &mut dyn FnMut(&[u8]) -> bool) -> anyhow::Result<()> {
+        let (server, body) = self.ask(self.server.get()?, line).or_else(|error| {
             // Another one would refuse too, and would be on the same stuck card.
             if let Some(ureq::Error::StatusCode(_) | ureq::Error::Timeout(_)) = error.downcast_ref() {
                 return Err(error);
             }
             // It may have died since the last time: another one can do it.
             tracing::warn!("trying again: {error:#}");
-            self.ask(self.server.get()?, voice, text)
+            self.ask(self.server.get()?, line)
         })?;
         // Leaving this early closes the connection, and that stops the work.
         let (mut sound, mut trim, mut piece) = (body.into_reader(), Trim::default(), [0; 4096]);
@@ -131,9 +149,11 @@ impl Engine for Qwen {
     }
 }
 
-/// Whether nothing is missing from a voice, as after a download that stopped.
-pub fn is_whole(folder: &Path, voice: &str) -> bool {
-    PARTS.iter().all(|part| folder.join(format!("{voice}.{part}")).is_file())
+impl Make {
+    /// Whether nothing is missing from a voice, as after a download that stopped.
+    pub fn is_whole(&self, folder: &Path, voice: &str) -> bool {
+        self.parts.iter().all(|part| folder.join(format!("{voice}.{part}")).is_file())
+    }
 }
 
 /// The program, for as long as this is kept.
@@ -144,12 +164,13 @@ struct Server {
 }
 
 impl Server {
-    fn start(program: &Path, folder: &Path, language: &str, web: &Agent) -> anyhow::Result<Self> {
+    fn start(make: &Make, program: &Path, folder: &Path, web: &Agent) -> anyhow::Result<Self> {
         let started = Instant::now();
         // Free a moment ago, which is as good as it gets.
         let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port().to_string();
         let mut process = Command::new(program)
-            .args(["--host", "127.0.0.1", "--port", &port, "--lang", language, "--device", "CUDA0"])
+            .args(["--host", "127.0.0.1", "--port", &port, "--device", "CUDA0"])
+            .args(make.options)
             .arg("--model")
             .arg(folder.join(TALKER))
             .arg("--codec")
@@ -175,27 +196,25 @@ impl Server {
             ensure!(started.elapsed() < TIME_TO_START, "the voice takes too long: {}", server.last_words());
             thread::sleep(Duration::from_millis(50));
         }
-        server.learn(folder, web)?;
+        server.learn(make, folder, web)?;
         tracing::info!("the voice is ready after {:.1?}", started.elapsed());
         Ok(server)
     }
 
     /// Introduces each voice.
-    fn learn(&self, folder: &Path, web: &Agent) -> anyhow::Result<()> {
+    fn learn(&self, make: &Make, folder: &Path, web: &Agent) -> anyhow::Result<()> {
         let read = |path: &Path| fs::read(path).with_context(|| path.display().to_string());
         for entry in fs::read_dir(folder)? {
             let recording = entry?.path();
             let name = recording.file_stem().unwrap_or_default().to_string_lossy();
-            if recording.extension().is_none_or(|extension| extension != "rvq") || !is_whole(folder, &name) {
+            if recording.extension().is_none_or(|extension| extension != "rvq") || !make.is_whole(folder, &name) {
                 continue;
             }
             let said = String::from_utf8(read(&recording.with_extension("txt"))?)?;
-            let voice = json!({
-                "name": name,
-                "ref_text": said.trim(),
-                "rvq_b64": BASE64_STANDARD.encode(read(&recording)?),
-                "spk_b64": BASE64_STANDARD.encode(read(&recording.with_extension("spk"))?),
-            });
+            let mut voice = json!({ "name": name, "ref_text": said.trim() });
+            for part in make.parts.iter().filter(|part| **part != "txt") {
+                voice[format!("{part}_b64")] = BASE64_STANDARD.encode(read(&recording.with_extension(part))?).into();
+            }
             match web.post(self.at("/v1/audio/voices")).send_json(voice) {
                 // The others can still speak.
                 Err(error @ ureq::Error::StatusCode(_)) => {
@@ -265,11 +284,15 @@ mod tests {
     /// [`pretend`].
     struct Stage {
         folder: tempfile::TempDir,
-        engine: Qwen,
+        engine: Lifelike,
     }
 
     impl Stage {
         fn new(script: &str) -> Self {
+            Self::with(&QWEN, script)
+        }
+
+        fn with(make: &'static Make, script: &str) -> Self {
             let folder = tempfile::tempdir().unwrap();
             for (name, said) in [("anna", "Hello there."), ("ben", "Good evening.\n")] {
                 fs::write(folder.path().join(name).with_extension("rvq"), "codes").unwrap();
@@ -279,14 +302,15 @@ mod tests {
             let program = folder.path().join("program");
             let tests = std::env::current_exe().unwrap();
             let script = script.replace("PRETEND", &format!("exec {} --ignored --nocapture pretend", tests.display()));
-            fs::write(&program, format!("#!/bin/sh\nexport PORT=$4 LANG=$6 LOG={}\n{script}\n", log(&folder))).unwrap();
+            fs::write(&program, format!("#!/bin/sh\nexport PORT=$4 OPTIONS=\"$*\" LOG={}\n{script}\n", log(&folder)))
+                .unwrap();
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-            let engine = Qwen::with(program, folder.path(), "english", Duration::from_secs(2));
+            let engine = Lifelike::with(make, program, folder.path(), Duration::from_secs(2));
             Self { folder, engine }
         }
 
         fn starts(&self) -> usize {
-            self.log().iter().filter(|line| line.get("lang").is_some()).count()
+            self.log().iter().filter(|line| line.get("options").is_some()).count()
         }
 
         /// Whether the last program to start is still there.
@@ -298,7 +322,7 @@ mod tests {
 
         fn say(&self, voice: &str, text: &str) -> anyhow::Result<usize> {
             let mut heard = 0;
-            self.engine.say(voice, text, &mut |piece| {
+            self.engine.say(&line(voice, text), &mut |piece| {
                 heard += piece.len();
                 true
             })?;
@@ -309,6 +333,10 @@ mod tests {
             let log = fs::read_to_string(log(&self.folder)).unwrap();
             log.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
         }
+    }
+
+    fn line<'a>(voice: &'a str, text: &'a str) -> Line<'a> {
+        Line { voice, text, language: "english" }
     }
 
     fn log(folder: &tempfile::TempDir) -> String {
@@ -356,7 +384,7 @@ mod tests {
             .route("/health", get(async || "ok"))
             .route("/v1/audio/voices", post(learn))
             .route("/v1/audio/speech", post(speak));
-        note(&json!({ "lang": std::env::var("LANG").unwrap(), "process": std::process::id() }));
+        note(&json!({ "options": std::env::var("OPTIONS").unwrap(), "process": std::process::id() }));
         let address = format!("127.0.0.1:{}", std::env::var("PORT").unwrap());
         axum::serve(tokio::net::TcpListener::bind(address).await.unwrap(), routes).await.unwrap();
     }
@@ -369,10 +397,29 @@ mod tests {
 
         let log = stage.log();
         assert_eq!(log.len(), 5, "it starts once: {log:#?}");
-        assert_eq!(log[0]["lang"], "english");
         let ben = log[1..3].iter().find(|voice| voice["name"] == "ben").unwrap();
         assert_eq!((&ben["ref_text"], &ben["rvq_b64"]), (&json!("Good evening."), &json!("Y29kZXM=")));
+        assert_eq!(ben["spk_b64"], "c3BlYWtlcg==");
         assert_eq!((&log[3]["voice"], &log[3]["max_new_tokens"]), (&json!("ben"), &json!(36)));
+        assert_eq!(log[3]["language"], "english");
+    }
+
+    #[test]
+    fn each_program_is_asked_in_its_own_way() {
+        let stage = Stage::with(&OMNIVOICE, "PRETEND");
+        assert_eq!(stage.say("ben", "two words").unwrap(), 2 * 48_000);
+        let log = stage.log();
+        assert!(
+            log[0]["options"].as_str().unwrap().ends_with(
+                "--steps 12 --temperature 0.6 --model MODEL --codec CODEC"
+                    .replace("MODEL", &stage.folder.path().join(TALKER).display().to_string())
+                    .replace("CODEC", &stage.folder.path().join(CODEC).display().to_string())
+                    .as_str()
+            ),
+            "{}",
+            log[0]
+        );
+        assert_eq!((log[1].get("spk_b64"), log[3].get("max_new_tokens")), (None, None));
     }
 
     #[test]
@@ -392,7 +439,7 @@ mod tests {
                 heard += piece.len();
                 true
             };
-            assert!(stage.engine.say("ben", text, &mut play).is_err(), "{text}");
+            assert!(stage.engine.say(&line("ben", text), &mut play).is_err(), "{text}");
             assert_eq!((heard, stage.starts()), (48_000, starts), "{text}");
             assert!(!stage.is_running(), "{text}");
             assert_eq!(stage.say("ben", "fine").unwrap(), 48_000, "after {text}");
@@ -421,7 +468,7 @@ mod tests {
     fn silence_is_not_an_answer() {
         let stage = Stage::new("PRETEND");
         let mut played = false;
-        let said = stage.engine.say("ben", "hush", &mut |_| {
+        let said = stage.engine.say(&line("ben", "hush"), &mut |_| {
             played = true;
             true
         });
@@ -441,7 +488,7 @@ mod tests {
 
     #[test]
     fn a_proxy_is_not_for_programs_on_this_computer() {
-        let test = "voice::qwen::tests::it_learns_the_voices_and_speaks";
+        let test = "voice::lifelike::tests::it_learns_the_voices_and_speaks";
         let mut again = Command::new(std::env::current_exe().unwrap());
         let ran = again.args(["--exact", test]).env("HTTP_PROXY", "http://127.0.0.1:9").output().unwrap();
         let said = String::from_utf8_lossy(&ran.stdout);
@@ -460,7 +507,7 @@ mod tests {
 
     #[test]
     fn its_last_words_explain_why_it_did_not_start() {
-        let stage = Stage::new("echo '{\"lang\":0}' >> $LOG; echo loading >&2; echo 'out of memory' >&2; exit 1");
+        let stage = Stage::new("echo '{\"options\":0}' >> $LOG; echo loading >&2; echo 'out of memory' >&2; exit 1");
         let error = format!("{:#}", stage.say("ben", "hi").unwrap_err());
         assert!(error.contains("loading | out of memory"), "{error}");
         assert_eq!(stage.starts(), 1, "another attempt would end the same");

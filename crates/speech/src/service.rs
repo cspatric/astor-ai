@@ -6,22 +6,22 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{
     http::{Speech, router},
-    language::Language,
+    language::Languages,
 };
 
 /// Enough to answer without a noticeable wait, and few enough to leave room for
 /// the model, which is writing the rest of the answer at the same time.
 const THREADS: u8 = 4;
 
-/// The whole program, in the language given. It reads `LISTEN`, the address to
+/// The whole program, in the languages given. It reads `LISTEN`, the address to
 /// answer at, and `MODELS`, the folder with the models.
-pub fn run(language: impl Language) -> anyhow::Result<()> {
+pub fn run(languages: Languages) -> anyhow::Result<()> {
     // Before anything else is running, because this changes the environment.
     xn::set_num_threads(THREADS.into());
-    tokio::runtime::Runtime::new()?.block_on(serve(Arc::new(language)))
+    tokio::runtime::Runtime::new()?.block_on(serve(languages))
 }
 
-async fn serve(language: Arc<dyn Language>) -> anyhow::Result<()> {
+async fn serve(languages: Languages) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,ptts=warn".into()))
         .init();
@@ -39,7 +39,7 @@ async fn serve(language: Arc<dyn Language>) -> anyhow::Result<()> {
     }
 
     let models = env::var("MODELS").context("MODELS is not set")?;
-    let speech = Arc::new(Speech::open(Path::new(&models), language, THREADS.into())?);
+    let speech = Arc::new(Speech::open(Path::new(&models), languages, THREADS.into())?);
     tokio::spawn(speech.clone().rest());
 
     let listener = TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;

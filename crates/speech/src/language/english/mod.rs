@@ -34,6 +34,18 @@ impl Language for English {
     fn greeting(&self) -> &'static str {
         "Hi."
     }
+
+    fn words(&self) -> &'static [&'static str] {
+        &[
+            "about", "all", "and", "any", "are", "be", "been", "but", "by", "can", "could", "did", "does", "done",
+            "for", "from", "get", "good", "great", "had", "has", "have", "he", "hello", "here", "hey", "hi", "how",
+            "i", "i'd", "i'll", "i'm", "i've", "if", "in", "is", "it", "it's", "just", "let", "let's", "like", "more",
+            "my", "need", "not", "now", "of", "on", "one", "or", "our", "please", "ready", "she", "should", "so",
+            "some", "sorry", "sure", "thanks", "that", "that's", "the", "their", "them", "then", "there", "these",
+            "they", "this", "to", "up", "want", "was", "we", "well", "were", "what", "when", "where", "which", "why",
+            "will", "with", "would", "yes", "you", "you're", "your",
+        ]
+    }
 }
 
 const MONTHS: [&str; 12] = [
