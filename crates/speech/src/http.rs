@@ -1,0 +1,377 @@
+//! What the rest of the application can ask from this service.
+
+use std::{path::Path, sync::Arc, time::Duration};
+
+use anyhow::Context as _;
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{
+        DefaultBodyLimit, Query, Request, State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse as _, Response},
+    routing::{get, post},
+};
+use bytes::Bytes;
+use serde::{Deserialize, Serialize};
+use tokio::{sync::mpsc, task::spawn_blocking, time};
+use tokio_stream::{StreamExt as _, wrappers::UnboundedReceiverStream};
+
+use crate::{
+    ears::Ears,
+    language::Language,
+    lazy::Lazy,
+    listen::{FRAME, Heard, Listener, Step},
+    samples::from_bytes,
+    voice::{Voice, Voices},
+    wav::read_wav,
+};
+
+/// About 17 minutes of audio.
+const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+const LONGEST_TEXT: usize = 2000;
+/// How long the models stay in memory after the last use.
+const IDLE: Duration = Duration::from_mins(10);
+/// The header that tells whose voice an answer is in.
+const VOICE: &str = "voice";
+
+pub struct Speech {
+    ears: Lazy<Ears>,
+    voices: Voices,
+    language: Arc<dyn Language>,
+}
+
+impl Speech {
+    pub fn open(models: &Path, language: Arc<dyn Language>, threads: i32) -> anyhow::Result<Self> {
+        let folder = models.join("ears");
+        anyhow::ensure!(Ears::are_in(&folder), "missing files in {}", folder.display());
+        let voices = Voices::open(&models.join("voices"), language.clone())?;
+        let code = language.code();
+        Ok(Self { ears: Lazy::new(move || Ears::open(&folder, code, threads)), voices, language })
+    }
+
+    /// Gives the memory back to the models that write code, when nobody is talking.
+    pub async fn rest(self: Arc<Self>) {
+        let mut minute = time::interval(Duration::from_mins(1));
+        loop {
+            minute.tick().await;
+            self.clone().let_go(IDLE).await;
+        }
+    }
+
+    async fn let_go(self: Arc<Self>, idle: Duration) {
+        let work = spawn_blocking(move || {
+            self.ears.rest(idle);
+            self.voices.rest(idle);
+        });
+        if let Err(crash) = work.await {
+            tracing::error!("cannot free the memory: {crash}");
+        }
+    }
+}
+
+pub fn router(speech: Arc<Speech>) -> Router {
+    Router::new()
+        .route("/health", get(|| async { StatusCode::OK }))
+        .route("/voices", get(voices))
+        .route("/speech", post(speak))
+        .route("/transcriptions", post(transcribe))
+        .route("/listen", get(listen))
+        .route("/place", post(place))
+        .route("/rest", post(rest))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn(no_pages))
+        .with_state(speech)
+}
+
+/// Any website can send requests to this computer, and browsers mark them with
+/// an `Origin`. The API, the only client this service has, never sends one.
+async fn no_pages(request: Request, next: Next) -> Response {
+    if request.headers().contains_key(header::ORIGIN) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+type Shared = State<Arc<Speech>>;
+type Answer<T> = Result<T, Failure>;
+
+struct Failure(StatusCode, String);
+
+impl Failure {
+    fn invalid(message: impl Into<String>) -> Self {
+        Self(StatusCode::BAD_REQUEST, message.into())
+    }
+}
+
+impl From<anyhow::Error> for Failure {
+    fn from(error: anyhow::Error) -> Self {
+        tracing::error!("{error:#}");
+        Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}"))
+    }
+}
+
+impl axum::response::IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        (self.0, self.1).into_response()
+    }
+}
+
+/// Models fill whatever is free on the graphics card. This is for whoever is
+/// about to load one, so that the voice gets there first.
+async fn place(State(speech): Shared) -> Answer<StatusCode> {
+    let work = spawn_blocking(move || speech.voices.take_place());
+    work.await.context("the voice engine crashed")??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Frees the memory right now, except for what is being used.
+async fn rest(State(speech): Shared) -> StatusCode {
+    speech.let_go(Duration::ZERO).await;
+    StatusCode::NO_CONTENT
+}
+
+async fn voices(State(speech): Shared) -> Json<Vec<Voice>> {
+    Json(speech.voices.list())
+}
+
+#[derive(Deserialize)]
+struct SpeakBody {
+    input: String,
+    #[serde(default)]
+    voice: String,
+}
+
+/// Answers with 16-bit samples, at [`crate::voice::RATE`], as they are made.
+async fn speak(State(speech): Shared, Json(body): Json<SpeakBody>) -> Answer<Response> {
+    if body.input.chars().count() > LONGEST_TEXT {
+        return Err(Failure::invalid(format!("Send a text of up to {LONGEST_TEXT} characters.")));
+    }
+    // Without a limit, because a listener that stops reading must not hold the
+    // engine: a text this short is a few megabytes of sound at most.
+    let (sender, mut sound) = mpsc::unbounded_channel();
+    let player = sender.clone();
+    let work = spawn_blocking(move || {
+        let play =
+            |voice: &Voice, piece: &[u8]| player.send(Ok((voice.id.clone(), Bytes::copy_from_slice(piece)))).is_ok();
+        speech.voices.say(&body.voice, &body.input, play)
+    });
+    tokio::spawn(async move {
+        if let Err(error) = work.await.context("the voice engine crashed").flatten() {
+            // Nobody is waiting for it if the listener is gone.
+            let _ = sender.send(Err(error));
+        }
+    });
+    // Waits for the first sound, so that a failure is an error and not silence.
+    let Some(first) = sound.recv().await else { return Ok(().into_response()) };
+    let (voice, first) = first?;
+    // A later failure has to break the connection, or half a sentence would seem whole.
+    let rest = UnboundedReceiverStream::new(sound).map(|piece| match piece {
+        Ok((_, piece)) => Ok(piece),
+        Err(error) => {
+            tracing::error!("speech was cut short: {error:#}");
+            Err(error)
+        }
+    });
+    let sound = tokio_stream::once(Ok(first)).chain(rest);
+    let headers = [(header::CONTENT_TYPE.as_str(), "audio/pcm"), (VOICE, voice.as_str())];
+    Ok((headers, Body::from_stream(sound)).into_response())
+}
+
+#[derive(Serialize)]
+struct Transcription {
+    text: String,
+}
+
+async fn transcribe(State(speech): Shared, wav: Bytes) -> Answer<Json<Transcription>> {
+    let audio = read_wav(&wav).ok_or_else(|| Failure::invalid("Send a mono 16-bit WAV at 16 kHz."))?;
+    // As when the microphone is closed right away.
+    if audio.is_empty() {
+        return Ok(Json(Transcription { text: String::new() }));
+    }
+    let work = spawn_blocking(move || speech.ears.get()?.transcribe(&audio));
+    Ok(Json(Transcription { text: work.await.context("the recognizer crashed")?? }))
+}
+
+#[derive(Deserialize)]
+struct ListenQuery {
+    /// Who is going to answer, so that they can get ready.
+    #[serde(default)]
+    voice: String,
+}
+
+/// Receives the microphone as 16-bit samples and reports what is said.
+async fn listen(State(speech): Shared, Query(query): Query<ListenQuery>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(async move |mut socket| {
+        let voices = speech.clone();
+        spawn_blocking(move || {
+            if let Err(error) = voices.voices.warm_up(&query.voice) {
+                tracing::warn!("cannot warm up the voice: {error:#}");
+            }
+        });
+        // Closing the socket is how the client learns that something went wrong.
+        if let Err(error) = converse(&speech, &mut socket).await {
+            tracing::error!("stopped listening: {error:#}");
+        }
+    })
+}
+
+async fn converse(speech: &Arc<Speech>, socket: &mut WebSocket) -> anyhow::Result<()> {
+    let loading = speech.clone();
+    let ears = spawn_blocking(move || loading.ears.get()).await??;
+    let mut detector = ears.detector()?;
+    let mut listener = Listener::new(speech.language.links());
+    let (reader, mut readings) = mpsc::unbounded_channel();
+    let mut waiting = Vec::new();
+    report(socket, &Heard::Ready).await?;
+    loop {
+        let steps = tokio::select! {
+            message = socket.recv() => match message {
+                Some(Ok(Message::Binary(samples))) => {
+                    waiting.extend(from_bytes(&samples));
+                    let mut steps = Vec::new();
+                    while waiting.len() >= FRAME {
+                        let frame: Vec<f32> = waiting.drain(..FRAME).collect();
+                        let voice = detector.stream_feed(&frame)?.probs.into_iter().fold(0.0, f32::max);
+                        steps.extend(listener.hear(&frame, voice));
+                    }
+                    steps
+                }
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(()),
+                Some(Ok(_)) => continue,
+            },
+            Some(reading) = readings.recv() => {
+                let (text, done): (String, Option<bool>) = Result::<_, anyhow::Error>::Ok(reading)??;
+                listener.understood(&text, done)
+            }
+        };
+        for step in steps {
+            match step {
+                Step::Report(heard) => report(socket, &heard).await?,
+                Step::Read { audio, paused } => {
+                    let (ears, reader) = (ears.clone(), reader.clone());
+                    let reading = spawn_blocking(move || {
+                        let done = if paused { Some(ears.sounds_done(&audio)?) } else { None };
+                        anyhow::Ok((ears.read(&audio)?, done))
+                    });
+                    tokio::spawn(async move {
+                        // Nobody is waiting for it if the client is gone.
+                        let _ = reader.send(reading.await.context("the recognizer crashed").flatten());
+                    });
+                }
+            }
+        }
+    }
+}
+
+async fn report(socket: &mut WebSocket, heard: &Heard) -> anyhow::Result<()> {
+    Ok(socket.send(Message::Text(serde_json::to_string(heard)?.into())).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read as _;
+
+    use tower::ServiceExt as _;
+
+    use super::*;
+    use crate::{language::English, voice::Engine};
+
+    /// Plays each word as a piece of sound, until one tells it to fail or to panic.
+    struct Script;
+
+    impl Engine for Script {
+        fn say(&self, _: &str, text: &str, play: &mut dyn FnMut(&[u8]) -> bool) -> anyhow::Result<()> {
+            for word in text.split(' ') {
+                match word {
+                    "fail" => anyhow::bail!("the card is full"),
+                    "panic" => panic!("on purpose"),
+                    word => anyhow::ensure!(play(word.as_bytes()), "nobody listens"),
+                }
+                // So that each piece goes out before the next one.
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Ok(())
+        }
+
+        fn rest(&self, _: Duration) {}
+    }
+
+    /// The status and the body, or how the connection broke.
+    async fn post(path: &str, body: impl Into<Vec<u8>>) -> (u16, std::io::Result<String>) {
+        let ears = Lazy::new(|| anyhow::bail!("there are no models"));
+        let speech = Speech { ears, voices: Voices::stub(Script), language: Arc::new(English) };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}{path}", listener.local_addr().unwrap());
+        tokio::spawn(async { axum::serve(listener, router(Arc::new(speech))).await });
+        let body = body.into();
+        let ask = move || {
+            let web = ureq::Agent::config_builder().proxy(None).http_status_as_error(false).build().new_agent();
+            let answer = web.post(address).content_type("application/json").send(body).unwrap();
+            let (status, mut heard) = (answer.status().as_u16(), String::new());
+            let read = answer.into_body().into_reader().read_to_string(&mut heard);
+            (status, read.map(|_| heard))
+        };
+        spawn_blocking(ask).await.unwrap()
+    }
+
+    async fn say(text: &str) -> (u16, std::io::Result<String>) {
+        post("/speech", serde_json::json!({ "input": text }).to_string()).await
+    }
+
+    #[tokio::test]
+    async fn web_pages_are_turned_away() {
+        let ears = Lazy::new(|| anyhow::bail!("there are no models"));
+        let speech = Speech { ears, voices: Voices::stub(Script), language: Arc::new(English) };
+        let routes = router(Arc::new(speech));
+        let ask = async |method: &str, path: &str, origin: Option<&str>| {
+            let mut request = Request::builder().method(method).uri(path);
+            if let Some(origin) = origin {
+                request = request.header("origin", origin);
+            }
+            routes.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap().status().as_u16()
+        };
+        for (method, path) in [("GET", "/voices"), ("GET", "/listen"), ("POST", "/rest"), ("POST", "/speech")] {
+            assert_eq!(ask(method, path, Some("https://evil.example")).await, 403, "{path}");
+        }
+        assert_eq!(ask("GET", "/voices", None).await, 200);
+        assert_eq!(ask("POST", "/rest", None).await, 204);
+    }
+
+    #[tokio::test]
+    async fn speech_that_was_cut_short_does_not_look_whole() {
+        assert_eq!(say("one two").await.1.unwrap(), "onetwo");
+        for text in ["one two fail", "one panic"] {
+            let (status, heard) = say(text).await;
+            assert!(status == 200 && heard.is_err(), "{text}: {heard:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failure_before_any_sound_says_why() {
+        for (text, reason) in [("fail", "the card is full"), ("panic", "the voice engine crashed")] {
+            let (status, heard) = say(text).await;
+            assert!(status == 500 && heard.unwrap().starts_with(reason), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_text_has_a_limit() {
+        let (status, reason) = say(&"a".repeat(2001)).await;
+        assert_eq!((status, reason.unwrap().as_str()), (400, "Send a text of up to 2000 characters."));
+    }
+
+    #[tokio::test]
+    async fn silence_is_not_a_failure() {
+        let (status, heard) = say("#").await;
+        assert_eq!((status, heard.unwrap().as_str()), (200, ""));
+
+        let mut wav = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data".to_vec();
+        wav.extend([0; 4]);
+        let (status, heard) = post("/transcriptions", wav).await;
+        assert_eq!((status, heard.unwrap().as_str()), (200, r#"{"text":""}"#));
+    }
+}
