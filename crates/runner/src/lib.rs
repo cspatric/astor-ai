@@ -3,7 +3,10 @@
 
 mod error;
 mod paths;
+mod supervisor;
 mod text;
 mod tools;
 
 pub use paths::Root;
+pub use supervisor::{SUPERVISE, supervise};
+pub use tools::command::Commands;

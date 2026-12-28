@@ -3,6 +3,8 @@ mod files;
 mod search;
 mod walk;
 
+pub mod command;
+
 use astor_protocol::{FileChange, ToolOutcome, ToolRequest, tool};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
