@@ -9,6 +9,7 @@ pub mod change;
 pub mod conversation;
 pub mod diff;
 pub mod effort;
+pub mod memory;
 pub mod message;
 pub mod model;
 pub mod output;

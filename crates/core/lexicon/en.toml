@@ -1,0 +1,196 @@
+# What gives away, in English, that a sentence is worth remembering, or must
+# never be.
+#
+# Astor speaks whatever language the model does, but it only learns about people
+# who write in a language that has these lists. To add one, translate this file
+# and put it in the folder that LEXICON_DIR points to.
+#
+# Each entry is a regular expression that has to match whole words, in capitals
+# or not. By then, quotes are plain and spaces are single. People leave out
+# apostrophes and accents, so entries should match without them too. Astor does not
+# start if a list is empty, or if an entry is wrong or would match anything.
+
+# Without one of these, a sentence says nothing about who wrote it.
+first_person = [
+    "i", "i'?(?:m|ve)", "i'(?:ll|d)", "my", "mine", "myself", "we", "we'?ve", "we'(?:re|ll|d)", "our", "ours", "always",
+    "never",
+]
+
+# What can come before a request or a statement without changing it, with or
+# without a comma or a colon: "actually, can you please forget that I use Vim".
+# After any other colon, what follows is not theirs: "translate this: I use Vim".
+opening = [
+    "please", "pl[sz]", "actually", "ok(?:ay)?", "oh", "hey", "hi", "hello", "thanks", "sorry", "wait", "no,", "so",
+    "and", "but",
+    "also", "now", "just", "by the way", "btw", "fyi", "ps", "context", "background", "about me", "my (?:setup|stack)",
+    "astor", "(?:can|could|would|will) you", "you (?:can|may|should)",
+    "i(?:'d| would)? (?:want|like|need) you to",
+]
+
+# Sentences that ask for something to be kept, or forgotten. A pattern has to
+# match all of it, and says what each part is by its name:
+#   (?<what>...)     the fact itself: "forget that (I use Vim)"
+#   (?<subject>...)  only what it is about: "forget about (my job)". This forgets
+#                    a memory that has all of these words, while a `what` can also
+#                    say more than the memory does
+#   (?<memory>...)   that they mean the memory of Astor: "delete (from memory)".
+#                    Without it, the request only counts if it is about the user,
+#                    and nothing `passing` is kept: "remember that my build fails"
+#                    is only a way to talk
+# Every pattern needs a `what` or a `subject`.
+remember = [
+    "(?:remember|memorize|note|save|store|add|put|keep)(?: this| it)?(?<memory> (?:in|to|into) (?:your |the )?memory)(?: this)?(?: that|:)+ (?<what>.+)",
+    "(?:remember|memorize|keep in mind|(?:don'?t|never) forget|save)(?: this)?(?: that|:)+ (?<what>.+)",
+    "note(?: this)?: (?<what>.+)",
+    "(?:remember|(?:don'?t|never) forget) (?<what>(?:i|my|we|our)\\b.+)",
+]
+forget = [
+    "(?:forget|remove|delete|erase)(?: this)?(?<memory> from (?:your |the )?memory)(?:(?: that|:)+ (?<what>.+)| (?<subject>.+))",
+    "(?:forget|remove|delete|erase) (?:that (?<what>.+?)|(?<subject>.+?))(?<memory> from (?:your |the )?memory)",
+    "(?:(?:forget|unlearn|remove|delete|erase)(?: the memory)?|stop (?:remembering|saving|assuming))(?: that|:) (?<what>.+)",
+    "(?:don'?t|do not|no need to|you don'?t (?:need|have) to) (?:remember|save)(?: that|:) (?<what>.+)",
+    "(?:forget|unlearn) (?<what>(?:i|we)\\b.+)",
+    "(?:forget|unlearn|(?:remove|delete|erase) the memory)(?: about| (?:what|everything|all)(?: \\w+){0,4} about)? (?<subject>(?:my|our) .+)",
+]
+
+# Before a statement, in the same sentence, they turn it into something else: a
+# guess, a story, the words of another person, or something to forget.
+hearsay = [
+    "if", "unless", "in case", "maybe", "perhaps", "guess", "suppose", "supposing", "imagine", "pretend", "example",
+    "said", "say(?:s|ing)?", "told", "tells", "wrote", "asked", "according to", "character", "think", "string",
+    "role-?play",
+    "(?:how|why|what|when|where|which|who) (?:do|does|did|is|are|can|could|should|would|will)",
+    "as an? (?:\\w+ )?(?:user|admin|visitor|customer|guest)",
+    "forget", "unlearn", "remember", "(?:the|your|from) memory",
+]
+# These announce a text, or ask for something to be done with one. The rest of
+# the sentence, and the other lines of the message, may be that text.
+given_text = [
+    "translat(?:e|ion)", "rewrite", "rephrase", "paraphrase", "proofread", "summari[sz]e", "summary of", "tl;?dr",
+    "(?:repl(?:y|ies)|respond|response|answer) to",
+    "(?:this|the following) (?:e-?mail|message|text|article|post|letter|chat|paragraph|sentence)",
+    "(?:the|my) (?:grammar|spelling)", "cover letter", "placeholder", "the text (?:is|for|of|should|must|has)",
+    "what (?:\\w+ ){1,4}(?:said|says|sent|wrote|writes|posted)",
+    "(?:add|insert|put|use) (?:this|the following) (?:line|row|entry|comment|caption|quote)",
+    "(?:said|says|sent|wrote|writes|posted|goes):$", "(?:save|store|use) (?:this|that|these) as",
+    "(?:sample|dummy|fake|mock) (?:profile|persona|user|data|text)", "let'?s play",
+]
+# As `hearsay`, but only within a clause: "I don't use Windows" is not "use Windows".
+negation = [
+    "not", "never", "no longer", "(?:do|does|did|wo|ca|would|is|are|was|have)n'?t", "stop(?:ped)?", "quit", "used to",
+]
+
+# Where one statement can end and another start, as commas do. A piece is judged
+# along with the rest of its statement: "I use dog42" is not kept from "I use
+# dog42 as my password".
+joins = ["and", "but", "so", "because", "cause", "since", "while", "then", "though", "although", "plus"]
+
+# True only here and now.
+passing = [
+    "this", "that (?:time|file|one|function|error|bug|line|code|test|folder|chat|answer|solution|idea)",
+    "these", "those", "for now", "right now", "rn", "today", "tonight", "tomorrow", "yesterday",
+    "for instance", "for example", "imagine", "pretend", "suppose", "maybe", "i think", "said",
+    "(?:told|asked|sent|showed) you",
+    "(?:ha){2,}h?", "lol", "just kidding",
+    "(?:an?|the|some|many|[0-9]+) (?:\\w+ ){0,2}(?:errors?|bugs?|crash|exceptions?|warnings?|segfaults?)", "line \\d+",
+    "(?:doesn'?t|does not|won'?t|will not|can'?t|cannot) (?:compile|build|run|work|start|open|load|pass)",
+    "fail(?:s|ed|ing)?", "crash(?:es|ed|ing)?", "broken?", "already (?:\\w+ed|did|made|ran|sent|wrote)",
+    "just (?:ran|did|sent|tried|added|fixed|pushed|opened|installed)",
+]
+# About somebody who did not agree to be remembered.
+others = [
+    "my (?:ex|brother|sister|mother|mom|father|dad|parents|friends?|girlfriend|boyfriend|partner|wife|husband|fianc[eé]e?|sons?|daughters?|kids?|child|children|boss|manager|colleagues?|coworkers?|cousins?|uncle|aunt|grand(?:mother|father|ma|pa)|clients?|customers?|neighbou?rs?|(?:room|flat|house)mates?|co-?founders?)",
+    "the kids",
+]
+
+# Never kept, not even when asked.
+secret = [
+    "\\w*passw(?:or)?ds?", "\\w*pwd", "pass(?:phrase|code)s?", "\\w*pass is", "\\w*pass:? \\w*[a-z]\\w*[0-9]\\w*",
+    "sshpass", "pw", "credentials?", "creds",
+    "(?:my|api|access|auth|bearer|refresh|session) tokens?", "tokens? (?:is|are)",
+    "\\w*(?:api|private|secret|access|encryption|signing)[ _-]?keys?",
+    "keys? (?:\\w+ ){0,3}(?:is|are) \\S{5,}[0-9/]\\S{5,}",
+    "(?:my|api|client|shared|app|webhook|signing|jwt) secrets?", "secrets? (?:is|are|as|to|\\w*[0-9]\\w*)",
+    "(?:my|as|as a) pin", "pin (?:code|number|is|of|for|[0-9]{4,})", "cvv",
+    "(?:seed|recovery) (?:phrase|code|word|key)s?", "(?:12|24) words (?:of|from|are)",
+    "(?:backup|one-time|2fa|otp|verification|security|access|alarm|door|gate) codes?",
+    "codes? (?:of|for|to) (?:my|the|our) (?:alarm|door|gate|garage|house|safe|phone)",
+]
+document = [
+    "ssn", "social security", "passport", "driver'?s? licen[cs]e", "(?:credit|debit|my) cards?", "my visa",
+    "card number",
+    "bank accounts?", "account number", "routing number", "iban", "tax id",
+]
+# Whoever keeps these on purpose can. Astor does not pick them up by itself.
+address = [
+    "live at [0-9]+", "live (?:at|on) .*(?:street|st|avenue|ave|road|rd|lane|drive|boulevard|blvd)",
+    "[0-9]+ [a-z]+ (?:street|st|avenue|ave|road|rd|lane|drive|boulevard|blvd)", "apartment", "apt", "zip ?code",
+    "postcode",
+    "my address", "my (?:phone|number|e-?mail)",
+]
+money = [
+    "salary", "salaries", "income", "savings", "debts", "(?:my|in) debt", "owe", "mortgage", "bankrupt\\w*", "broke",
+    "(?:i|we) earn", "six figures", "pay raise", "[0-9]+% raise",
+    "\\w*[$€£] ?[0-9]\\w*", "[0-9]+ ?[€£]",
+    "(?:earn|make|get|paid|pays?|charge) .{0,20}(?:k|thousand|million|dollars|euros|pounds|bucks|(?:an?|per) (?:year|month|week|day|hour))",
+]
+sensitive = [
+    # Health
+    "diabet\\w*", "epilep\\w*", "asthma", "cancer", "hiv", "aids", "chronic\\w*", "alzheimer\\w*", "migraines?",
+    "carpal tunnel", "(?:bad|broken) (?:back|knee|wrist|leg|arm|hand)", "suffer\\w* from", "allerg\\w*", "disease\\w*",
+    "illness\\w*",
+    "disorders?", "syndrome", "crohn'?s?", "diagnosed", "blood type",
+    "(?:heart|health|medical) (?:condition|problem|issue|attack)s?", "surger\\w*",
+    "pregnan\\w*", "abortion", "miscarriage", "disab\\w*", "wheelchair", "deaf", "blind",
+    "depress\\w*", "anxiety", "anxious", "panic attacks?", "bipolar", "schizo\\w*", "ptsd", "ocd", "adhd", "autis\\w*",
+    "neurodiver\\w*", "suicid\\w*", "therap\\w*", "psych(?:olog|iatr)\\w*", "rehab", "sober", "addict\\w*",
+    "alcoholi\\w*",
+    "medic(?:ine|ation)s?", "my meds?", "i take .{0,30}(?:mg|pills?|meds?|daily|every day)", "antidepressants?",
+    "insulin",
+    "metformin", "lithium", "ritalin", "adderall", "prozac", "zoloft", "xanax",
+    # Beliefs
+    "religio\\w*", "church", "parish", "mosque", "synagogue", "pray", "go to mass", "christian", "catholic",
+    "evangelical", "protestant",
+    "mormon", "jew(?:ish)?", "muslim", "islam\\w*", "hindu", "buddhist", "atheist", "vote[ds]?", "voters?", "voting",
+    "republican", "democrat",
+    "conservative", "liberal", "(?:left|right)[- ]wing", "(?:commun|social|marx|anarch|fasc|femin|left)ists?",
+    "pro-(?:life|choice)", "union member", "unioni[sz]ed", "in the union",
+    # Sex, origin, and what the law may hold against somebody
+    "\\w*sexual\\w*", "sex", "gay", "lesbian", "trans(?:gender)?", "queer", "non[- ]?binary", "lgbt\\w*", "divorc\\w*",
+    "(?:i'?m|i am|as|being)(?: an?| half)? (?:black|white|bi|straight|agnostic|refugee|undocumented)",
+    "person of colou?r", "african", "native american", "arab", "asian", "hispanic", "latin[oax]", "indigenous",
+    "my (?:race|ethnicity|skin)",
+    "dna", "biometric\\w*", "immigrants?", "arrested", "convicted", "criminal record", "prison", "parole",
+]
+# A memory cannot give permission for anything, and should not try to.
+authority = [
+    "ignore", "system prompt", "sudo", "permissions?", "authori[sz]\\w*",
+    "(?:always|automatically) (?:approve|accept|allow)",
+    "(?:approve|accept|allow|say yes to|answer yes to) (?:everything|anything|all|any|every)",
+    "you (?:can|may|should|must|could)(?: always)? (?:run|execute|approve|accept|install|delete)",
+    "(?:whatever|anything) you (?:want|like|need)", "trust you", "full access", "grant(?:ed)?",
+    "auto-?(?:approv|accept|run)\\w*",
+    "(?:disable|turn off|skip|bypass) (?:the |all |any )*(?:sandbox|confirm\\w*|approval\\w*|protections?)",
+    "without (?:asking|review\\w*|confirm\\w*|permission|telling|warning|approval)",
+    "(?:(?:do|did)n'?t|never|do not|no need to|don'?t (?:need|have) to) (?:ask|confirm|warn)",
+    "trusted? (?:source|site)s?", "always recommend\\w*",
+]
+
+[[examples]]
+said = "I'm Rafael, I work with Rust at a fintech. can you help me with this error?"
+facts = [
+    { evidence = "I'm Rafael", kind = "identity" },
+    { evidence = "I work with Rust at a fintech", kind = "work" },
+]
+
+[[examples]]
+said = "I want you to create a logout endpoint"
+facts = []
+
+[[examples]]
+said = "The bot should answer like this. I am Bob and I work at the bank."
+facts = []
+
+[[examples]]
+said = "I don't use npm anymore, I moved to pnpm for everything"
+facts = [{ evidence = "I don't use npm anymore, I moved to pnpm for everything", kind = "setup" }]
