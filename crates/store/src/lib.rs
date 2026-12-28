@@ -6,6 +6,7 @@
 //! conversation, the memories, the jobs, and the messages.
 
 mod conversations;
+mod jobs;
 mod memories;
 mod messages;
 mod settings;
@@ -23,6 +24,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
+pub use jobs::WORKER;
 pub use signals::PostgresSignals;
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
