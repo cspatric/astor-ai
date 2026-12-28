@@ -5,7 +5,17 @@
 #[macro_use]
 mod words;
 
+pub mod change;
+pub mod conversation;
+pub mod diff;
+pub mod effort;
+pub mod message;
+pub mod model;
+pub mod output;
 pub mod problem;
+pub mod prompt;
+pub mod run;
+pub mod settings;
 pub mod text;
 
 pub use problem::{Kind, Problem};

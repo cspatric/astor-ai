@@ -1,0 +1,105 @@
+//! What the user can adjust, and the limits of each choice.
+
+use std::{collections::BTreeMap, ops::RangeInclusive};
+
+use serde::{Deserialize, Serialize};
+
+use crate::domain::{
+    Problem,
+    conversation::{Effort, Mode},
+    model::Model,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub user_name: String,
+    pub custom_instructions: String,
+    pub default_model: Option<String>,
+    pub default_mode: Mode,
+    pub default_effort: Effort,
+    /// Context window by model id, where it differs from the model's own.
+    pub context_windows: BTreeMap<String, u32>,
+    /// Percentage of the window that a conversation may fill before its start
+    /// is summarized.
+    pub summarize_at: u32,
+    /// For the program in front of the API: send a dictated message as soon as it
+    /// is transcribed. Nothing here uses it.
+    pub send_after_dictation: bool,
+    /// Who reads the answers. Empty for the first voice there is.
+    pub voice: String,
+    /// Keep what the user tells about themselves, for the next conversations.
+    pub learn_about_me: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            user_name: String::new(),
+            custom_instructions: String::new(),
+            default_model: None,
+            default_mode: Mode::default(),
+            default_effort: Effort::default(),
+            context_windows: BTreeMap::new(),
+            summarize_at: 65,
+            send_after_dictation: false,
+            voice: String::new(),
+            learn_about_me: true,
+        }
+    }
+}
+
+impl Settings {
+    pub const MAX_INSTRUCTIONS: usize = 4000;
+
+    /// How much of the window may fill up before the summary.
+    pub const SUMMARIZE_AT: RangeInclusive<u32> = 40..=80;
+
+    /// The model with the window that the user chose for it.
+    pub fn apply_to(&self, model: Model) -> Model {
+        let chosen = self.context_windows.get(&model.id).copied();
+        model.with_context(chosen)
+    }
+
+    pub fn check(&self) -> Result<(), Problem> {
+        if self.custom_instructions.chars().count() > Self::MAX_INSTRUCTIONS {
+            let message = format!("The instructions can have up to {} characters.", Self::MAX_INSTRUCTIONS);
+            return Err(Problem::invalid("instructions_too_long", message).with("max", Self::MAX_INSTRUCTIONS));
+        }
+        if !Self::SUMMARIZE_AT.contains(&self.summarize_at) {
+            let (min, max) = (*Self::SUMMARIZE_AT.start(), *Self::SUMMARIZE_AT.end());
+            let message = format!("The automatic summary must happen between {min}% and {max}% of the context.");
+            return Err(Problem::invalid("summary_out_of_range", message).with("min", min).with("max", max));
+        }
+        if self.context_windows.values().any(|window| *window < Model::SMALLEST_CONTEXT) {
+            let message = format!("The context needs at least {} tokens.", Model::SMALLEST_CONTEXT);
+            return Err(Problem::invalid("context_too_small", message).with("min", Model::SMALLEST_CONTEXT));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_out_of_range_are_explained() {
+        let code = |change: fn(&mut Settings)| {
+            let mut settings = Settings::default();
+            change(&mut settings);
+            settings.check().err().map(|problem| problem.code)
+        };
+        assert_eq!(code(|_| {}), None);
+        assert_eq!(code(|s| s.custom_instructions = "x".repeat(4001)).as_deref(), Some("instructions_too_long"));
+        assert_eq!(code(|s| s.summarize_at = 90).as_deref(), Some("summary_out_of_range"));
+        let tiny = |s: &mut Settings| s.context_windows = [("m".to_owned(), 10)].into();
+        assert_eq!(code(tiny).as_deref(), Some("context_too_small"));
+    }
+
+    #[test]
+    fn settings_saved_by_an_older_version_still_open() {
+        let old: Settings = serde_json::from_str(r#"{"user_name":"Ana","unknown":1}"#).unwrap();
+        assert_eq!((old.user_name.as_str(), old.summarize_at, old.learn_about_me), ("Ana", 65, true));
+    }
+}

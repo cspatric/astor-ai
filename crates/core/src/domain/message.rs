@@ -1,0 +1,178 @@
+//! Messages as they are kept: what the model reads and writes, plus what it
+//! takes to show them.
+
+use astor_protocol::ChangeKind;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::domain::{
+    diff::DiffStat,
+    prompt::{Role, StopReason, Usage},
+};
+
+/// One message of the tree. Editing or asking again adds a sibling, so nothing
+/// that was said is ever lost.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Message {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    pub role: Role,
+    pub content: Vec<Block>,
+    /// The model's own output, byte for byte: see `prompt::Message`.
+    #[serde(skip)]
+    pub raw: Option<String>,
+    /// What the model is told along with it and the user does not see.
+    #[serde(skip)]
+    pub notes: Option<String>,
+    /// Pieces of the text that came from somewhere else.
+    #[serde(skip)]
+    pub pasted: Vec<String>,
+    pub model: Option<String>,
+    pub stop_reason: Option<StopReason>,
+    pub input_tokens: Option<u32>,
+    pub cached_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+    pub duration_ms: Option<u32>,
+    pub created_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Block {
+    Text {
+        text: String,
+    },
+    Attachment {
+        name: String,
+        text: String,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        input: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defect: Option<Defect>,
+    },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        #[serde(default)]
+        is_error: bool,
+        #[serde(flatten)]
+        details: ResultDetails,
+    },
+    /// Asks the model to go over its own changes, given as a diff. Written by
+    /// the agent, not by the user.
+    Review {
+        changes: String,
+    },
+}
+
+words! {
+    /// Why a call must not be trusted as written.
+    pub enum Defect {
+        /// The answer ended in the middle of it.
+        CutOff = "cut_off",
+        Unreadable = "unreadable",
+        /// It may be only a quote, from a file for example: it came inside a
+        /// block of code, or without the mark that calls start with.
+        Quoted = "quoted",
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResultDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub timed_out: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub denied: bool,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeSummary {
+    pub id: Uuid,
+    pub path: String,
+    pub kind: ChangeKind,
+    #[serde(flatten)]
+    pub stat: DiffStat,
+}
+
+/// A message about to be kept. Who keeps it gives it an id and a date.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewMessage {
+    pub role: Role,
+    pub parent_id: Option<Uuid>,
+    pub content: Vec<Block>,
+    pub raw: Option<String>,
+    pub notes: Option<String>,
+    pub pasted: Vec<String>,
+    pub model: Option<String>,
+    pub stop_reason: Option<StopReason>,
+    pub usage: Option<Usage>,
+    pub duration_ms: Option<u32>,
+}
+
+impl NewMessage {
+    pub fn from_user(parent_id: Option<Uuid>, content: Vec<Block>) -> Self {
+        Self {
+            role: Role::User,
+            parent_id,
+            content,
+            raw: None,
+            notes: None,
+            pasted: Vec::new(),
+            model: None,
+            stop_reason: None,
+            usage: None,
+            duration_ms: None,
+        }
+    }
+}
+
+impl Message {
+    /// Whether the user wrote it, as opposed to the agent on their behalf.
+    pub fn is_request(&self) -> bool {
+        self.role == Role::User
+            && self.content.iter().any(|b| matches!(b, Block::Text { .. } | Block::Attachment { .. }))
+    }
+
+    /// The calls it makes, in order.
+    pub fn calls(&self) -> impl Iterator<Item = Call> + '_ {
+        self.content.iter().filter_map(|block| match block {
+            Block::ToolUse { id, name, input, defect } => {
+                Some(Call { id: id.clone(), name: name.clone(), input: input.clone(), defect: *defect })
+            }
+            _ => None,
+        })
+    }
+}
+
+/// The text a person sees in these blocks, without attachments or tools.
+pub fn visible_text(blocks: &[Block]) -> String {
+    let texts: Vec<&str> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    texts.join(" ")
+}
+
+/// Something the model asked to be done.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+    pub defect: Option<Defect>,
+}

@@ -1,0 +1,113 @@
+//! What a model reads and writes, in the shape of the Messages API.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+words! {
+    pub enum Role {
+        User = "user",
+        Assistant = "assistant",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Block {
+    Text {
+        text: String,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    ToolResult {
+        tool_use_id: String,
+        content: String,
+        #[serde(default)]
+        is_error: bool,
+    },
+}
+
+impl Block {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text { text: text.into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Message {
+    pub role: Role,
+    pub blocks: Vec<Block>,
+    /// The model's own output, byte for byte. Replaying it keeps the prompt a
+    /// strict extension of the previous one, so the server reuses its cache.
+    pub raw: Option<String>,
+}
+
+impl Message {
+    /// Roughly how much of the context it takes, in characters.
+    pub fn length(&self) -> usize {
+        self.blocks
+            .iter()
+            .map(|block| match block {
+                Block::Text { text } => text.len(),
+                Block::ToolUse { input, .. } => input.to_string().len() + 80,
+                Block::ToolResult { content, .. } => content.len() + 40,
+            })
+            .sum()
+    }
+
+    pub fn user(text: impl Into<String>) -> Self {
+        Self { role: Role::User, blocks: vec![Block::text(text)], raw: None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub input_schema: Value,
+}
+
+impl Tool {
+    pub fn property(&self, name: &str) -> Option<&Value> {
+        self.input_schema.get("properties")?.get(name)
+    }
+
+    pub fn required(&self) -> impl Iterator<Item = &str> {
+        self.input_schema.get("required").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    pub input_tokens: u32,
+    #[serde(rename = "cache_read_input_tokens")]
+    pub cached_tokens: u32,
+    pub output_tokens: u32,
+}
+
+words! {
+    /// Why the model stopped writing.
+    pub enum StopReason {
+        EndTurn = "end_turn",
+        ToolUse = "tool_use",
+        MaxTokens = "max_tokens",
+        /// It got stuck repeating itself and was stopped.
+        Repetition = "repetition",
+        Cancelled = "cancelled",
+    }
+}
+
+/// The text among these blocks, without the calls.
+pub fn plain_text(blocks: &[Block]) -> String {
+    let texts: Vec<&str> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text { text } => Some(text.trim()),
+            _ => None,
+        })
+        .collect();
+    texts.join("\n")
+}
