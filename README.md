@@ -1,1 +1,162 @@
-# astor-ai
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="Astor" width="180">
+  </picture>
+</p>
+
+Astor is a coding assistant that runs entirely on your own computer. It chats, edits files, runs commands, listens,
+speaks, and gets to know you, with open models served by [Ollama](https://ollama.com). Nothing you say, write, or show
+it leaves the machine.
+
+This repository is the backend: an HTTP API, the worker that does the job behind it, and the services around them,
+written in Rust.
+
+- **An agent, not just a chat.** It reads, searches, edits, and runs things in a folder of yours, asks before it does,
+  shows what it is about to change, and can undo every edit it made.
+- **Work that survives.** Answers are jobs in a queue. Close the connection or kill the worker, and the answer goes on
+  from where it was, without running a command twice.
+- **A memory of its own.** It picks up what you tell it about yourself, word for word, and never from a file it read.
+  You can see all of it and correct it, and what you make it forget stays forgotten.
+- **A voice.** You can talk to it and interrupt it. On a computer with an NVIDIA card, it breathes and changes its tone
+  as a person does; on any other, a lighter voice takes its place.
+- **Made for small computers.** It was built on a laptop with a 6 GB graphics card, which the model and the voice share.
+
+## Getting started
+
+You need Linux, [Docker](https://docs.docker.com/engine/install/) with Compose, [just](https://just.systems), and
+[Ollama](https://ollama.com/download) with one of the models that Astor speaks to: Qwen3 Coder (about 16 GB of free
+memory) or Qwen3 Coder Next (about 48 GB, or 20 GB for the smallest quantizations).
+
+```bash
+ollama pull qwen3-coder:30b
+
+git clone https://github.com/cspatric/astor-ai && cd astor-ai
+just setup ~/projects    # the folder where the agent may work; writes .env
+just models              # what it listens and speaks with, about 650 MB
+just up                  # builds everything the first time, then http://localhost:8780
+```
+
+Start a conversation in one of your folders, say something, and follow the answer as it is written (this uses `jq`):
+
+```bash
+api=http://localhost:8780/v1 json='content-type: application/json'
+
+chat=$(curl -s $api/conversations -H "$json" -d "{\"workspace\": \"$HOME/projects/shop\"}" | jq -r .id)
+run=$(curl -s $api/conversations/$chat/messages -H "$json" \
+  -d '{"content": [{"type": "text", "text": "Why does the cart test fail?"}]}' | jq -r .run_id)
+curl -N $api/runs/$run/events
+```
+
+Before it edits a file or runs a command, the agent sends `approval_requested` and waits. From another terminal, with
+the same variables:
+
+```bash
+curl $api/runs/$run/approvals/toolu_… -H "$json" -d '{"decision": "allow"}'
+```
+
+There is also a stateless endpoint in the format of Anthropic's Messages API, so programs written for it can use your
+local models by changing one address:
+
+```python
+from anthropic import Anthropic
+
+astor = Anthropic(base_url="http://localhost:8780", api_key="not needed")
+print(astor.messages.create(
+    model="qwen3-coder:30b",
+    max_tokens=300,
+    messages=[{"role": "user", "content": "Write a haiku about borrow checkers."}],
+).content[0].text)
+```
+
+[docs/api.md](docs/api.md) describes every route, event, and error.
+
+### A lifelike voice
+
+With an NVIDIA card and its [container toolkit][toolkit]:
+
+```bash
+just models --lifelike    # 1.5 GB more
+just up-gpu
+```
+
+You can also give it a voice from a recording of 5 to 15 seconds, of someone who agreed to it:
+
+```bash
+just voice emma "Emma" recording.wav "Everything that is said in the recording, word for word."
+```
+
+[toolkit]: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
+
+## How it works
+
+```mermaid
+flowchart LR
+  you([your page or program]) -->|HTTP, events| api
+  subgraph astor [ ]
+    api -->|saves the message and the job| db[(Postgres)]
+    worker -->|takes jobs, saves each step| db
+    worker -->|tools| runner
+    api -->|folders, undo| runner
+    api --> speech
+  end
+  api & worker --> ollama([Ollama])
+  runner --> files([your folder])
+```
+
+| Piece | What it does | What it cannot do |
+|---|---|---|
+| `api` | Answers requests and streams what happens | Run anything itself |
+| `worker` | Runs the agent and the background jobs; start as many as you like | Reach the internet, or touch your files by itself |
+| `runner` | Executes what the model asks for, in your folder and nowhere else | Reach the API or the database |
+| `speech` | Turns speech into text and text into speech | Reach the internet |
+| `db` | Keeps conversations, memories, settings, and the queue | Reach the internet |
+
+The code is a workspace of six crates, whose dependencies only point inwards:
+
+```
+crates/
+  core/       the rules, the use cases, the agent, and the traits they need: no HTTP, no SQL
+  store/      those traits on Postgres, and the queue; the only crate that knows SQL
+  api/        the program: HTTP on one side; Ollama, the runner, and the speech service on the other
+  protocol/   what the worker and the runner say to each other
+  runner/     the tools: read, write, edit, search, run
+  speech/     ears and voices
+```
+
+[docs/architecture.md](docs/architecture.md) follows a message from the moment it is sent, and explains what happens
+when something breaks on the way. The choices that were hard to make, and what was turned down, are in
+[docs/decisions](docs/decisions).
+
+## Security
+
+The API can run commands on your computer, so it only listens on that computer, and turns websites away. It has no
+login: do not expose it to a network. What the model decides runs in a container that sees a single folder, without your
+keys, your environment, or the rest of Astor. That container does reach the internet, because installing packages needs
+it.
+
+By default the agent asks before each edit and each command. In `auto` mode it does not, so keep that mode for folders
+under version control. [SECURITY.md](SECURITY.md) says what is protected from what, and how to report a problem.
+
+## Developing
+
+```bash
+just db       # a Postgres for the tests
+just check    # format, lint, and test everything, as CI does
+just eval     # thirteen real tasks on real files, with the models you have; needs just up
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) shows where to add a tool, a kind of job, a language, or a voice.
+
+## Limits worth knowing
+
+- It speaks the formats of Qwen3 Coder and Qwen3 Coder Next. Another family of models needs a new dialect, in
+  [`crates/api/src/adapters/ollama`](crates/api/src/adapters/ollama).
+- One answer is written at a time: there is one graphics card. Others wait in line, and nothing is lost.
+- It is for one person. There are no accounts.
+
+## License
+
+[Apache 2.0](LICENSE). The models are downloaded separately, each under its own license: Cohere Transcribe, Phonon, and
+Qwen3-TTS under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD 2-Clause. The lifelike voices run on
+[qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp), under MIT.
