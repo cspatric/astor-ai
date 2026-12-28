@@ -10,6 +10,7 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+astor-core = { path = "crates/core" }
 astor-protocol = { path = "crates/protocol" }
 astor-runner = { path = "crates/runner" }
 anyhow = "1"

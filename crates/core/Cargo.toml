@@ -1,0 +1,36 @@
+[package]
+name = "astor-core"
+description = "What Astor is and does: its rules, its use cases, and what they need from the outside. No driver and no framework."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Stand-ins for the ports, and the suite that every implementation must pass.
+testing = []
+
+[dependencies]
+astor-protocol.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+jiff.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar = "3"
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+tracing.workspace = true
+unicode-normalization.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+astor-core = { path = ".", features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

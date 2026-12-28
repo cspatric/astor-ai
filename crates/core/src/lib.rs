@@ -1,0 +1,15 @@
+//! What Astor is and does, free of any technology.
+//!
+//! - [`domain`]: the rules. Plain data and functions, without I/O.
+//! - [`ports`]: what the rest needs from the outside world, as small traits.
+//! - [`agent`]: the loop that lets a model act.
+//! - [`chat`]: what a person can ask of a conversation.
+//! - [`memory`]: getting to know the user, and telling new conversations.
+//! - [`jobs`]: background work, and the worker that runs it.
+//! - [`mod@line`]: who gets to use the model next.
+//!
+//! Drivers and frameworks live in other crates, which depend on this one and
+//! never the other way around. The one thing shared with the outside is
+//! `astor-protocol`, the vocabulary of the tools, which the runner speaks too.
+
+pub mod domain;
