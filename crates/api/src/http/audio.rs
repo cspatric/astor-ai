@@ -1,0 +1,92 @@
+//! Speech in both directions, done by another service on this computer.
+
+use std::sync::Arc;
+
+use astor_core::domain::Problem;
+use axum::{
+    Json as Answer,
+    body::Body,
+    extract::{Multipart, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse as _, Response},
+};
+use hyper_util::rt::TokioIo;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{App, error::ApiResult, extract::Json};
+use crate::adapters::{Speech, speech};
+
+type Shared = State<Arc<App>>;
+
+fn service(app: &App) -> ApiResult<&Speech> {
+    Ok(app.speech.as_ref().ok_or_else(speech::unreachable)?)
+}
+
+pub async fn transcribe(State(app): Shared, mut form: Multipart) -> ApiResult<Answer<Value>> {
+    let service = service(&app)?;
+    let mut audio = None;
+    while let Some(field) = form.next_field().await? {
+        if field.name() == Some("file") {
+            audio = Some(field.bytes().await?);
+        }
+    }
+    let wav = audio.filter(|bytes| bytes.starts_with(b"RIFF")).ok_or_else(speech::not_audio)?;
+    Ok(Answer(json!({ "text": service.transcribe(wav).await? })))
+}
+
+/// The voices that can read answers.
+pub async fn voices(State(app): Shared) -> ApiResult<Answer<Value>> {
+    Ok(Answer(service(&app)?.voices().await?))
+}
+
+#[derive(Deserialize)]
+pub struct Speak {
+    input: String,
+    /// Another voice than the one in the settings, to try it out.
+    voice: Option<String>,
+}
+
+/// Text to speech: 16-bit samples at 24 kHz, sent as they are made.
+pub async fn speak(State(app): Shared, Json(body): Json<Speak>) -> ApiResult<Response> {
+    let voice = match body.voice {
+        Some(voice) => voice,
+        None => app.settings.load().await?.voice,
+    };
+    let (speaker, sound) = service(&app)?.speak(&body.input, &voice).await?;
+    let mut response = ([(header::CONTENT_TYPE, "audio/pcm")], Body::from_stream(sound)).into_response();
+    if let Some(speaker) = speaker {
+        response.headers_mut().insert(speech::VOICE, speaker);
+    }
+    Ok(response)
+}
+
+/// A conversation: the microphone goes one way, and what was understood comes
+/// back. The two ends speak WebSocket to each other, and this only connects them.
+pub async fn listen(State(app): Shared, mut request: Request) -> ApiResult<Response> {
+    let voice = app.settings.load().await?.voice;
+    let asked = [header::CONNECTION, header::UPGRADE, header::SEC_WEBSOCKET_KEY, header::SEC_WEBSOCKET_VERSION];
+    let answer = service(&app)?.listen(only(request.headers(), &asked), &voice).await?;
+    if answer.status() != StatusCode::SWITCHING_PROTOCOLS {
+        return Err(Problem::invalid("invalid_request", "This address only speaks WebSocket.").into());
+    }
+    let headers = only(answer.headers(), &[header::CONNECTION, header::UPGRADE, header::SEC_WEBSOCKET_ACCEPT]);
+    let page = hyper::upgrade::on(&mut request);
+    let closing = app.closing.clone();
+    tokio::spawn(async move {
+        // The page gets its side only after this function answers.
+        if let (Ok(page), Ok(mut service)) = tokio::join!(page, answer.upgrade()) {
+            let mut page = TokioIo::new(page);
+            // Either end leaving is how every conversation ends.
+            tokio::select! {
+                _ = tokio::io::copy_bidirectional(&mut page, &mut service) => {}
+                () = closing.cancelled() => {}
+            }
+        }
+    });
+    Ok((StatusCode::SWITCHING_PROTOCOLS, headers).into_response())
+}
+
+fn only(headers: &HeaderMap, names: &[header::HeaderName]) -> HeaderMap {
+    names.iter().filter_map(|name| Some((name.clone(), headers.get(name)?.clone()))).collect()
+}

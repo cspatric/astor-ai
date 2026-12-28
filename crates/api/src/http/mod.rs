@@ -1,0 +1,132 @@
+//! The API that pages and other programs use. Handlers only translate: what
+//! happens is decided in `astor_core`.
+
+mod audio;
+mod changes;
+mod conversations;
+mod error;
+mod events;
+mod extract;
+mod guard;
+mod health;
+mod memories;
+mod messages;
+mod preview;
+mod runs;
+mod system;
+
+use std::sync::Arc;
+
+use astor_core::{
+    chat::Chat,
+    memory::Keeper,
+    ports::{
+        Changes, Conversations, Health, Jobs, LanguageModel, Memories, Messages, Models, RunLog, Runs, SettingsStore,
+        Signals, Workspace,
+    },
+};
+use axum::{
+    Router,
+    extract::{DefaultBodyLimit, MatchedPath, Request},
+    middleware,
+    routing::{get, patch, post},
+};
+use tokio_util::sync::CancellationToken;
+use tower_http::{
+    ServiceBuilderExt as _,
+    request_id::{MakeRequestUuid, RequestId},
+    trace::TraceLayer,
+};
+use tracing::{Span, field};
+
+pub use guard::AllowedHosts;
+
+use crate::adapters::Speech;
+
+const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+/// What the handlers need. They read straight from the ports; whatever changes
+/// something goes through `chat` or `memory`, which know the rules.
+pub struct App {
+    pub chat: Chat,
+    pub memory: Arc<Keeper>,
+    pub conversations: Arc<dyn Conversations>,
+    pub messages: Arc<dyn Messages>,
+    pub runs: Arc<dyn Runs>,
+    pub changes: Arc<dyn Changes>,
+    pub memories: Arc<dyn Memories>,
+    pub settings: Arc<dyn SettingsStore>,
+    pub log: Arc<dyn RunLog>,
+    pub jobs: Arc<dyn Jobs>,
+    pub health: Arc<dyn Health>,
+    pub signals: Arc<dyn Signals>,
+    pub models: Arc<dyn Models>,
+    /// The same models, one answer at a time.
+    pub model: Arc<dyn LanguageModel>,
+    pub workspace: Arc<dyn Workspace>,
+    /// Listens and speaks. Everything else works without it.
+    pub speech: Option<Speech>,
+    /// Ends the event streams, which would otherwise hold the shutdown.
+    pub closing: CancellationToken,
+}
+
+pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
+    let api = Router::new()
+        .route("/v1/messages", post(messages::create))
+        .route("/v1/models", get(system::models))
+        .route("/v1/models/unload", post(system::unload))
+        .route("/v1/conversations", get(conversations::list).post(conversations::create))
+        .route(
+            "/v1/conversations/{id}",
+            get(conversations::show).patch(conversations::update).delete(conversations::delete),
+        )
+        .route("/v1/conversations/{id}/messages", post(conversations::send))
+        .route("/v1/conversations/{id}/runs", post(conversations::answer_again))
+        .route("/v1/conversations/{id}/compact", post(conversations::compact))
+        .route("/v1/conversations/{id}/warm-up", post(conversations::warm_up))
+        .route("/v1/conversations/{id}/changes", get(changes::list))
+        .route("/v1/conversations/{id}/export", get(conversations::export))
+        .route("/v1/runs/{id}/events", get(runs::events))
+        .route("/v1/runs/{id}/cancel", post(runs::cancel))
+        .route("/v1/runs/{id}/approvals/{tool_use_id}", post(runs::decide))
+        .route("/v1/changes/{id}", get(changes::show))
+        .route("/v1/changes/{id}/revert", post(changes::revert))
+        .route("/v1/workspaces", get(system::folders))
+        .route("/v1/workspaces/files", get(system::files))
+        .route("/v1/settings", get(system::settings).put(system::save_settings))
+        .route("/v1/memories", get(memories::list).post(memories::create).delete(memories::forget_all))
+        .route("/v1/memories/{id}", patch(memories::update).delete(memories::forget))
+        .route("/v1/audio/transcriptions", post(audio::transcribe))
+        .route("/v1/audio/speech", post(audio::speak))
+        .route("/v1/audio/voices", get(audio::voices))
+        .route("/v1/audio/listen", get(audio::listen))
+        .route("/v1/events", get(events::feed))
+        .route("/v1/status", get(system::status))
+        .layer(middleware::from_fn(guard::same_origin));
+    let router = api
+        .route("/preview/{token}/{*path}", get(preview::show))
+        .fallback(error::unknown_route)
+        .method_not_allowed_fallback(error::wrong_method)
+        .layer(middleware::from_fn_with_state(hosts, guard::known_host))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .merge(health::routes())
+        .with_state(app);
+    // Each request has an id, in the log and in the answer.
+    let layers = tower::ServiceBuilder::new()
+        .set_x_request_id(MakeRequestUuid)
+        .layer(TraceLayer::new_for_http().make_span_with(span))
+        .propagate_x_request_id();
+    router.layer(layers)
+}
+
+fn span(request: &Request) -> Span {
+    let id = request.extensions().get::<RequestId>().and_then(|id| id.header_value().to_str().ok());
+    // As it was declared: the address of a preview has its secret in it.
+    let route = request.extensions().get::<MatchedPath>().map(MatchedPath::as_str);
+    tracing::info_span!("request", id = id.map(field::display), method = %request.method(), route)
+}
+
+/// A process that only does jobs still needs health checks.
+pub fn health_router(app: Arc<App>) -> Router {
+    health::routes().with_state(app)
+}

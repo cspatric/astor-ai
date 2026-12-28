@@ -2,3 +2,4 @@
 //! clients of everything around them. What they do is decided in `astor_core`.
 
 pub mod adapters;
+pub mod http;
