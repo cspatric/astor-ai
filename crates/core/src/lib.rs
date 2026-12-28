@@ -13,6 +13,7 @@
 //! `astor-protocol`, the vocabulary of the tools, which the runner speaks too.
 
 pub mod agent;
+pub mod chat;
 pub mod domain;
 pub mod follow;
 pub mod jobs;
