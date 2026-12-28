@@ -1,0 +1,43 @@
+[package]
+name = "astor-api"
+description = "The program: the HTTP API, the worker, and the clients of Ollama, the runner, and the speech service."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+astor-core.workspace = true
+astor-protocol.workspace = true
+astor-store.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+axum = { workspace = true, features = ["macros"] }
+bytes.workspace = true
+futures-util.workspace = true
+hyper = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+astor-core = { workspace = true, features = ["testing"] }
+astor-runner.workspace = true
+astor-store = { workspace = true, features = ["testing"] }
+jiff.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
