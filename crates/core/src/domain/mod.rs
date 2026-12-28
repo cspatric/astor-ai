@@ -16,6 +16,7 @@ pub mod model;
 pub mod notes;
 pub mod output;
 pub mod problem;
+pub mod progress;
 pub mod prompt;
 pub mod run;
 pub mod settings;
