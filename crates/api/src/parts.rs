@@ -17,7 +17,7 @@ use astor_store::{PostgresSignals, Store};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    adapters::{Endpoint, Ollama, Runner, Speech},
+    adapters::{Endpoint, Ollama, Runner, Seat, Speech},
     config::Config,
     http::App,
     lexicons,
@@ -56,9 +56,11 @@ impl Parts {
     ) -> anyhow::Result<Self> {
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
-        let ollama = Arc::new(Ollama::new(ollama, speech.clone()));
+        let store = Arc::new(store);
+        let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
+        let ollama = Arc::new(Ollama::new(ollama, seat));
         Ok(Self {
-            store: Arc::new(store),
+            store,
             signals: Arc::new(signals),
             model: Arc::new(TurnQueue::new(ollama.clone(), ollama.clone())),
             ollama,

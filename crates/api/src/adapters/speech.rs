@@ -1,14 +1,17 @@
 //! Client for the speech service, which listens and speaks on this computer:
 //! what is said near the microphone never leaves it.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
-use astor_core::domain::{Kind, Problem};
+use astor_core::{
+    domain::{Kind, Problem},
+    ports::SettingsStore,
+};
 use bytes::Bytes;
 use futures_util::Stream;
 use reqwest::{
     Response, StatusCode,
-    header::{HeaderMap, HeaderValue},
+    header::{CONTENT_LANGUAGE, HeaderMap},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -51,22 +54,28 @@ impl Speech {
         succeeded(response).await?.json().await.map_err(lost)
     }
 
-    /// Sound as it is made: 16-bit samples at 24 kHz. Comes with the name of who
-    /// speaks, as another voice does it when the one asked for cannot.
+    /// Sound as it is made: 16-bit samples at 24 kHz. Comes with the headers that
+    /// tell who speaks, as another voice does it when the ones asked for cannot,
+    /// and in which language.
     pub async fn speak(
         &self,
         text: &str,
-        voice: &str,
+        before: &str,
+        voices: &[String],
         linger: Duration,
-    ) -> Result<(Option<HeaderValue>, impl Stream<Item = reqwest::Result<Bytes>> + use<>), Problem> {
-        let request = self.0.post("/speech").query(&lasting(linger)).json(&json!({ "input": text, "voice": voice }));
+    ) -> Result<(HeaderMap, impl Stream<Item = reqwest::Result<Bytes>> + use<>), Problem> {
+        let line = json!({ "input": text, "before": before, "voices": voices });
+        let request = self.0.post("/speech").query(&lasting(linger)).json(&line);
         let response = succeeded(request.send().await.map_err(lost)?).await?;
-        Ok((response.headers().get(VOICE).cloned(), response.bytes_stream()))
+        let mut speaker = response.headers().clone();
+        speaker.retain(|name, _| name == VOICE || name == CONTENT_LANGUAGE);
+        Ok((speaker, response.bytes_stream()))
     }
 
-    /// Gets the voice its place on the graphics card.
-    pub async fn take_place(&self, linger: Duration) -> Result<(), Problem> {
-        let request = self.0.post("/place").query(&lasting(linger)).timeout(Duration::from_secs(20));
+    /// Gets the voices chosen their place on the graphics card.
+    pub async fn take_place(&self, voices: &[String], linger: Duration) -> Result<(), Problem> {
+        let request =
+            self.0.post("/place").query(&chosen(voices)).query(&lasting(linger)).timeout(Duration::from_secs(20));
         succeeded(request.send().await.map_err(lost)?).await.map(drop)
     }
 
@@ -77,15 +86,26 @@ impl Speech {
     }
 
     /// Opens a conversation by voice, with the headers of the page that asked.
-    pub async fn listen(&self, headers: HeaderMap, voice: &str, linger: Duration) -> Result<Response, Problem> {
-        self.0
-            .get("/listen")
-            .query(&[("voice", voice)])
-            .query(&lasting(linger))
-            .headers(headers)
-            .send()
-            .await
-            .map_err(lost)
+    pub async fn listen(&self, headers: HeaderMap, voices: &[String], linger: Duration) -> Result<Response, Problem> {
+        self.0.get("/listen").query(&chosen(voices)).query(&lasting(linger)).headers(headers).send().await.map_err(lost)
+    }
+}
+
+fn chosen(voices: &[String]) -> [(&'static str, String); 1] {
+    [("voices", voices.join(","))]
+}
+
+/// The room of the voice on the graphics card, for whoever is about to fill it.
+pub struct Seat {
+    pub speech: Speech,
+    pub settings: Arc<dyn SettingsStore>,
+}
+
+impl Seat {
+    /// Gets the voices that the user chose in, before anything else.
+    pub async fn take(&self) -> Result<(), Problem> {
+        let settings = self.settings.load().await?;
+        self.speech.take_place(&settings.voices(), settings.linger()).await
     }
 }
 

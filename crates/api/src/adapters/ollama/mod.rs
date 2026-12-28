@@ -36,7 +36,7 @@ use self::{
     prompt::Dialect,
 };
 use super::{
-    Endpoint, Speech,
+    Endpoint, Seat,
     ndjson::{LineError, Lines},
 };
 
@@ -50,7 +50,7 @@ pub struct Ollama {
     known: Mutex<HashMap<String, Option<Described>>>,
     /// Shares the graphics card. A model takes all the room it finds there, so
     /// the voice has to go in first. The room is then kept, even if it leaves.
-    voice: Option<Speech>,
+    voice: Option<Seat>,
 }
 
 #[derive(Debug, Clone)]
@@ -135,7 +135,7 @@ struct Details {
 }
 
 impl Ollama {
-    pub fn new(endpoint: Endpoint, voice: Option<Speech>) -> Self {
+    pub fn new(endpoint: Endpoint, voice: Option<Seat>) -> Self {
         Self { endpoint, known: Mutex::default(), voice }
     }
 
@@ -197,8 +197,7 @@ impl Ollama {
             for other in loaded {
                 self.unload(&other.name).await?;
             }
-            let place = self.voice.as_ref().map(|voice| voice.take_place(request.linger));
-            if let Some(Err(problem)) = OptionFuture::from(place).await {
+            if let Some(Err(problem)) = OptionFuture::from(self.voice.as_ref().map(Seat::take)).await {
                 tracing::warn!("the voice gets no place on the graphics card: {problem}");
             }
         }

@@ -352,16 +352,27 @@ async fn answer_once(response: &'static str) -> (String, tokio::task::JoinHandle
 }
 
 #[tokio::test]
-async fn answers_are_spoken_in_the_chosen_voice() {
-    let (address, request) = answer_once("HTTP/1.1 200 OK\r\nvoice: spare\r\ncontent-length: 5\r\n\r\nsound").await;
+async fn answers_are_spoken_in_the_chosen_voices() {
+    let (address, request) =
+        answer_once("HTTP/1.1 200 OK\r\nvoice: spare\r\ncontent-language: en\r\ncontent-length: 5\r\n\r\nsound").await;
     let app = TestApp::with(Setup { speech: Some(&address), ..Setup::default() }).await;
-    assert_eq!(app.send("PUT", "/v1/settings", json!({ "voice": "engine/voice" })).await.0, 200);
+    assert_eq!(
+        app.send("PUT", "/v1/settings", json!({ "voices": { "en": "engine/voice", "pt": "engine/voz" } })).await.0,
+        200
+    );
     let speech = format!("{}/v1/audio/speech", app.url);
-    let answer = app.http.post(speech).json(&json!({ "input": "Hi." })).send().await.unwrap();
+    let answer = app.http.post(speech).json(&json!({ "input": "Hi.", "before": "How are you?" })).send().await.unwrap();
     // Somebody else spoke, and the page can say so.
-    assert_eq!((answer.status().as_u16(), answer.headers()["voice"].to_str().unwrap()), (200, "spare"));
+    let header = |name: &str| answer.headers()[name].to_str().unwrap().to_owned();
+    assert_eq!(
+        (answer.status().as_u16(), header("voice"), header("content-language")),
+        (200, "spare".into(), "en".into())
+    );
+    assert_eq!(header("content-type"), "audio/pcm");
     assert_eq!(answer.text().await.unwrap(), "sound");
-    assert!(request.await.unwrap().contains(r#"{"input":"Hi.","voice":"engine/voice"}"#));
+    let request = request.await.unwrap();
+    let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body, json!({ "input": "Hi.", "before": "How are you?", "voices": ["engine/voice", "engine/voz"] }));
 
     let silent = TestApp::new().await;
     assert_eq!(silent.send("POST", "/v1/audio/speech", json!({ "input": "Hi." })).await.0, 503);
@@ -392,7 +403,7 @@ async fn the_voice_gets_its_place_on_the_card_before_the_model() {
     let app = TestApp::with(Setup { speech: Some(&address), ..Setup::default() }).await;
     let chat = app.conversation("ask").await;
     app.exchange(&chat, "Hi.").await;
-    assert!(request.await.unwrap().starts_with("POST /place?linger=60 "));
+    assert!(request.await.unwrap().starts_with("POST /place?voices=&linger=60 "));
     // With the model in, nobody asks again: this address does not answer any more.
     app.model.will_reply([Reply::text("Still here.")]);
     app.exchange(&chat, "Are you there?").await;

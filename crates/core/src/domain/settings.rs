@@ -26,8 +26,9 @@ pub struct Settings {
     /// For the program in front of the API: send a dictated message as soon as it
     /// is transcribed. Nothing here uses it.
     pub send_after_dictation: bool,
-    /// Who reads the answers. Empty for the first voice there is.
-    pub voice: String,
+    /// Who reads the answers, for each language by its two letters. Without a
+    /// choice, it is the first voice there is.
+    pub voices: BTreeMap<String, String>,
     /// Minutes without use after which the model and the voice leave the memory
     /// and the graphics card.
     pub release_after: u32,
@@ -46,7 +47,7 @@ impl Default for Settings {
             context_windows: BTreeMap::new(),
             summarize_at: 65,
             send_after_dictation: false,
-            voice: String::new(),
+            voices: BTreeMap::new(),
             release_after: 1,
             learn_about_me: true,
         }
@@ -65,6 +66,11 @@ impl Settings {
     /// How long what was used stays ready for the next time.
     pub fn linger(&self) -> Duration {
         Duration::from_mins(self.release_after.into())
+    }
+
+    /// The voices chosen, whatever their language.
+    pub fn voices(&self) -> Vec<String> {
+        self.voices.values().filter(|voice| !voice.is_empty()).cloned().collect()
     }
 
     /// The model with the window that the user chose for it.

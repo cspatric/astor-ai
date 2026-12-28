@@ -43,20 +43,20 @@ pub async fn voices(State(app): Shared) -> ApiResult<Answer<Value>> {
 #[derive(Deserialize)]
 pub struct Speak {
     input: String,
-    /// Another voice than the one in the settings, to try it out.
+    /// Another voice than the ones in the settings, to try it out.
     voice: Option<String>,
+    /// What came before it. A sentence such as "OK." could be in any language,
+    /// and then it is in the same one.
+    #[serde(default)]
+    before: String,
 }
 
 /// Text to speech: 16-bit samples at 24 kHz, sent as they are made.
 pub async fn speak(State(app): Shared, Json(body): Json<Speak>) -> ApiResult<Response> {
     let settings = app.settings.load().await?;
-    let voice = body.voice.as_ref().unwrap_or(&settings.voice);
-    let (speaker, sound) = service(&app)?.speak(&body.input, voice, settings.linger()).await?;
-    let mut response = ([(header::CONTENT_TYPE, "audio/pcm")], Body::from_stream(sound)).into_response();
-    if let Some(speaker) = speaker {
-        response.headers_mut().insert(speech::VOICE, speaker);
-    }
-    Ok(response)
+    let voices = body.voice.map_or_else(|| settings.voices(), |voice| vec![voice]);
+    let (speaker, sound) = service(&app)?.speak(&body.input, &body.before, &voices, settings.linger()).await?;
+    Ok((speaker, [(header::CONTENT_TYPE, "audio/pcm")], Body::from_stream(sound)).into_response())
 }
 
 /// A conversation: the microphone goes one way, and what was understood comes
@@ -64,7 +64,7 @@ pub async fn speak(State(app): Shared, Json(body): Json<Speak>) -> ApiResult<Res
 pub async fn listen(State(app): Shared, mut request: Request) -> ApiResult<Response> {
     let settings = app.settings.load().await?;
     let asked = [header::CONNECTION, header::UPGRADE, header::SEC_WEBSOCKET_KEY, header::SEC_WEBSOCKET_VERSION];
-    let answer = service(&app)?.listen(only(request.headers(), &asked), &settings.voice, settings.linger()).await?;
+    let answer = service(&app)?.listen(only(request.headers(), &asked), &settings.voices(), settings.linger()).await?;
     if answer.status() != StatusCode::SWITCHING_PROTOCOLS {
         return Err(Problem::invalid("invalid_request", "This address only speaks WebSocket.").into());
     }

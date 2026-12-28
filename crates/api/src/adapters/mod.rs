@@ -9,4 +9,4 @@ pub mod speech;
 pub use endpoint::{Address, Endpoint};
 pub use ollama::Ollama;
 pub use runner::Runner;
-pub use speech::Speech;
+pub use speech::{Seat, Speech};
