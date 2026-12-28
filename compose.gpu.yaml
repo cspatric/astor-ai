@@ -1,0 +1,12 @@
+# Lifelike voices, for computers with an NVIDIA card and its container toolkit:
+#
+#   docker compose -f compose.yaml -f compose.gpu.yaml up
+
+services:
+  speech:
+    build: { target: lifelike }
+    mem_limit: 6g
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]

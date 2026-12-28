@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Makes a lifelike voice from a recording.
+# usage: scripts/add-voice ID NAME RECORDING TEXT
+#
+# The best recording is a WAV of 5 to 15 seconds, without noise or music, of
+# somebody who agreed to it. TEXT is what it says, word for word.
+set -euo pipefail
+
+[ $# = 4 ] || { sed -n '3s/^# //p' "$0" >&2; exit 2; }
+id=$1 name=$2 recording=$(realpath --canonicalize-existing "$3") text=$4
+cd "$(dirname "$0")/.."
+models=$(sed -n 's/^MODELS=//p' .env)
+folder=${models:-./models}/voices/qwen
+[[ $id =~ ^[a-z0-9-]+$ ]] || { echo "the id can have a-z, 0-9, and -" >&2; exit 1; }
+[ -f "$folder/codec.gguf" ] || { echo "first run: just models --lifelike" >&2; exit 1; }
+[ "$(head -c 4 "$recording")" = RIFF ] || { echo "$recording is not a WAV file" >&2; exit 1; }
+
+work=$(mktemp -d)
+trap 'rm -r "$work"' EXIT
+cp "$recording" "$work/$id.wav"
+if ! docker compose -f compose.yaml -f compose.gpu.yaml run --build --rm --no-deps --volume "$work:/voice" \
+  --env LD_LIBRARY_PATH=/opt/qwen --entrypoint /opt/qwen/qwen-codec speech --device CPU \
+  --model /models/voices/qwen/codec.gguf --talker /models/voices/qwen/talker.gguf -i "/voice/$id.wav" &> "$work/log"; then
+  tail -n 20 "$work/log" >&2
+  exit 1
+fi
+
+printf '%s\n' "$text" > "$folder/$id.txt"
+mv "$work/$id.rvq" "$work/$id.spk" "$folder/"
+python3 - "$folder/voices.json" "$id" "$name" <<'PYTHON'
+import json, pathlib, sys
+
+path, id, name = pathlib.Path(sys.argv[1]), *sys.argv[2:]
+kit = json.loads(path.read_text())
+kit["voices"] = [voice for voice in kit["voices"] if voice["id"] != id] + [{"id": id, "name": name}]
+path.write_text(json.dumps(kit, indent=2, ensure_ascii=False) + "\n")
+PYTHON
+# The service reads the list of voices when it starts.
+echo "$name has the id qwen/$id. To hear it, run: docker compose restart speech"
