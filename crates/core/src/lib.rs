@@ -12,6 +12,7 @@
 //! never the other way around. The one thing shared with the outside is
 //! `astor-protocol`, the vocabulary of the tools, which the runner speaks too.
 
+pub mod agent;
 pub mod domain;
 pub mod follow;
 pub mod line;
