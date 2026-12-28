@@ -5,6 +5,8 @@
 //! in this order, or two of them could wait for each other: a run, its
 //! conversation, the memories, the jobs, and the messages.
 
+mod signals;
+
 use std::{borrow::Cow, str::FromStr, time::Duration};
 
 use astor_core::{
@@ -16,6 +18,8 @@ use sqlx::{
     migrate::Migrator,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
+
+pub use signals::PostgresSignals;
 
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 
