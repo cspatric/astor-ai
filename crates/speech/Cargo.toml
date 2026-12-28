@@ -1,0 +1,33 @@
+[package]
+name = "astor-speech"
+description = "Listens and speaks: speech to text, and text to speech."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = { workspace = true, features = ["ws"] }
+base64.workspace = true
+bytes.workspace = true
+ptts = { version = "0.10.2", default-features = false, features = ["audio", "hf"] }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+transcribe-cpp = { version = "0.6.0", default-features = false }
+ureq = { version = "3", default-features = false, features = ["json"] }
+xn = "0.2.16"
+
+[dev-dependencies]
+tempfile.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true
