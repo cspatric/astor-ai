@@ -1,0 +1,35 @@
+[package]
+name = "astor-runner"
+description = "Runs the tools of the agent, in a container that sees a single folder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+astor-protocol.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+encoding_rs = "0.8"
+futures-util.workspace = true
+globset = "0.4"
+ignore = "0.4"
+nix = { version = "0.31", default-features = false, features = ["fs", "process", "signal"] }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar = "3"
+subtle = "2"
+tempfile.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true
