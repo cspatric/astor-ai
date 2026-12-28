@@ -13,6 +13,8 @@ mod messages;
 mod runs;
 mod settings;
 mod signals;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod upkeep;
 
 use std::{borrow::Cow, str::FromStr, time::Duration};
