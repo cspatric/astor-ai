@@ -1,0 +1,7 @@
+/target
+/models
+/evals/results
+.env
+*.log
+.DS_Store
+__pycache__
