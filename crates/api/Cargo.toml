@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "astor"
+path = "src/main.rs"
+
 [dependencies]
 astor-core.workspace = true
 astor-protocol.workspace = true

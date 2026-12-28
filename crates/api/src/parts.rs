@@ -1,0 +1,136 @@
+//! Puts the application together. The only place that knows what stands behind
+//! each port.
+
+use std::sync::Arc;
+
+use anyhow::Context as _;
+use astor_core::{
+    agent::Agent,
+    chat::Chat,
+    domain::memory::{Lexicon, Sieve},
+    jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
+    line::TurnQueue,
+    memory::{Keeper, Learner},
+    ports::{Jobs as _, Signals, StoreResult},
+};
+use astor_store::{PostgresSignals, Store};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    adapters::{Endpoint, Ollama, Runner, Speech},
+    config::Config,
+    http::App,
+    lexicons,
+};
+
+pub struct Parts {
+    store: Arc<Store>,
+    signals: Arc<dyn Signals>,
+    ollama: Arc<Ollama>,
+    /// The same models, one answer at a time.
+    model: Arc<TurnQueue>,
+    runner: Arc<Runner>,
+    lexicons: Arc<[Lexicon]>,
+    sieve: Arc<Sieve>,
+    speech: Option<Speech>,
+    hanging_up: CancellationToken,
+}
+
+impl Parts {
+    /// `name` tells this process apart from the others that share the database.
+    pub async fn connect(config: &Config, name: &str) -> anyhow::Result<Self> {
+        let lexicons = lexicons::load(config.lexicon_dir.as_deref())?;
+        let store = Store::open(config.database_url.reveal(), name).await.context("cannot use the database")?;
+        let speech = config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new);
+        let ollama = Endpoint::new(&config.ollama_url)?;
+        let runner = Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned());
+        Self::join(store, ollama, runner, speech, lexicons).await
+    }
+
+    pub async fn join(
+        store: Store,
+        ollama: Endpoint,
+        runner: Runner,
+        speech: Option<Speech>,
+        lexicons: Vec<Lexicon>,
+    ) -> anyhow::Result<Self> {
+        let hanging_up = CancellationToken::new();
+        let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
+        let ollama = Arc::new(Ollama::new(ollama, speech.clone()));
+        Ok(Self {
+            store: Arc::new(store),
+            signals: Arc::new(signals),
+            model: Arc::new(TurnQueue::new(ollama.clone(), ollama.clone())),
+            ollama,
+            runner: Arc::new(runner),
+            sieve: Arc::new(Sieve::new(&lexicons)),
+            lexicons: lexicons.into(),
+            speech,
+            hanging_up,
+        })
+    }
+
+    pub fn app(&self, closing: CancellationToken) -> App {
+        let (memories, settings) = (self.store.clone(), self.store.clone());
+        let memory = Arc::new(Keeper { memories, settings, sieve: self.sieve.clone() });
+        App {
+            chat: Chat::new(&self.store, self.ollama.clone(), self.runner.clone(), memory.clone()),
+            memory,
+            conversations: self.store.clone(),
+            messages: self.store.clone(),
+            runs: self.store.clone(),
+            changes: self.store.clone(),
+            memories: self.store.clone(),
+            settings: self.store.clone(),
+            log: self.store.clone(),
+            jobs: self.store.clone(),
+            health: self.store.clone(),
+            signals: self.signals.clone(),
+            models: self.ollama.clone(),
+            model: self.model.clone(),
+            workspace: self.runner.clone(),
+            speech: self.speech.clone(),
+            closing,
+        }
+    }
+
+    /// A worker with a handler for every kind of job.
+    pub async fn worker(&self, name: String, timing: Timing) -> StoreResult<Arc<Worker>> {
+        let agent = Arc::new(Agent {
+            conversations: self.store.clone(),
+            messages: self.store.clone(),
+            runs: self.store.clone(),
+            calls: self.store.clone(),
+            changes: self.store.clone(),
+            settings: self.store.clone(),
+            signals: self.signals.clone(),
+            model: self.model.clone(),
+            models: self.ollama.clone(),
+            workspace: self.runner.clone(),
+        });
+        let learner = Learner {
+            conversations: self.store.clone(),
+            memories: self.store.clone(),
+            settings: self.store.clone(),
+            models: self.ollama.clone(),
+            model: self.model.clone(),
+            sieve: self.sieve.clone(),
+            lexicons: self.lexicons.clone(),
+        };
+        let (runs, log) = (self.store.clone(), self.store.clone());
+        let worker = Worker::new(name, self.store.clone(), self.signals.clone(), timing)
+            .with(DoRun { agent: agent.clone(), runs, log, signals: self.signals.clone() })
+            .with(SuggestTitle(agent.clone()))
+            .with(Learn(learner))
+            .with(WarmUp(agent))
+            .with(Clean { cleaning: self.store.clone(), jobs: self.store.clone() });
+        // From here on it puts itself back in the queue.
+        self.store.enqueue(jobs::clean(std::time::Duration::ZERO)).await?;
+        Ok(Arc::new(worker))
+    }
+
+    pub async fn close(&self) {
+        self.hanging_up.cancel();
+        self.store.close().await;
+    }
+}
