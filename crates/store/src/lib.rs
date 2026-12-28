@@ -5,6 +5,7 @@
 //! in this order, or two of them could wait for each other: a run, its
 //! conversation, the memories, the jobs, and the messages.
 
+mod memories;
 mod signals;
 
 use std::{borrow::Cow, str::FromStr, time::Duration};
