@@ -104,7 +104,7 @@ impl ConversationService {
             self.models.find(&id).await?
         } else {
             self.models.installed().await?.into_iter().next().ok_or_else(|| {
-                Problem::new(Kind::NotFound, "no_model", "Ollama has no model that can work with code and tools.")
+                Problem::new(Kind::NotFound, "no_model", "There is no model that can work with code and tools.")
             })?
         };
         // Asking for the listing both checks the folder and resolves its path.
@@ -284,7 +284,7 @@ impl ConversationService {
     async fn check_size(&self, conversation: &Conversation, content: &[Block]) -> Result<(), Problem> {
         let settings = self.settings.load().await?;
         let model = settings.apply_to(self.models.find(&conversation.model).await?);
-        let budget = Budget::new(model.context_window, settings.summarize_at, conversation.effort);
+        let budget = Budget::new(&model, settings.summarize_at, conversation.effort);
         let chars = content.iter().map(|block| match block {
             Block::Text { text } | Block::Attachment { text, .. } => text.len(),
             _ => 0,

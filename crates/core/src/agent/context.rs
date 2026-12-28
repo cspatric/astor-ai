@@ -35,7 +35,7 @@ pub(super) struct Scene {
 
 impl Scene {
     pub fn budget(&self) -> Budget {
-        Budget::new(self.model.context_window, self.settings.summarize_at, self.conversation.effort)
+        Budget::new(&self.model, self.settings.summarize_at, self.conversation.effort)
     }
 
     pub fn compaction(&self) -> Option<&Compaction> {
@@ -53,7 +53,7 @@ impl ContextManager {
     pub(super) fn request(&self, scene: &Scene, compaction: Option<&Compaction>, budget: &Budget) -> Request {
         let system = system_prompt(&scene.settings.custom_instructions);
         let tools = self.tools.offered(scene.conversation.mode);
-        let messages = prompt(&scene.thread, compaction);
+        let messages = prompt(&scene.thread, compaction, &scene.model.id);
         Request {
             model: scene.model.id.clone(),
             context_window: scene.model.context_window,
@@ -61,6 +61,7 @@ impl ContextManager {
             system: Some(system),
             tools,
             messages,
+            effort: Some(scene.conversation.effort),
             temperature: Some(TEMPERATURE),
             linger: scene.settings.linger(),
             ..Request::default()
@@ -83,7 +84,9 @@ impl ContextManager {
         let covered = previous.and_then(|c| thread.iter().position(|m| m.id == c.upto)).map_or(0, |at| at + 1);
         let open = &thread[covered..];
         let cut = if let Some(keep) = keep {
-            let size = |message| prompt(std::slice::from_ref(message), None).iter().map(prompt::Message::length).sum();
+            let size = |message| {
+                prompt(std::slice::from_ref(message), None, &full.model).iter().map(prompt::Message::length).sum()
+            };
             let sizes: Vec<u32> = open.iter().map(|message| budget.tokens(size(message))).collect();
             let can_start: Vec<bool> = open.iter().map(can_start_tail).collect();
             cut_point(&sizes, &can_start, keep)
@@ -94,7 +97,7 @@ impl ContextManager {
 
         work.phase(Phase::Compacting);
         let upto = open[cut - 1].id;
-        let mut messages = prompt(&thread[..covered + cut], previous);
+        let mut messages = prompt(&thread[..covered + cut], previous, &full.model);
         messages.push(prompt::Message::user(SUMMARIZE));
         let request = Request { messages, max_tokens: LONGEST_SUMMARY, ..full };
         let written = match self.model.complete(request, work.stop.token(), &mut |_| {}).await {

@@ -11,6 +11,7 @@ use astor_core::{
         memory::{Lexicon, Sieve},
         tools::ToolRegistry,
     },
+    gateway::{ModelGateway, Provider},
     jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::TurnQueue,
     memory::{Learner, MemoryEngine},
@@ -29,9 +30,7 @@ use crate::{
 pub struct Parts {
     store: Arc<Store>,
     signals: Arc<dyn Signals>,
-    ollama: Arc<Ollama>,
-    /// The same models, one answer at a time.
-    model: Arc<TurnQueue>,
+    gateway: Arc<ModelGateway>,
     runner: Arc<Runner>,
     tools: Arc<ToolRegistry>,
     lexicons: Arc<[Lexicon]>,
@@ -63,11 +62,18 @@ impl Parts {
         let store = Arc::new(store);
         let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
         let ollama = Arc::new(Ollama::new(ollama, seat));
+        let home = Provider {
+            id: "ollama",
+            name: "Ollama",
+            is_remote: false,
+            // There is one graphics card, so one answer at a time.
+            model: Arc::new(TurnQueue::new(ollama.clone(), ollama.clone())),
+            models: ollama,
+        };
         Ok(Self {
             store,
             signals: Arc::new(signals),
-            model: Arc::new(TurnQueue::new(ollama.clone(), ollama.clone())),
-            ollama,
+            gateway: Arc::new(ModelGateway::new(home, Vec::new())),
             runner: Arc::new(runner),
             tools: Arc::new(ToolRegistry::builtin()),
             sieve: Arc::new(Sieve::new(&lexicons)),
@@ -81,7 +87,7 @@ impl Parts {
         let (memories, settings) = (self.store.clone(), self.store.clone());
         let memory = Arc::new(MemoryEngine { memories, settings, sieve: self.sieve.clone() });
         App {
-            service: ConversationService::new(&self.store, self.ollama.clone(), self.runner.clone(), memory.clone()),
+            service: ConversationService::new(&self.store, self.gateway.clone(), self.runner.clone(), memory.clone()),
             memory,
             conversations: self.store.clone(),
             messages: self.store.clone(),
@@ -93,8 +99,7 @@ impl Parts {
             jobs: self.store.clone(),
             health: self.store.clone(),
             signals: self.signals.clone(),
-            models: self.ollama.clone(),
-            model: self.model.clone(),
+            gateway: self.gateway.clone(),
             workspace: self.runner.clone(),
             speech: self.speech.clone(),
             closing,
@@ -106,8 +111,8 @@ impl Parts {
         let agent = Arc::new(AgentRuntime::new(
             &self.store,
             self.signals.clone(),
-            self.model.clone(),
-            self.ollama.clone(),
+            self.gateway.clone(),
+            self.gateway.clone(),
             self.runner.clone(),
             self.tools.clone(),
         ));
@@ -115,8 +120,8 @@ impl Parts {
             conversations: self.store.clone(),
             memories: self.store.clone(),
             settings: self.store.clone(),
-            models: self.ollama.clone(),
-            model: self.model.clone(),
+            models: self.gateway.clone(),
+            model: self.gateway.clone(),
             sieve: self.sieve.clone(),
             lexicons: self.lexicons.clone(),
         };

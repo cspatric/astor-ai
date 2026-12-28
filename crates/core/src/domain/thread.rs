@@ -20,7 +20,8 @@ pub const NO_SUMMARY: &str = "[Earlier messages were removed for lack of space.]
 
 const UNKNOWN: &str = "Error: there is no record of how this ended. It may not have run, or only in part. Check the current state before you try again.";
 
-pub fn prompt(thread: &[Message], compaction: Option<&Compaction>) -> Vec<prompt::Message> {
+/// `model` is the one that will read it.
+pub fn prompt(thread: &[Message], compaction: Option<&Compaction>, model: &str) -> Vec<prompt::Message> {
     let mut out = Vec::new();
     let mut rest = thread;
     if let Some(compaction) = compaction
@@ -36,12 +37,12 @@ pub fn prompt(thread: &[Message], compaction: Option<&Compaction>) -> Vec<prompt
         )));
         rest = &thread[at + 1..];
     }
-    out.extend(rest.iter().map(convert));
+    out.extend(rest.iter().map(|message| convert(message, model)));
     close_open_calls(&mut out);
     out
 }
 
-fn convert(message: &Message) -> prompt::Message {
+fn convert(message: &Message, model: &str) -> prompt::Message {
     let mut blocks: Vec<Block> = message.notes.iter().map(Block::text).collect();
     blocks.extend(message.content.iter().map(|block| match block {
         message::Block::Text { text } => Block::text(text),
@@ -56,7 +57,8 @@ fn convert(message: &Message) -> prompt::Message {
         }
         message::Block::Review { changes } => Block::text(review_request(changes)),
     }));
-    prompt::Message { role: message.role, blocks, raw: message.raw.clone() }
+    let is_its_own = message.model.as_deref() == Some(model);
+    prompt::Message { role: message.role, blocks, raw: message.raw.clone().filter(|_| is_its_own) }
 }
 
 /// A run that was stopped or failed can leave calls without results. The model
@@ -172,11 +174,20 @@ pub(crate) mod tests {
             message(Role::User, vec![result("1")]),
             message(Role::Assistant, vec![call("3")]),
         ];
-        let messages = prompt(&thread, None);
+        let messages = prompt(&thread, None, "m");
         assert_eq!(messages.len(), 5);
         let answers =
             |at: usize| messages[at].blocks.iter().filter(|b| matches!(b, prompt::Block::ToolResult { .. })).count();
         assert_eq!((answers(2), answers(4)), (2, 1));
+    }
+
+    #[test]
+    fn what_a_model_wrote_is_replayed_only_to_itself() {
+        let mut answer = message(Role::Assistant, vec![text("hi")]);
+        (answer.model, answer.raw) = (Some("qwen".into()), Some("hi<|im_end|>".into()));
+        let raw = |model| prompt(std::slice::from_ref(&answer), None, model).remove(0).raw;
+        assert_eq!(raw("qwen").as_deref(), Some("hi<|im_end|>"));
+        assert_eq!(raw("anthropic/claude"), None);
     }
 
     #[test]
@@ -187,13 +198,13 @@ pub(crate) mod tests {
         );
         let thread = [first, message(Role::Assistant, vec![text("r1")]), message(Role::User, vec![text("second")])];
         let compaction = Compaction { upto: thread[1].id, summary: "SUMMARY".into() };
-        let messages = prompt(&thread, Some(&compaction));
+        let messages = prompt(&thread, Some(&compaction), "m");
         assert_eq!(messages.len(), 2);
         let prompt::Block::Text { text } = &messages[0].blocks[0] else { panic!() };
         assert!(text.contains("Working folder: /x") && text.contains("Uses Linux") && text.contains("SUMMARY"));
         assert!(!text.contains("first"));
         let other_branch = Compaction { upto: Uuid::now_v7(), summary: "SUMMARY".into() };
-        assert_eq!(prompt(&thread, Some(&other_branch)).len(), 3);
+        assert_eq!(prompt(&thread, Some(&other_branch), "m").len(), 3);
     }
 
     #[test]

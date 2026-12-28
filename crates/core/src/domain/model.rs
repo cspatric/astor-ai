@@ -2,10 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Model {
     pub id: String,
     pub label: String,
+    /// Who serves it, and whether what it reads leaves this computer.
+    pub provider: String,
+    pub is_remote: bool,
     pub parameters: String,
     pub quantization: String,
     pub size_bytes: u64,
@@ -13,12 +16,21 @@ pub struct Model {
     pub context_window: u32,
     pub default_context_window: u32,
     pub max_context_window: u32,
+    /// The longest answer that it writes in one go.
+    pub max_output_tokens: u32,
     /// Memory that each token of context takes, usually on the GPU.
     pub context_bytes_per_token: u64,
 }
 
 impl Model {
     pub const SMALLEST_CONTEXT: u32 = 4096;
+
+    /// For tests that only care about which one it is.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn named(id: &str) -> Self {
+        let id = id.to_owned();
+        Self { label: id.clone(), id, context_window: 32_768, max_output_tokens: 8192, ..Self::default() }
+    }
 
     #[must_use]
     pub fn with_context(mut self, chosen: Option<u32>) -> Self {

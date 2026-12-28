@@ -2,9 +2,12 @@
 
 use std::sync::Arc;
 
-use astor_core::domain::{
-    model::{LoadedModel, Model},
-    settings::Settings,
+use astor_core::{
+    domain::{
+        model::{LoadedModel, Model},
+        settings::Settings,
+    },
+    ports::Models as _,
 };
 use astor_protocol::FolderListing;
 use axum::{Json as Answer, extract::State, http::StatusCode};
@@ -21,7 +24,7 @@ use crate::adapters::Speech;
 type Shared = State<Arc<App>>;
 
 pub async fn models(State(app): Shared) -> ApiResult<Answer<Vec<Model>>> {
-    let (settings, models) = (app.settings.load().await?, app.models.installed().await?);
+    let (settings, models) = (app.settings.load().await?, app.gateway.installed().await?);
     Ok(Answer(models.into_iter().map(|model| settings.apply_to(model)).collect()))
 }
 
@@ -35,7 +38,7 @@ pub async fn unload(State(app): Shared, Json(body): Json<Unload>) -> ApiResult<S
     // Still reading, the model would stay until the end.
     app.service.cool_down(None).await?;
     let voice = OptionFuture::from(app.speech.as_ref().map(Speech::rest));
-    let (model, voice) = tokio::join!(app.models.unload(&body.model), voice);
+    let (model, voice) = tokio::join!(app.gateway.unload(&body.model), voice);
     if let Some(Err(problem)) = voice {
         tracing::warn!("cannot free the memory of the voice: {problem}");
     }
@@ -60,7 +63,7 @@ pub struct Status {
 pub async fn status(State(app): Shared) -> Answer<Status> {
     let speech = OptionFuture::from(app.speech.as_ref().map(Speech::healthy));
     let (loaded, runner, worker, speech, memory_available) = tokio::join!(
-        app.models.loaded(),
+        app.gateway.loaded(),
         app.workspace.healthy(),
         app.jobs.has_worker(None),
         speech,

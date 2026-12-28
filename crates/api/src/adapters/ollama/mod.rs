@@ -40,7 +40,9 @@ use super::{
     ndjson::{LineError, Lines},
 };
 
+const NAME: &str = "Ollama";
 const DEFAULT_CONTEXT: u32 = 8192;
+const LONGEST_ANSWER: u32 = 8192;
 const QUICK: Duration = Duration::from_secs(10);
 
 pub struct Ollama {
@@ -335,7 +337,7 @@ impl Models for Ollama {
 fn failed(error: reqwest::Error) -> ModelError {
     if error.is_connect() || error.is_timeout() {
         tracing::warn!(%error, "Ollama is not answering");
-        ModelError::Unreachable
+        ModelError::Unreachable(NAME.to_owned())
     } else {
         ModelError::Upstream(error.to_string())
     }
@@ -401,7 +403,9 @@ fn interpret(tag: &Tag, show: &Show) -> Option<Described> {
         context_window,
         default_context_window: context_window,
         max_context_window,
+        max_output_tokens: LONGEST_ANSWER,
         context_bytes_per_token,
+        ..Model::default()
     };
     Some(Described { model, dialect })
 }

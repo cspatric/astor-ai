@@ -8,7 +8,7 @@ use astor_core::{
         Problem,
         prompt::{Block, Message, Role, Tool},
     },
-    ports::{Completion, Request, Written},
+    ports::{Completion, LanguageModel as _, Models as _, Request, Written},
 };
 use axum::{
     Json as Answer,
@@ -98,7 +98,7 @@ fn block(mut value: Value) -> ApiResult<Block> {
 
 pub async fn create(State(app): State<Arc<App>>, Json(body): Json<Body>) -> ApiResult<Response> {
     let settings = app.settings.load().await?;
-    let model = settings.apply_to(app.models.find(&body.model).await?);
+    let model = settings.apply_to(app.gateway.find(&body.model).await?);
     let messages = body
         .messages
         .into_iter()
@@ -125,7 +125,7 @@ pub async fn create(State(app): State<Arc<App>>, Json(body): Json<Body>) -> ApiR
     // A long answer must not hold the shutdown.
     let cancel = app.closing.child_token();
     if !body.stream {
-        let done = app.model.complete(request, &cancel, &mut |_| {}).await?;
+        let done = app.gateway.complete(request, &cancel, &mut |_| {}).await?;
         return Ok(Answer(envelope(&id, &name, Some(&done))).into_response());
     }
 
@@ -143,7 +143,7 @@ pub async fn create(State(app): State<Arc<App>>, Json(body): Json<Body>) -> ApiR
             guard.cancel();
         });
         let result = app
-            .model
+            .gateway
             .complete(request, &cancel, &mut |written| {
                 if let Some((kind, data)) = encode(written) {
                     send(kind, data);

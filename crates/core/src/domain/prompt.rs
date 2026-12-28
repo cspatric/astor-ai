@@ -39,8 +39,9 @@ impl Block {
 pub struct Message {
     pub role: Role,
     pub blocks: Vec<Block>,
-    /// The model's own output, byte for byte. Replaying it keeps the prompt a
-    /// strict extension of the previous one, so the server reuses its cache.
+    /// The model's own output, exactly as it came and in the form of its provider.
+    /// Replaying it keeps the prompt a strict extension of the previous one, so
+    /// the server reuses its cache. Only for the model that wrote it.
     pub raw: Option<String>,
 }
 

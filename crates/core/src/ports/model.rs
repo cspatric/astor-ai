@@ -2,6 +2,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use crate::domain::{
     Kind, Problem,
+    conversation::Effort,
     message::Defect,
     model::{LoadedModel, Model},
     prompt::{Block, Message, StopReason, Tool, Usage},
@@ -12,9 +13,14 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
-    #[error("Ollama is not answering. Check that it is running.")]
-    Unreachable,
-    #[error("The model {0} is not installed in Ollama, or is not one that Astor can use.")]
+    /// With the name of whoever should have answered.
+    #[error("{0} is not answering. Check that it is running.")]
+    Unreachable(String),
+    #[error("{0} does not accept the key that Astor has for it.")]
+    Unauthorized(String),
+    #[error("{0} is receiving more requests than it allows. Try again in a moment.")]
+    Busy(String),
+    #[error("The model {0} is not installed, or is not one that Astor can use.")]
     Missing(String),
     #[error("The conversation no longer fits the context of the model.")]
     ContextOverflow,
@@ -26,14 +32,16 @@ pub enum ModelError {
     /// The model is not in memory, and it is not worth loading it for this.
     #[error("The model is not loaded.")]
     NotLoaded,
-    #[error("Ollama answered with an error: {0}")]
+    #[error("The model failed: {0}")]
     Upstream(String),
 }
 
 impl ModelError {
     pub fn problem(&self) -> Problem {
         let (kind, code) = match self {
-            Self::Unreachable => (Kind::Unavailable, "model_unreachable"),
+            Self::Unreachable(_) => (Kind::Unavailable, "model_unreachable"),
+            Self::Unauthorized(_) => (Kind::Upstream, "model_unauthorized"),
+            Self::Busy(_) => (Kind::Unavailable, "model_rate_limited"),
             Self::Missing(_) => (Kind::NotFound, "model_missing"),
             Self::ContextOverflow => (Kind::TooLarge, "context_overflow"),
             Self::Incomplete => (Kind::Upstream, "answer_incomplete"),
@@ -42,6 +50,9 @@ impl ModelError {
         };
         let problem = Problem::new(kind, code, self.to_string());
         match self {
+            Self::Unreachable(provider) | Self::Unauthorized(provider) | Self::Busy(provider) => {
+                problem.with("provider", provider.as_str())
+            }
             Self::Missing(model) => problem.with("model", model.as_str()),
             Self::Upstream(reason) => problem.with("reason", reason.as_str()),
             _ => problem,
@@ -74,6 +85,8 @@ pub struct Request {
     pub tools: Arc<[Tool]>,
     pub messages: Vec<Message>,
     pub max_tokens: u32,
+    /// For the models that can decide how much to think.
+    pub effort: Option<Effort>,
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
     pub stop: Vec<String>,
@@ -132,13 +145,13 @@ pub trait LanguageModel: Send + Sync {
     ) -> Result<Completion, ModelError>;
 }
 
-/// The models of this computer.
+/// The models that a provider has.
 #[async_trait]
 pub trait Models: Send + Sync {
     /// The ones that can do the work, the most capable first.
     async fn installed(&self) -> Result<Vec<Model>, ModelError>;
     async fn find(&self, id: &str) -> Result<Model, ModelError>;
     async fn loaded(&self) -> Result<Vec<LoadedModel>, ModelError>;
-    /// Frees the GPU right away instead of waiting for the idle timeout.
+    /// Frees the graphics card right away instead of waiting for the idle timeout.
     async fn unload(&self, id: &str) -> Result<(), ModelError>;
 }

@@ -24,7 +24,6 @@ use crate::{
         Kind, Problem,
         budget::Budget,
         change,
-        conversation::Effort,
         message::{Block, NewMessage},
         progress::{Progress, Step},
         prompt::{self, Role, StopReason, plain_text},
@@ -159,14 +158,14 @@ impl AgentRuntime {
     }
 
     async fn answer(&self, work: &Work<'_>) -> Result<RunStatus, AgentError> {
-        let mut budget = Budget::new(0, 0, Effort::default());
+        let mut earlier = None;
         loop {
             if let Some(status) = work.stopped()? {
                 return Ok(status);
             }
             let scene = self.scene(work.run.conversation_id).await?;
             let effort = scene.conversation.effort;
-            budget.adjust(scene.model.context_window, scene.settings.summarize_at, effort);
+            let mut budget = scene.budget().or_as_learned_by(earlier.as_ref());
             let progress = Progress::of(&scene.thread, work.run.id);
             match progress.next(effort) {
                 Step::Ask if progress.steps >= effort.max_steps() => {
@@ -182,6 +181,7 @@ impl AgentRuntime {
                 Step::Review => self.review(work, &scene, &progress.unreviewed, &budget).await?,
                 Step::Finish => return Ok(RunStatus::Completed),
             }
+            earlier = Some(budget);
         }
     }
 
@@ -318,6 +318,10 @@ impl AgentRuntime {
     /// the first answer of a spoken conversation starts sooner.
     pub async fn warm_up(&self, conversation: Uuid, stop: &Stop) -> Result<(), AgentError> {
         let scene = self.scene(conversation).await?;
+        // The others are always ready, and charge for reading.
+        if scene.model.is_remote {
+            return Ok(());
+        }
         let budget = scene.budget();
         let request = self.context.request(&scene, scene.compaction(), &budget);
         if budget.tokens(length(&request)) < budget.prompt_limit() {

@@ -19,10 +19,10 @@ use std::sync::Arc;
 
 use astor_core::{
     conversations::ConversationService,
+    gateway::ModelGateway,
     memory::MemoryEngine,
     ports::{
-        Changes, Conversations, Health, Jobs, LanguageModel, Memories, Messages, Models, RunLog, Runs, SettingsStore,
-        Signals, Workspace,
+        Changes, Conversations, Health, Jobs, Memories, Messages, RunLog, Runs, SettingsStore, Signals, Workspace,
     },
 };
 use axum::{
@@ -60,9 +60,7 @@ pub struct App {
     pub jobs: Arc<dyn Jobs>,
     pub health: Arc<dyn Health>,
     pub signals: Arc<dyn Signals>,
-    pub models: Arc<dyn Models>,
-    /// The same models, one answer at a time.
-    pub model: Arc<dyn LanguageModel>,
+    pub gateway: Arc<ModelGateway>,
     pub workspace: Arc<dyn Workspace>,
     /// Listens and speaks. Everything else works without it.
     pub speech: Option<Speech>,

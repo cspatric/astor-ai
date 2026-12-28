@@ -6,7 +6,8 @@
 //! - [`conversations`]: what a person can ask of a conversation.
 //! - [`memory`]: getting to know the user, and telling new conversations.
 //! - [`jobs`]: background work, and the worker that runs it.
-//! - [`mod@line`]: who gets to use the model next.
+//! - [`gateway`]: one door to every model, whoever serves it.
+//! - [`mod@line`]: who gets to use the graphics card next.
 //!
 //! Drivers and frameworks live in other crates, which depend on this one and
 //! never the other way around. The one thing shared with the outside is
@@ -16,6 +17,7 @@ pub mod agent;
 pub mod conversations;
 pub mod domain;
 pub mod follow;
+pub mod gateway;
 pub mod jobs;
 pub mod line;
 pub mod memory;
