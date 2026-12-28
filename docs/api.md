@@ -261,7 +261,7 @@ of context needs about `context_bytes_per_token` of memory.
 | `summarize_at` | `65` | How much of the context a conversation may fill before its start is summarized, from 40 to 80% |
 | `learn_about_me` | `true` | Pick up what the user says about themselves. When it is off, "Remember that…" is not kept either, and new conversations are not told what is known |
 | `release_after` | `1` | Minutes without use after which the model and the voice leave the memory and the graphics card, up to 480 |
-| `voice` | | Who reads the answers. Without one, the first there is |
+| `voices` | `{}` | Who reads the answers in each language, as in `{"en": "omnivoice/alice"}`. Without one, the first that speaks it |
 | `send_after_dictation` | `false` | For whoever records the user: send a dictated message as soon as it is understood |
 
 ## Speech
@@ -274,10 +274,12 @@ of context needs about `context_bytes_per_token` of memory.
 | `GET` | `/v1/audio/listen` | A WebSocket for a spoken conversation |
 
 Speech comes as it is made, in raw samples of 16 bits at 24 kHz, mono. It is in the `voice` that you ask for, or else in
-the one from the settings. When that voice cannot speak, for lack of room in the graphics card, another one takes its
-place, and the header `voice` of the answer says which.
+the one that the settings have for the language of the text. A short text may be in any language, so send what came
+`before` it too. When a voice cannot speak, for lack of room in the graphics card, another one takes its place. The
+headers `voice` and `content-language` of the answer say who speaks, and what.
 
-A voice has `id`, `name`, `about`, and `lifelike`, for the ones that breathe.
+A voice has `id`, `name`, `about`, its language and country in `locale`, its `engine`, and `lifelike`, for the ones that
+breathe.
 
 Send `/v1/audio/listen` the microphone in binary messages, with samples like the ones above but at 16 kHz, and it
 answers in JSON:

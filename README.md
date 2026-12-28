@@ -80,10 +80,13 @@ just models --lifelike    # 1.5 GB more
 just up-gpu
 ```
 
+`--omnivoice` gets another engine, 1 GB, with a richer intonation. Its license does not allow commercial use. With both
+installed, you choose the voice, and each language can have its own.
+
 You can also give it a voice from a recording of 5 to 15 seconds, of someone who agreed to it:
 
 ```bash
-just voice emma "Emma" recording.wav "Everything that is said in the recording, word for word."
+just voice emma "Emma" en-GB recording.wav "Everything that is said in the recording, word for word."
 ```
 
 [toolkit]: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
@@ -159,4 +162,6 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 
 [Apache 2.0](LICENSE). The models are downloaded separately, each under its own license: Cohere Transcribe, Phonon, and
 Qwen3-TTS under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD 2-Clause. The lifelike voices run on
-[qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp), under MIT.
+[qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
+[omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use.

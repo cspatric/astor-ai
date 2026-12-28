@@ -41,8 +41,9 @@ LEXICON_DIR=$PWD/lexicons MEMORY_CASES=$PWD/cases cargo test -p astor-core --tes
 ```
 
 **A language to speak.** Implement `Language`, in `crates/speech/src/language`, and give it to `astor_speech::run`. It
-turns what is written into what is said: numbers, symbols, code. The ears understand many languages already. The lighter
-voice only speaks English, and the lifelike ones speak with the accent of their recording.
+turns what is written into what is said: numbers, symbols, code. Its most common words and its own letters tell it apart
+from the others. The ears understand many languages already. The lighter voice only speaks English, and the lifelike ones
+speak with the accent of their recording: add one from the country, with its `locale`.
 
 **A family of models.** Write a dialect in `crates/api/src/adapters/ollama`: how it writes the calls to the tools, and
 how it reads them.

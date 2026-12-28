@@ -172,9 +172,12 @@ The words that these rules look for are data, one file per language in [`crates/
 
 `speech` is a separate program, with its own memory limit and no way to the internet. It hears in four steps: a voice
 detector, a transcriber, a judge of whether a sentence is over, and the rules that join them, in
-[`listen.rs`](../crates/speech/src/listen.rs). It speaks with the first engine that can: the lifelike voices if they fit
-in the graphics card, and the light one if not. A text is read as a person would read it, so `src/main.rs` or `3.2s`
-become words before they reach a voice.
+[`listen.rs`](../crates/speech/src/listen.rs).
+
+To speak, it first finds out the language of the sentence, by its words and by what was said before. That decides how
+the text is read, as `src/main.rs` or `3.2s` become words before they reach a voice, and who reads it: there is one
+voice for each language, so that nobody has to speak English with the accent of another country. The engines are tried in
+order: the one chosen, the other lifelike one, and the light one, which works without a graphics card.
 
 The model and the voice share the graphics card. Ollama fits a model into whatever room it finds, so before a model
 is loaded, the voice is asked to claim its room. Then both stay, and neither has to leave when the other works.

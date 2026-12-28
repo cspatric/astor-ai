@@ -10,5 +10,5 @@ The first version of the backend:
 - An agent with eight tools, which asks before it changes anything, shows the difference, and can undo its edits.
 - Answers that go on when the connection closes or the worker dies, from a queue in Postgres.
 - A memory of what the user says about themselves, which they can see, correct, and erase.
-- Speech in both directions: dictation, spoken conversations that can be interrupted, and two voice engines.
+- Speech in both directions: dictation, spoken conversations that can be interrupted, and three voice engines, with a voice for each language.
 - An endpoint in the format of the Messages API.
