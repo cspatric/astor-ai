@@ -51,7 +51,7 @@ pub async fn events(
 }
 
 pub async fn cancel(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    app.chat.cancel(id).await?;
+    app.service.cancel(id).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -60,6 +60,6 @@ pub async fn decide(
     Path((id, tool_use_id)): Path<(Uuid, String)>,
     Json(decision): Json<Decision>,
 ) -> ApiResult<StatusCode> {
-    app.chat.decide(id, &tool_use_id, &decision).await?;
+    app.service.decide(id, &tool_use_id, &decision).await?;
     Ok(StatusCode::NO_CONTENT)
 }

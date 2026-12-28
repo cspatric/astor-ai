@@ -19,14 +19,14 @@ use crate::{
         title,
     },
     jobs,
-    memory::Keeper,
+    memory::MemoryEngine,
     ports::{
         Calls, Changes, Conversations, Jobs, Messages, Models, NewJob, NewRun, Runs, SettingsStore, Start, StoreError,
         Workspace,
     },
 };
 
-pub struct Chat {
+pub struct ConversationService {
     conversations: Arc<dyn Conversations>,
     messages: Arc<dyn Messages>,
     runs: Arc<dyn Runs>,
@@ -36,7 +36,7 @@ pub struct Chat {
     jobs: Arc<dyn Jobs>,
     models: Arc<dyn Models>,
     workspace: Arc<dyn Workspace>,
-    memory: Arc<Keeper>,
+    memory: Arc<MemoryEngine>,
 }
 
 /// For a new conversation. What is missing comes from the settings.
@@ -74,8 +74,13 @@ pub struct Started {
     pub message: Option<Message>,
 }
 
-impl Chat {
-    pub fn new<S>(store: &Arc<S>, models: Arc<dyn Models>, workspace: Arc<dyn Workspace>, memory: Arc<Keeper>) -> Self
+impl ConversationService {
+    pub fn new<S>(
+        store: &Arc<S>,
+        models: Arc<dyn Models>,
+        workspace: Arc<dyn Workspace>,
+        memory: Arc<MemoryEngine>,
+    ) -> Self
     where
         S: Conversations + Messages + Runs + Calls + Changes + SettingsStore + Jobs + 'static,
     {

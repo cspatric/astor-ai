@@ -69,7 +69,7 @@ impl AgentError {
     }
 }
 
-pub struct Agent {
+pub struct AgentRuntime {
     pub conversations: Arc<dyn Conversations>,
     pub messages: Arc<dyn Messages>,
     pub runs: Arc<dyn Runs>,
@@ -146,7 +146,7 @@ fn length(request: &Request) -> usize {
     size(request.system.as_deref().unwrap_or_default(), &request.tools, &request.messages)
 }
 
-impl Agent {
+impl AgentRuntime {
     /// Works on a run until it ends or is told to stop.
     pub async fn work(&self, work: &Work<'_>) -> Result<RunStatus, AgentError> {
         match work.run.kind {

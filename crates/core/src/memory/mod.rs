@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Looks after what is known about the user.
-pub struct Keeper {
+pub struct MemoryEngine {
     pub memories: Arc<dyn Memories>,
     pub settings: Arc<dyn SettingsStore>,
     pub sieve: Arc<Sieve>,
@@ -38,7 +38,7 @@ pub struct Heard {
     pub lesson: Lesson,
 }
 
-impl Keeper {
+impl MemoryEngine {
     /// Works out what a message asks of the memory, and changes nothing yet.
     /// `parent` is the message that it comes after, if any.
     pub async fn hear(&self, conversation: Uuid, parent: Option<Uuid>, own_words: &str) -> Result<Heard, Problem> {

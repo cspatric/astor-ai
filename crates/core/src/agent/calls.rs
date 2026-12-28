@@ -5,7 +5,7 @@ use std::time::Instant;
 use astor_protocol::{CommandRequest, FileChange, ToolOutcome, ToolRequest, tool};
 use serde_json::Value;
 
-use super::{Agent, AgentError, Scene, Work};
+use super::{AgentError, AgentRuntime, Scene, Work};
 use crate::{
     domain::{
         budget::Budget,
@@ -31,7 +31,7 @@ struct Executed {
     halt: bool,
 }
 
-impl Agent {
+impl AgentRuntime {
     /// Does what the last message asked for, in order, and saves the results as
     /// one message. Tells whether the turn ends here.
     pub(super) async fn act(

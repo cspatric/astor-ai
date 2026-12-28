@@ -6,7 +6,7 @@ use async_trait::async_trait;
 
 use super::{CLEAN, CONVERSATION_KEY, Handler, LEARN, Outcome, TITLE, WARM_UP, clean, id};
 use crate::{
-    agent::{Agent, AgentError},
+    agent::{AgentError, AgentRuntime},
     memory::{Learner, Lesson},
     ports::{Cleaning, Job, Jobs, ModelError, StoreError},
     stop::{Reason, Stop},
@@ -29,7 +29,7 @@ fn outcome(done: Result<(), AgentError>, stop: &Stop) -> Outcome {
     }
 }
 
-pub struct SuggestTitle(pub Arc<Agent>);
+pub struct SuggestTitle(pub Arc<AgentRuntime>);
 
 #[async_trait]
 impl Handler for SuggestTitle {
@@ -61,7 +61,7 @@ impl Handler for Learn {
     }
 }
 
-pub struct WarmUp(pub Arc<Agent>);
+pub struct WarmUp(pub Arc<AgentRuntime>);
 
 #[async_trait]
 impl Handler for WarmUp {

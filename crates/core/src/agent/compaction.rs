@@ -1,6 +1,6 @@
 //! Making room: the start of a long thread gives place to a summary of it.
 
-use super::{Agent, AgentError, Scene, Work};
+use super::{AgentError, AgentRuntime, Scene, Work};
 use crate::{
     domain::{
         budget::Budget,
@@ -14,7 +14,7 @@ use crate::{
 
 const LONGEST_SUMMARY: u32 = 1200;
 
-impl Agent {
+impl AgentRuntime {
     /// Summarizes because the user asked.
     pub(super) async fn compact_now(&self, work: &Work<'_>) -> Result<RunStatus, AgentError> {
         let scene = self.scene(work.run.conversation_id).await?;

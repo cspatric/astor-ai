@@ -3,7 +3,7 @@
 //! - [`domain`]: the rules. Plain data and functions, without I/O.
 //! - [`ports`]: what the rest needs from the outside world, as small traits.
 //! - [`agent`]: the loop that lets a model act.
-//! - [`chat`]: what a person can ask of a conversation.
+//! - [`conversations`]: what a person can ask of a conversation.
 //! - [`memory`]: getting to know the user, and telling new conversations.
 //! - [`jobs`]: background work, and the worker that runs it.
 //! - [`mod@line`]: who gets to use the model next.
@@ -13,7 +13,7 @@
 //! `astor-protocol`, the vocabulary of the tools, which the runner speaks too.
 
 pub mod agent;
-pub mod chat;
+pub mod conversations;
 pub mod domain;
 pub mod follow;
 pub mod jobs;

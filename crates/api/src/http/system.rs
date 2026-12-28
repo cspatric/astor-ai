@@ -33,7 +33,7 @@ pub struct Unload {
 /// Frees the graphics card, which the voice may be using as well.
 pub async fn unload(State(app): Shared, Json(body): Json<Unload>) -> ApiResult<StatusCode> {
     // Still reading, the model would stay until the end.
-    app.chat.cool_down(None).await?;
+    app.service.cool_down(None).await?;
     let voice = OptionFuture::from(app.speech.as_ref().map(Speech::rest));
     let (model, voice) = tokio::join!(app.models.unload(&body.model), voice);
     if let Some(Err(problem)) = voice {
@@ -110,5 +110,5 @@ pub async fn settings(State(app): Shared) -> ApiResult<Answer<Settings>> {
 }
 
 pub async fn save_settings(State(app): Shared, Json(settings): Json<Settings>) -> ApiResult<Answer<Settings>> {
-    Ok(Answer(app.chat.save_settings(&settings).await?))
+    Ok(Answer(app.service.save_settings(&settings).await?))
 }

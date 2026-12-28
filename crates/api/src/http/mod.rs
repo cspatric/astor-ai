@@ -18,8 +18,8 @@ mod system;
 use std::sync::Arc;
 
 use astor_core::{
-    chat::Chat,
-    memory::Keeper,
+    conversations::ConversationService,
+    memory::MemoryEngine,
     ports::{
         Changes, Conversations, Health, Jobs, LanguageModel, Memories, Messages, Models, RunLog, Runs, SettingsStore,
         Signals, Workspace,
@@ -46,10 +46,10 @@ use crate::adapters::Speech;
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 /// What the handlers need. They read straight from the ports; whatever changes
-/// something goes through `chat` or `memory`, which know the rules.
+/// something goes through `service` or `memory`, which know the rules.
 pub struct App {
-    pub chat: Chat,
-    pub memory: Arc<Keeper>,
+    pub service: ConversationService,
+    pub memory: Arc<MemoryEngine>,
     pub conversations: Arc<dyn Conversations>,
     pub messages: Arc<dyn Messages>,
     pub runs: Arc<dyn Runs>,

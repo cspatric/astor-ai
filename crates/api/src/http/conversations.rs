@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use astor_core::{
-    chat::{Choices, Outgoing, Place, Started},
+    conversations::{Choices, Outgoing, Place, Started},
     domain::{
         Problem,
         conversation::{Conversation, ConversationPatch, ConversationSummary, Effort, Mode},
@@ -56,7 +56,7 @@ pub struct New {
 
 pub async fn create(State(app): Shared, Json(new): Json<New>) -> ApiResult<(StatusCode, Answer<Conversation>)> {
     let New { model, workspace, mode, effort } = new;
-    let conversation = app.chat.create(Choices { model, workspace, mode, effort }).await?;
+    let conversation = app.service.create(Choices { model, workspace, mode, effort }).await?;
     Ok((StatusCode::CREATED, Answer(conversation)))
 }
 
@@ -81,11 +81,11 @@ pub async fn update(
     Path(id): Path<Uuid>,
     Json(patch): Json<ConversationPatch>,
 ) -> ApiResult<Answer<Conversation>> {
-    Ok(Answer(app.chat.change(id, patch).await?))
+    Ok(Answer(app.service.change(id, patch).await?))
 }
 
 pub async fn delete(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    app.chat.delete(id).await?;
+    app.service.delete(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -139,7 +139,7 @@ pub async fn send(
     });
     let outgoing =
         Outgoing { content: content.collect(), pasted: body.pasted, place: body.parent_id, spoken: body.spoken };
-    Ok(accepted(app.chat.send(id, outgoing).await?))
+    Ok(accepted(app.service.send(id, outgoing).await?))
 }
 
 #[derive(Default, Deserialize)]
@@ -153,21 +153,21 @@ pub async fn answer_again(
     Path(id): Path<Uuid>,
     Json(body): Json<AnswerAgain>,
 ) -> ApiResult<AcceptedAnswer> {
-    Ok(accepted(app.chat.answer_again(id, body.from_message_id).await?))
+    Ok(accepted(app.service.answer_again(id, body.from_message_id).await?))
 }
 
 pub async fn compact(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<AcceptedAnswer> {
-    Ok(accepted(app.chat.compact(id).await?))
+    Ok(accepted(app.service.compact(id).await?))
 }
 
 pub async fn warm_up(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    app.chat.warm_up(id).await?;
+    app.service.warm_up(id).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
 /// The spoken conversation is over before it had an answer.
 pub async fn cool_down(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    app.chat.cool_down(Some(id)).await?;
+    app.service.cool_down(Some(id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

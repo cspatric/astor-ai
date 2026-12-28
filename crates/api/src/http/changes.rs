@@ -35,5 +35,5 @@ pub async fn show(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Answer<
 }
 
 pub async fn revert(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Answer<Detail>> {
-    Ok(Answer(app.chat.revert(id).await?.into()))
+    Ok(Answer(app.service.revert(id).await?.into()))
 }

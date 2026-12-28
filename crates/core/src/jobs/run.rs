@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{Handler, Outcome, RUN, RUN_KEY, id, title};
 use crate::{
-    agent::{Agent, AgentError, Work},
+    agent::{AgentError, AgentRuntime, Work},
     domain::{
         Problem,
         run::{Run, RunKind, RunStatus},
@@ -22,7 +22,7 @@ use crate::{
 const TOO_LATE: Duration = Duration::from_mins(10);
 
 pub struct DoRun {
-    pub agent: Arc<Agent>,
+    pub agent: Arc<AgentRuntime>,
     pub runs: Arc<dyn Runs>,
     pub log: Arc<dyn RunLog>,
     pub signals: Arc<dyn Signals>,

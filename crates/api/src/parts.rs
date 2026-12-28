@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use astor_core::{
-    agent::Agent,
-    chat::Chat,
+    agent::AgentRuntime,
+    conversations::ConversationService,
     domain::memory::{Lexicon, Sieve},
     jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::TurnQueue,
-    memory::{Keeper, Learner},
+    memory::{Learner, MemoryEngine},
     ports::{Jobs as _, Signals, StoreResult},
 };
 use astor_store::{PostgresSignals, Store};
@@ -74,9 +74,9 @@ impl Parts {
 
     pub fn app(&self, closing: CancellationToken) -> App {
         let (memories, settings) = (self.store.clone(), self.store.clone());
-        let memory = Arc::new(Keeper { memories, settings, sieve: self.sieve.clone() });
+        let memory = Arc::new(MemoryEngine { memories, settings, sieve: self.sieve.clone() });
         App {
-            chat: Chat::new(&self.store, self.ollama.clone(), self.runner.clone(), memory.clone()),
+            service: ConversationService::new(&self.store, self.ollama.clone(), self.runner.clone(), memory.clone()),
             memory,
             conversations: self.store.clone(),
             messages: self.store.clone(),
@@ -98,7 +98,7 @@ impl Parts {
 
     /// A worker with a handler for every kind of job.
     pub async fn worker(&self, name: String, timing: Timing) -> StoreResult<Arc<Worker>> {
-        let agent = Arc::new(Agent {
+        let agent = Arc::new(AgentRuntime {
             conversations: self.store.clone(),
             messages: self.store.clone(),
             runs: self.store.clone(),
