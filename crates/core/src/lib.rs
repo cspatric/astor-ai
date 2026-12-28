@@ -13,6 +13,8 @@
 //! `astor-protocol`, the vocabulary of the tools, which the runner speaks too.
 
 pub mod domain;
+pub mod line;
 pub mod ports;
+pub mod stop;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
