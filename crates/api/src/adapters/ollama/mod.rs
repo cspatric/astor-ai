@@ -288,7 +288,14 @@ impl Answer {
         let called = blocks.iter().any(|block| matches!(block, Block::ToolUse { .. }));
         let stop_reason = if called && stop == StopReason::EndTurn { StopReason::ToolUse } else { stop };
         let finished = matches!(stop_reason, StopReason::EndTurn | StopReason::ToolUse);
-        Completion { blocks, defects, raw: (clean && finished).then_some(self.raw), stop_reason, usage: self.usage }
+        Completion {
+            blocks,
+            defects,
+            raw: (clean && finished).then_some(self.raw),
+            stop_reason,
+            usage: self.usage,
+            ..Completion::cancelled()
+        }
     }
 }
 

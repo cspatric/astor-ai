@@ -255,6 +255,7 @@ impl AgentRuntime {
             raw: written.raw,
             model: Some(scene.model.id.clone()),
             stop_reason: Some(written.stop_reason),
+            stop_details: written.refusal,
             usage: Some(written.usage),
             duration_ms: Some(u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)),
             ..NewMessage::from_user(scene.conversation.active_leaf_id, Vec::new())

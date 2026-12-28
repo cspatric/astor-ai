@@ -1,7 +1,7 @@
 use astor_core::{
     domain::{
         message::{Block, Message, NewMessage, visible_text},
-        prompt::StopReason,
+        prompt::{Refusal, StopReason},
         text::fold,
     },
     ports::{Messages, StoreError, StoreResult},
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{SqlResult as _, Store, text, word};
 
 const COLUMNS: &str = "id, parent_id, run_id, role, content, raw, context, pasted, model, stop_reason,
-     input_tokens, cached_tokens, output_tokens, duration_ms, created_at";
+     stop_details, input_tokens, cached_tokens, output_tokens, duration_ms, created_at";
 
 #[derive(FromRow)]
 struct Row {
@@ -30,6 +30,7 @@ struct Row {
     pasted: Json<Vec<String>>,
     model: Option<String>,
     stop_reason: Option<String>,
+    stop_details: Option<Json<Refusal>>,
     input_tokens: Option<i32>,
     cached_tokens: Option<i32>,
     output_tokens: Option<i32>,
@@ -53,6 +54,7 @@ impl TryFrom<Row> for Message {
             pasted: row.pasted.0,
             model: row.model,
             stop_reason: row.stop_reason.as_deref().map(word).transpose()?,
+            stop_details: row.stop_details.map(|details| details.0),
             input_tokens: count(row.input_tokens),
             cached_tokens: count(row.cached_tokens),
             output_tokens: count(row.output_tokens),
@@ -109,8 +111,8 @@ pub(crate) async fn insert(
     let count = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
     let sql = format!(
         "insert into messages (id, conversation_id, parent_id, run_id, role, content, raw, context, pasted, search_text,
-             model, stop_reason, input_tokens, cached_tokens, output_tokens, duration_ms)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+             model, stop_reason, stop_details, input_tokens, cached_tokens, output_tokens, duration_ms)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          returning {COLUMNS}"
     );
     let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -126,6 +128,7 @@ pub(crate) async fn insert(
         .bind(fold(&text(&visible_text(&new.content))))
         .bind(new.model)
         .bind(new.stop_reason.map(StopReason::as_str))
+        .bind(new.stop_details.as_ref().map(storable).transpose()?)
         .bind(new.usage.map(|usage| count(usage.input_tokens)))
         .bind(new.usage.map(|usage| count(usage.cached_tokens)))
         .bind(new.usage.map(|usage| count(usage.output_tokens)))

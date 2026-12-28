@@ -5,7 +5,7 @@ use crate::domain::{
     conversation::Effort,
     message::Defect,
     model::{LoadedModel, Model},
-    prompt::{Block, Message, StopReason, Tool, Usage},
+    prompt::{Block, Message, Refusal, StopReason, Tool, Usage},
     run::Phase,
 };
 use async_trait::async_trait;
@@ -116,6 +116,9 @@ pub struct Completion {
     /// Exact output, present only when it was well formed and worth replaying.
     pub raw: Option<String>,
     pub stop_reason: StopReason,
+    /// Which one of [`Request::stop`] it stopped at, when the provider says so.
+    pub stop_sequence: Option<String>,
+    pub refusal: Option<Refusal>,
     pub usage: Usage,
 }
 
@@ -127,6 +130,8 @@ impl Completion {
             defects: HashMap::new(),
             raw: None,
             stop_reason: StopReason::Cancelled,
+            stop_sequence: None,
+            refusal: None,
             usage: Usage::default(),
         }
     }

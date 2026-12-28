@@ -9,7 +9,7 @@ use crate::domain::{
     memory,
     message::{self, Message},
     notes,
-    prompt::{self, Block, Role},
+    prompt::{self, Block, Role, StopReason},
 };
 
 /// Asks the model to condense its own thread.
@@ -17,6 +17,10 @@ pub const SUMMARIZE: &str = "The conversation is getting too long. Write a summa
 
 /// Takes the place of a summary when even writing one was impossible.
 pub const NO_SUMMARY: &str = "[Earlier messages were removed for lack of space.]";
+
+/// Stands for an answer that was declined. What there was of it stays out, so
+/// that it does not lead to more of the same.
+const DECLINED: &str = "[I declined to answer this.]";
 
 const UNKNOWN: &str = "Error: there is no record of how this ended. It may not have run, or only in part. Check the current state before you try again.";
 
@@ -43,6 +47,9 @@ pub fn prompt(thread: &[Message], compaction: Option<&Compaction>, model: &str) 
 }
 
 fn convert(message: &Message, model: &str) -> prompt::Message {
+    if message.stop_reason == Some(StopReason::Refusal) {
+        return prompt::Message { role: message.role, blocks: vec![Block::text(DECLINED)], raw: None };
+    }
     let mut blocks: Vec<Block> = message.notes.iter().map(Block::text).collect();
     blocks.extend(message.content.iter().map(|block| match block {
         message::Block::Text { text } => Block::text(text),
@@ -141,6 +148,7 @@ pub(crate) mod tests {
             pasted: Vec::new(),
             model: None,
             stop_reason: None,
+            stop_details: None,
             input_tokens: None,
             cached_tokens: None,
             output_tokens: None,
@@ -188,6 +196,9 @@ pub(crate) mod tests {
         let raw = |model| prompt(std::slice::from_ref(&answer), None, model).remove(0).raw;
         assert_eq!(raw("qwen").as_deref(), Some("hi<|im_end|>"));
         assert_eq!(raw("anthropic/claude"), None);
+        answer.stop_reason = Some(StopReason::Refusal);
+        let declined = prompt(std::slice::from_ref(&answer), None, "qwen").remove(0);
+        assert_eq!((declined.blocks, declined.raw), (vec![prompt::Block::text(DECLINED)], None));
     }
 
     #[test]

@@ -95,10 +95,21 @@ words! {
         EndTurn = "end_turn",
         ToolUse = "tool_use",
         MaxTokens = "max_tokens",
+        /// Declined, by the model or by a rule: see [`Refusal`].
+        Refusal = "refusal",
         /// It got stuck repeating itself and was stopped.
         Repetition = "repetition",
         Cancelled = "cancelled",
     }
+}
+
+/// Why something was declined.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename = "refusal")]
+pub struct Refusal {
+    pub category: Option<String>,
+    /// For a person to read.
+    pub explanation: Option<String>,
 }
 
 /// The text among these blocks, without the calls.

@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::domain::{
     diff::DiffStat,
-    prompt::{Role, StopReason, Usage},
+    prompt::{Refusal, Role, StopReason, Usage},
 };
 
 /// One message of the tree. Editing or asking again adds a sibling, so nothing
@@ -32,6 +32,7 @@ pub struct Message {
     pub pasted: Vec<String>,
     pub model: Option<String>,
     pub stop_reason: Option<StopReason>,
+    pub stop_details: Option<Refusal>,
     pub input_tokens: Option<u32>,
     pub cached_tokens: Option<u32>,
     pub output_tokens: Option<u32>,
@@ -117,6 +118,7 @@ pub struct NewMessage {
     pub pasted: Vec<String>,
     pub model: Option<String>,
     pub stop_reason: Option<StopReason>,
+    pub stop_details: Option<Refusal>,
     pub usage: Option<Usage>,
     pub duration_ms: Option<u32>,
 }
@@ -132,6 +134,7 @@ impl NewMessage {
             pasted: Vec::new(),
             model: None,
             stop_reason: None,
+            stop_details: None,
             usage: None,
             duration_ms: None,
         }

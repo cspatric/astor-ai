@@ -58,6 +58,7 @@ mod tests {
             pasted: Vec::new(),
             model: None,
             stop_reason: None,
+            stop_details: None,
             input_tokens: None,
             cached_tokens: None,
             output_tokens: None,
