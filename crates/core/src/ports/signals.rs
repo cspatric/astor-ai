@@ -15,6 +15,9 @@ pub enum Signal {
     Control(Uuid),
     /// This conversation was changed, created, or deleted.
     Conversation(Uuid),
+    /// Some jobs are not wanted any more. Whoever has one in their hands should
+    /// find out whether it is theirs.
+    Withdrawn,
     /// What is known about the user changed.
     Memories,
     /// Some signals may have been lost. Everything is worth a look.

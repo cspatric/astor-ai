@@ -32,7 +32,7 @@ fn changes(signals: Subscription) -> impl Stream<Item = Event> + Send {
                 Signal::Conversation(id) => json!({ "type": "conversation", "id": id }),
                 Signal::Memories => json!({ "type": "memories" }),
                 Signal::Missed => json!({ "type": "all" }),
-                Signal::Jobs | Signal::Log(_) | Signal::Control(_) => continue,
+                Signal::Jobs | Signal::Log(_) | Signal::Control(_) | Signal::Withdrawn => continue,
             };
             return Some((Event::default().data(news.to_string()), signals));
         }

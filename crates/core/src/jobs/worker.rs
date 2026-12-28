@@ -159,8 +159,14 @@ impl Worker {
             let (job, stop) = (job.clone(), stop.clone());
             async move { handler.handle(&job, &stop).await }.in_current_span()
         });
-        let mut alive = Instant::now();
+        let (mut alive, mut signals) = (Instant::now(), self.signals.subscribe());
         loop {
+            let checking = async {
+                tokio::select! {
+                    () = sleep(self.timing.lease / 3) => {}
+                    () = signals.until(|signal| signal == Signal::Withdrawn), if stop.reason().is_none() => {}
+                }
+            };
             tokio::select! {
                 outcome = &mut work => {
                     return outcome.unwrap_or_else(|panic| Outcome::Failed(format!("crashed: {panic}")));
@@ -168,7 +174,7 @@ impl Worker {
                 () = out_of_time.token().cancelled(), if stop.reason().is_none() => {
                     stop.now(out_of_time.reason().unwrap_or(Reason::Shutdown));
                 }
-                () = sleep(self.timing.lease / 3) => match self.jobs.renew(job, self.timing.lease).await {
+                () = checking => match self.jobs.renew(job, self.timing.lease).await {
                     Ok(true) => alive = Instant::now(),
                     Ok(false) => stop.now(Reason::Superseded),
                     // Without a word from the database for this long, somebody

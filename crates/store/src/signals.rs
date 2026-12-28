@@ -75,6 +75,7 @@ pub(crate) fn encode(signal: Signal) -> String {
         Signal::Log(run) => format!("log {run}"),
         Signal::Control(run) => format!("control {run}"),
         Signal::Conversation(id) => format!("conversation {id}"),
+        Signal::Withdrawn => "withdrawn".to_owned(),
         Signal::Memories => "memories".to_owned(),
         Signal::Missed => "missed".to_owned(),
     }
@@ -88,6 +89,7 @@ fn decode(payload: &str) -> Signal {
         "log" => of(Signal::Log),
         "control" => of(Signal::Control),
         "conversation" => of(Signal::Conversation),
+        "withdrawn" => Signal::Withdrawn,
         "memories" => Signal::Memories,
         // A signal of a later version is still a reason to look.
         _ => Signal::Missed,
@@ -106,6 +108,7 @@ mod tests {
             Signal::Log(id),
             Signal::Control(id),
             Signal::Conversation(id),
+            Signal::Withdrawn,
             Signal::Memories,
             Signal::Missed,
         ] {

@@ -92,6 +92,9 @@ pub trait Jobs: Send + Sync {
     async fn release(&self, job: &Job, delay: Duration) -> StoreResult<()>;
     /// Gives up on it.
     async fn bury(&self, job: &Job, reason: &str) -> StoreResult<()>;
+    /// Takes back the jobs whose unique key starts like this. A worker that is
+    /// doing one of them hears about it, and stops.
+    async fn withdraw(&self, keys: &str) -> StoreResult<()>;
     async fn stats(&self) -> StoreResult<QueueStats>;
     /// Whether anybody is there to do the jobs, `besides` this one if given.
     async fn has_worker(&self, besides: Option<&str>) -> StoreResult<bool>;

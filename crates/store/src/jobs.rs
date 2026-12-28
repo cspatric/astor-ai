@@ -157,6 +157,17 @@ impl Jobs for Store {
         Ok(())
     }
 
+    async fn withdraw(&self, keys: &str) -> StoreResult<()> {
+        let mut tx = self.pool.begin().await.or_failed()?;
+        sqlx::query("delete from jobs where starts_with(unique_key, $1) and status <> 'dead'")
+            .bind(keys)
+            .execute(&mut *tx)
+            .await
+            .or_failed()?;
+        notify(&mut tx, Signal::Withdrawn).await?;
+        tx.commit().await.or_failed()
+    }
+
     async fn stats(&self) -> StoreResult<QueueStats> {
         let (waiting, running, dead, oldest): (i64, i64, i64, f64) = sqlx::query_as(
             "select count(*) filter (where status = 'ready'),

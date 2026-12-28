@@ -165,6 +165,12 @@ pub async fn warm_up(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Stat
     Ok(StatusCode::ACCEPTED)
 }
 
+/// The spoken conversation is over before it had an answer.
+pub async fn cool_down(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
+    app.chat.cool_down(Some(id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// The visible thread as Markdown.
 pub async fn export(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<impl IntoResponse> {
     let conversation = app.conversations.get(id).await?;

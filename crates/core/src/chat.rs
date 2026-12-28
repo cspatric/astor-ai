@@ -235,6 +235,11 @@ impl Chat {
         Ok(())
     }
 
+    /// Stops getting the model ready, for this conversation or for any.
+    pub async fn cool_down(&self, id: Option<Uuid>) -> Result<(), Problem> {
+        Ok(self.jobs.withdraw(&jobs::warm_ups(id)).await?)
+    }
+
     /// Asks a run to stop. It may take a moment to do so.
     pub async fn cancel(&self, run: Uuid) -> Result<(), Problem> {
         Ok(self.runs.request_cancel(run).await?)

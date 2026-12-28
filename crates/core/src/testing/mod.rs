@@ -188,6 +188,13 @@ impl Jobs for MemoryJobs {
         Ok(())
     }
 
+    async fn withdraw(&self, keys: &str) -> StoreResult<()> {
+        let is_one = |entry: &Entry| entry.unique_key.as_ref().is_some_and(|key| key.starts_with(keys));
+        self.entries().retain(|entry| entry.status == Status::Dead || !is_one(entry));
+        self.signals.send(Signal::Withdrawn);
+        Ok(())
+    }
+
     async fn stats(&self) -> StoreResult<QueueStats> {
         let entries = self.entries();
         let count = |status| entries.iter().filter(|entry| entry.status == status).count() as u64;
@@ -307,6 +314,21 @@ pub mod queue {
         assert_eq!(take(&*jobs, "one").await, None);
     }
 
+    pub async fn takes_back_what_nobody_wants(jobs: Arc<dyn Jobs>) {
+        let about = |key: &str| NewJob { unique_key: Some(key.to_owned()), ..job(key) };
+        for key in ["ready:1", "ready:2", "other:1"] {
+            jobs.enqueue(about(key)).await.unwrap();
+        }
+        jobs.enqueue(job("without a key")).await.unwrap();
+        let taken = take(&*jobs, "one").await.unwrap();
+        assert_eq!(taken.payload, json!("ready:1"));
+        jobs.withdraw("ready:").await.unwrap();
+        assert!(!jobs.renew(&taken, LEASE).await.unwrap(), "even the one being done");
+        assert_eq!(take(&*jobs, "one").await.unwrap().payload, json!("other:1"));
+        assert_eq!(take(&*jobs, "one").await.unwrap().payload, json!("without a key"));
+        assert_eq!(take(&*jobs, "one").await, None);
+    }
+
     pub async fn takes_over_from_the_dead(jobs: Arc<dyn Jobs>) {
         jobs.enqueue(job("work")).await.unwrap();
         let zombie = take(&*jobs, "zombie").await.unwrap();
@@ -359,6 +381,7 @@ macro_rules! test_queue {
             gives_each_job_to_one_worker
             holds_a_job_until_its_time
             keeps_a_single_copy_waiting
+            takes_back_what_nobody_wants
             takes_over_from_the_dead
             counts_failures_and_nothing_else);
     };

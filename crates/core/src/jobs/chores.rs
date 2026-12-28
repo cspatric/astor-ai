@@ -73,6 +73,7 @@ impl Handler for WarmUp {
         match id(job, CONVERSATION_KEY) {
             // Whoever asked for it is not waiting any more once this is over.
             Ok(conversation) => match self.0.warm_up(conversation, stop).await {
+                _ if stop.reason() == Some(Reason::Superseded) => Outcome::Lost,
                 Ok(()) | Err(AgentError::Store(StoreError::NotFound(_))) => Outcome::Done,
                 Err(error) => Outcome::Failed(error.to_string()),
             },

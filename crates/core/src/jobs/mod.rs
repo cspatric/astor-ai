@@ -117,6 +117,11 @@ pub fn clean(delay: Duration) -> NewJob {
     }
 }
 
+/// The keys of the jobs that get the model ready for this conversation, or for any.
+pub fn warm_ups(conversation: Option<Uuid>) -> String {
+    format!("{WARM_UP}:{}", conversation.map_or_else(String::new, |id| id.to_string()))
+}
+
 fn of_conversation(kind: &'static str, lane: Lane, conversation: Uuid, delay: Duration) -> NewJob {
     NewJob {
         kind,
