@@ -13,6 +13,7 @@ publish = false
 astor-core = { path = "crates/core" }
 astor-protocol = { path = "crates/protocol" }
 astor-runner = { path = "crates/runner" }
+astor-store = { path = "crates/store" }
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["multipart"] }
