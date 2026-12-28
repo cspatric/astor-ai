@@ -1,0 +1,130 @@
+//! Understands speech. Everything runs on this computer's processor.
+
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use anyhow::Context as _;
+use transcribe_cpp::{
+    Model, RunOptions, Session, SessionOptions, TranscriptStyle, TurnOptions, TurnSession, VadOptions, VadSegment,
+    VadSession,
+};
+
+/// Samples per second in everything heard.
+pub const RATE: usize = 16_000;
+const SAMPLES_PER_MS: i64 = 16;
+
+const READER: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
+const DETECTOR: &str = "silero-vad-v6.2-F32.gguf";
+const JUDGE: &str = "smart-turn-v3.2-Q8_0.gguf";
+
+/// The most the reader takes at once, with some room.
+const LONGEST_MS: i32 = 28_000;
+
+pub struct Ears {
+    reader: Mutex<Session>,
+    judge: Mutex<TurnSession>,
+    detector: Model,
+    style: RunOptions,
+}
+
+impl Ears {
+    pub fn are_in(folder: &Path) -> bool {
+        [READER, DETECTOR, JUDGE].iter().all(|name| folder.join(name).is_file())
+    }
+
+    pub fn open(folder: &Path, language: &str, threads: i32) -> anyhow::Result<Self> {
+        let load = |name: &str| Model::load(folder.join(name)).with_context(|| format!("cannot load {name}"));
+        let session = SessionOptions { n_threads: threads, ..SessionOptions::default() };
+        let style = RunOptions {
+            language: Some(language.to_owned()),
+            transcript_style: TranscriptStyle::Clean,
+            ..RunOptions::default()
+        };
+        Ok(Self {
+            reader: Mutex::new(load(READER)?.session_with(&session)?),
+            judge: Mutex::new(load(JUDGE)?.turn_session()?),
+            detector: load(DETECTOR)?,
+            style,
+        })
+    }
+
+    /// Tells voices from other sounds as they arrive.
+    pub fn detector(&self) -> anyhow::Result<VadSession> {
+        Ok(self.detector.vad_session()?)
+    }
+
+    /// What is said in up to half a minute of audio.
+    pub fn read(&self, audio: &[f32]) -> anyhow::Result<String> {
+        let text = match lock(&self.reader).run(audio, &self.style) {
+            Ok(read) => read.text,
+            // Music and noise can make it ramble until it is cut off.
+            Err(error) => match error.partial() {
+                Some(read) => {
+                    tracing::warn!("reading was cut short: {error}");
+                    read.text.clone()
+                }
+                None => return Err(error.into()),
+            },
+        };
+        // Noise can come out as a lone punctuation mark.
+        Ok(if text.contains(char::is_alphanumeric) { text.trim().to_owned() } else { String::new() })
+    }
+
+    /// Whether the speaker sounds done, going by the intonation.
+    pub fn sounds_done(&self, audio: &[f32]) -> anyhow::Result<bool> {
+        Ok(lock(&self.judge).run(audio, &TurnOptions::default())?.ended)
+    }
+
+    /// What is said in a recording of any length.
+    pub fn transcribe(&self, audio: &[f32]) -> anyhow::Result<String> {
+        let options =
+            VadOptions { min_silence_ms: 300, speech_pad_ms: 200, max_speech_ms: LONGEST_MS, ..VadOptions::default() };
+        let speech = self.detector()?.run(audio, &options)?.segments;
+        let mut texts = Vec::new();
+        for (start, end) in parts(&speech) {
+            texts.push(self.read(&audio[start.min(audio.len())..end.min(audio.len())])?);
+        }
+        texts.retain(|text| !text.is_empty());
+        Ok(texts.join(" "))
+    }
+}
+
+/// Joins stretches of speech into the longest parts that can be read at once:
+/// the more context, the better the reading.
+fn parts(speech: &[VadSegment]) -> Vec<(usize, usize)> {
+    let longest = i64::from(LONGEST_MS) * SAMPLES_PER_MS;
+    let mut parts: Vec<(i64, i64)> = Vec::new();
+    for segment in speech {
+        match parts.last_mut() {
+            Some((start, end)) if segment.end_sample - *start <= longest => *end = segment.end_sample,
+            _ => parts.push((segment.start_sample, segment.end_sample)),
+        }
+    }
+    let position = |sample: i64| usize::try_from(sample).unwrap_or_default();
+    parts.into_iter().map(|(start, end)| (position(start), position(end))).collect()
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_recording_is_read_in_parts_cut_at_silences() {
+        let second = 1000 * SAMPLES_PER_MS;
+        let segment = |start: i64, end: i64| {
+            let mut segment = VadSegment::default();
+            (segment.start_sample, segment.end_sample) = (start * second, end * second);
+            segment
+        };
+        let speech = [segment(1, 10), segment(11, 20), segment(22, 28), segment(30, 45), segment(46, 74)];
+        let seconds: Vec<_> = parts(&speech).iter().map(|(from, to)| (from / RATE, to / RATE)).collect();
+        assert_eq!(seconds, [(1, 28), (30, 45), (46, 74)]);
+        assert_eq!(parts(&[]), []);
+    }
+}
