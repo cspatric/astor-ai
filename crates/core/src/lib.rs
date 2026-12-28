@@ -16,6 +16,7 @@ pub mod agent;
 pub mod domain;
 pub mod follow;
 pub mod line;
+pub mod memory;
 pub mod ports;
 pub mod recorder;
 pub mod stop;
