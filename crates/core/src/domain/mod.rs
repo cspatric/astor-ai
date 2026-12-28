@@ -18,6 +18,7 @@ pub mod prompt;
 pub mod run;
 pub mod settings;
 pub mod text;
+pub mod title;
 pub mod tools;
 
 pub use problem::{Kind, Problem};
