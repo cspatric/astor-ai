@@ -19,6 +19,7 @@ Tests do not need Ollama. The ones that do are ignored unless you ask for them, 
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_model -- --ignored --nocapture     # does it call tools well?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_memory -- --ignored --nocapture    # does it learn well?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_internet -- --ignored --nocapture  # does it look things up?
+MODEL=qwen3-coder:30b cargo test -p astor-api --test live_recall -- --ignored --nocapture    # does it look for what was said before?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_creations -- --ignored --nocapture # does it make what can be shown?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_asides -- --ignored --nocapture    # does it judge itself well?
 just eval --models qwen3-coder:30b                                                            # does it do the job?
@@ -30,8 +31,9 @@ Run them when you change a prompt, a tool, or a dialect, and say what the result
 
 **A tool.** Its name goes in `crates/protocol`. What the model reads about it, and who has to agree before it runs, in
 `crates/core/src/domain/tools.rs`. What it does, in `crates/runner/src/tools`, or in
-`crates/core/src/agent/internet.rs` if it looks something up on the internet. One that only shows something, such as
-`draw_diagram`, needs neither: whoever shows the conversation does it, from the call.
+`crates/core/src/agent/internet.rs` if it looks something up on the internet. One that asks for something that Astor
+knows, such as `search_conversations`, is a method of the `ToolExecutor`. One that only shows something, such as
+`draw_diagram`, needs none of these: whoever shows the conversation does it, from the call.
 
 **A search engine.** If SearXNG [knows it](https://docs.searxng.org/user/configured_engines.html), its name goes in
 `docker/searxng/settings.yml`. Something else than SearXNG is an `Engine`, in `crates/browser/src`.
