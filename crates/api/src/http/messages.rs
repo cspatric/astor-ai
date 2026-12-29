@@ -57,8 +57,45 @@ pub struct Body {
     top_p: Option<f32>,
     #[serde(default)]
     stop_sequences: Vec<String>,
+    thinking: Option<Thinking>,
     #[serde(default)]
     output_config: OutputConfig,
+}
+
+/// Whether the model should think before it answers.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Thinking {
+    Enabled {
+        budget_tokens: Option<u32>,
+        display: Option<String>,
+    },
+    Adaptive {
+        display: Option<String>,
+    },
+    /// `disabled`, by any of its names.
+    #[serde(other)]
+    Disabled,
+}
+
+impl Thinking {
+    /// For how long, unless that was left to the effort.
+    fn tokens(asked: Option<&Self>, effort: Effort) -> u32 {
+        match asked {
+            Some(Self::Disabled) => 0,
+            Some(Self::Enabled { budget_tokens: Some(tokens), .. }) => *tokens,
+            // A model that thinks also does it when nobody says anything.
+            _ => effort.thinking_tokens(),
+        }
+    }
+
+    /// Whether to give what the model thinks along with the answer.
+    fn is_shown(asked: Option<&Self>) -> bool {
+        match asked {
+            Some(Self::Enabled { display, .. } | Self::Adaptive { display }) => display.as_deref() != Some("omitted"),
+            Some(Self::Disabled) | None => false,
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -120,13 +157,13 @@ enum Content {
 
 impl Content {
     fn blocks(self) -> ApiResult<Vec<Block>> {
-        /// Only the model that wrote it can read it, and Astor never gave it out.
-        fn is_thinking(block: &Value) -> bool {
-            matches!(block.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking"))
+        /// Only who serves the model that thought it knows what it was.
+        fn is_secret(block: &Value) -> bool {
+            block["type"] == "redacted_thinking" || (block["type"] == "thinking" && block["thinking"] == "")
         }
         match self {
             Self::Text(text) => Ok(vec![Block::text(text)]),
-            Self::Blocks(blocks) => blocks.into_iter().filter(|block| !is_thinking(block)).map(block).collect(),
+            Self::Blocks(blocks) => blocks.into_iter().filter(|block| !is_secret(block)).map(block).collect(),
         }
     }
 
@@ -196,9 +233,12 @@ impl Prompt {
 pub async fn count(State(app): State<Arc<App>>, Json(prompt): Json<Prompt>) -> ApiResult<Answer<Value>> {
     let model = app.settings.load().await?.apply_to(app.gateway.find(&prompt.model).await?);
     let request = prompt.read(&model)?;
-    let length = budget::size(request.system.as_deref().unwrap_or_default(), &request.tools, &request.messages);
-    let tokens = Budget::new(&model, 100, Effort::default()).tokens(length);
+    let tokens = Budget::new(&model, 100, Effort::default()).tokens(length(&request));
     Ok(Answer(json!({ "input_tokens": tokens })))
+}
+
+fn length(request: &Request) -> usize {
+    budget::size(request.system.as_deref().unwrap_or_default(), &request.tools, &request.messages)
 }
 
 pub async fn create(
@@ -208,22 +248,29 @@ pub async fn create(
 ) -> ApiResult<Response> {
     let settings = app.settings.load().await?;
     let model = settings.apply_to(app.gateway.find(&body.prompt.model).await?);
+    let effort: Option<Effort> = body.output_config.effort.map(Into::into);
+    let request = body.prompt.read(&model)?;
+    let budget = Budget::new(&model, 100, effort.unwrap_or_default());
+    // What it thinks counts as part of the answer, and must not be all of it.
+    let wanted = Thinking::tokens(body.thinking.as_ref(), effort.unwrap_or_default()).min(body.max_tokens / 2);
     let request = Request {
         max_tokens: body.max_tokens,
-        effort: body.output_config.effort.map(Into::into),
+        thinking_tokens: budget.thinking_tokens(wanted, length(&request)),
+        effort,
         temperature: body.temperature,
         top_p: body.top_p,
         stop: body.stop_sequences,
         format: body.output_config.format.map(|Format::JsonSchema { schema }| schema),
         linger: settings.linger(),
-        ..body.prompt.read(&model)?
+        ..request
     };
+    let mut wire = Wire { shows_thinking: Thinking::is_shown(body.thinking.as_ref()), hidden: 0 };
     let id = format!("msg_{}", Uuid::now_v7().simple());
     // A long answer must not hold the shutdown.
     let cancel = app.closing.child_token();
     if !body.stream {
         let done = whole(app.model.complete(request, &cancel, &mut |_| {}).await?)?;
-        return Ok(Answer(envelope(&id, &model.id, Some(&done))).into_response());
+        return Ok(Answer(envelope(&id, &model.id, Some((&done, &wire)))).into_response());
     }
 
     let (sender, events) = mpsc::unbounded_channel();
@@ -242,7 +289,7 @@ pub async fn create(
         let result = app
             .model
             .complete(request, &cancel, &mut |written| {
-                if let Some((kind, data)) = encode(written) {
+                if let Some((kind, data)) = wire.encode(written) {
                     send(kind, data);
                 }
             })
@@ -279,40 +326,75 @@ fn ending(done: &Completion) -> Value {
     json!({ "stop_reason": reason, "stop_sequence": done.stop_sequence, "stop_details": done.refusal })
 }
 
-fn envelope(id: &str, model: &str, done: Option<&Completion>) -> Value {
+fn envelope(id: &str, model: &str, done: Option<(&Completion, &Wire)>) -> Value {
     let mut message = json!({
         "id": id,
         "type": "message",
         "role": "assistant",
         "model": model,
-        "content": done.map_or(&[][..], |done| &done.blocks),
+        "content": done.map_or_default(|(done, wire)| wire.content(&done.blocks)),
         "stop_reason": null,
         "stop_sequence": null,
         "stop_details": null,
-        "usage": done.map_or_default(|done| done.usage),
+        "usage": done.map_or_default(|(done, _)| done.usage),
     });
-    if let (Some(done), Some(message)) = (done, message.as_object_mut()) {
+    if let (Some((done, _)), Some(message)) = (done, message.as_object_mut()) {
         message.extend(ending(done).as_object().cloned().unwrap_or_default());
     }
     message
 }
 
-fn encode(written: Written) -> Option<(&'static str, Value)> {
-    let delta = |index, delta| json!({ "type": "content_block_delta", "index": index, "delta": delta });
-    Some(match written {
-        Written::Phase(_) => return None,
-        Written::Start { index, block } => {
-            ("content_block_start", json!({ "type": "content_block_start", "index": index, "content_block": block }))
+/// An answer as a client gets it. Who did not ask for what the model thinks finds no
+/// trace of it.
+struct Wire {
+    shows_thinking: bool,
+    /// The blocks that were left out so far, which come before the others.
+    hidden: usize,
+}
+
+impl Wire {
+    fn content(&self, blocks: &[Block]) -> Vec<Value> {
+        let is_shown = |block: &&Block| self.shows_thinking || !matches!(block, Block::Thinking { .. });
+        blocks.iter().filter(is_shown).map(Self::block).collect()
+    }
+
+    fn block(block: &Block) -> Value {
+        match block {
+            // Clients expect a signature, which is of use only to who gives it.
+            Block::Thinking { thinking, .. } => json!({ "type": "thinking", "thinking": thinking, "signature": "" }),
+            other => json!(other),
         }
-        Written::Thinking { index, text } => {
-            ("content_block_delta", delta(index, json!({ "type": "thinking_delta", "thinking": text })))
-        }
-        Written::Text { index, text } => {
-            ("content_block_delta", delta(index, json!({ "type": "text_delta", "text": text })))
-        }
-        Written::Input { index, json } => {
-            ("content_block_delta", delta(index, json!({ "type": "input_json_delta", "partial_json": json })))
-        }
-        Written::Stop { index } => ("content_block_stop", json!({ "type": "content_block_stop", "index": index })),
-    })
+    }
+
+    fn encode(&mut self, written: Written) -> Option<(&'static str, Value)> {
+        let hidden = self.hidden;
+        let delta =
+            |index: usize, delta| json!({ "type": "content_block_delta", "index": index - hidden, "delta": delta });
+        Some(match written {
+            Written::Phase(_) => return None,
+            Written::Start { block: Block::Thinking { .. }, .. } if !self.shows_thinking => {
+                self.hidden += 1;
+                return None;
+            }
+            Written::Thinking { .. } if !self.shows_thinking => return None,
+            Written::Stop { index } if index < hidden => return None,
+            Written::Start { index, block } => {
+                let block = Self::block(&block);
+                let start = json!({ "type": "content_block_start", "index": index - hidden, "content_block": block });
+                ("content_block_start", start)
+            }
+            Written::Thinking { index, text } => {
+                ("content_block_delta", delta(index, json!({ "type": "thinking_delta", "thinking": text })))
+            }
+            Written::Text { index, text } => {
+                ("content_block_delta", delta(index, json!({ "type": "text_delta", "text": text })))
+            }
+            Written::Input { index, json } => {
+                ("content_block_delta", delta(index, json!({ "type": "input_json_delta", "partial_json": json })))
+            }
+            Written::Stop { index } => {
+                ("content_block_stop", json!({ "type": "content_block_stop", "index": index - hidden }))
+            }
+        })
+    }
 }
