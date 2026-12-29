@@ -8,6 +8,7 @@ mod error;
 mod events;
 mod extract;
 mod guard;
+mod guardrails;
 mod health;
 mod memories;
 mod messages;
@@ -24,8 +25,8 @@ use astor_core::{
     gateway::ModelGateway,
     memory::MemoryEngine,
     ports::{
-        Changes, Conversations, Health, Jobs, LanguageModel, Memories, Messages, RunLog, Runs, SettingsStore, Signals,
-        Workspace,
+        Changes, Conversations, GuardrailLog, Health, Jobs, Judge, LanguageModel, Memories, Messages, RunLog, Runs,
+        SettingsStore, Signals, Workspace,
     },
 };
 use axum::{
@@ -64,11 +65,13 @@ pub struct App {
     pub memories: Arc<dyn Memories>,
     pub settings: Arc<dyn SettingsStore>,
     pub log: Arc<dyn RunLog>,
+    pub guardrail_log: Arc<dyn GuardrailLog>,
     pub jobs: Arc<dyn Jobs>,
     pub health: Arc<dyn Health>,
     pub signals: Arc<dyn Signals>,
     /// Answers, behind the guardrails.
     pub model: Arc<dyn LanguageModel>,
+    pub judge: Arc<dyn Judge>,
     /// Tells which models there are.
     pub gateway: Arc<ModelGateway>,
     pub tools: Arc<ToolRegistry>,
@@ -108,6 +111,8 @@ pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
         .route("/v1/workspaces", get(system::folders))
         .route("/v1/workspaces/files", get(system::files))
         .route("/v1/settings", get(system::settings).put(system::save_settings))
+        .route("/v1/guardrails", get(guardrails::show))
+        .route("/v1/guardrails/events", get(guardrails::events).delete(guardrails::forget_events))
         .route("/v1/memories", get(memories::list).post(memories::create).delete(memories::forget_all))
         .route("/v1/memories/{id}", patch(memories::update).delete(memories::forget))
         .route("/v1/audio/transcriptions", post(audio::transcribe))
