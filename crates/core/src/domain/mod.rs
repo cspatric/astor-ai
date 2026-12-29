@@ -20,6 +20,7 @@ pub mod model;
 pub mod notes;
 pub mod output;
 mod patterns;
+pub mod picture;
 mod plain;
 pub mod problem;
 pub mod progress;

@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::domain::{
     diagram,
     message::{Block, Message},
+    picture,
     prompt::Role,
 };
 
@@ -35,14 +36,19 @@ pub fn markdown(title: &str, user: &str, thread: &[Message]) -> String {
     out
 }
 
-/// What a call was about, in a few words, or the diagram that it drew.
+/// What a call was about, in a few words, or the diagram or picture that it left.
 fn called(name: &str, input: &Value) -> String {
     let text = |key: &str| input.get(key).and_then(Value::as_str);
     if let Some(drawn) = text("mermaid").filter(|_| name == tool::DRAW_DIAGRAM) {
         return format!("```mermaid\n{}\n```", diagram::code(drawn));
     }
     let target = ["path", "command", "pattern", "query", "url"].into_iter().find_map(text);
-    format!("> `{name}` {}", target.unwrap_or_default())
+    let about = format!("> `{name}` {}", target.unwrap_or_default());
+    // Those are the words of Astor, and may be the only ones.
+    match text("caption").filter(|_| picture::is_painted(name)) {
+        Some(caption) => format!("{about}\n\n{caption}"),
+        None => about,
+    }
 }
 
 #[cfg(test)]

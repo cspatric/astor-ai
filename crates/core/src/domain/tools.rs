@@ -38,6 +38,12 @@ impl ToolRegistry {
         Self::new(builtin())
     }
 
+    /// And the ones that take somebody who paints.
+    #[must_use]
+    pub fn with_pictures(self) -> Self {
+        Self::new(self.0.into_iter().chain(pictures()))
+    }
+
     /// And the ones that take a browser.
     #[must_use]
     pub fn with_web(self) -> Self {
@@ -84,7 +90,13 @@ impl ToolRegistry {
             }
         }
         for (key, value) in input.as_object().into_iter().flatten() {
-            let expected = tool.property(key).and_then(|schema| schema.get("type")).and_then(Value::as_str);
+            let schema = tool.property(key);
+            let choices = schema.and_then(|schema| schema.get("enum")).and_then(Value::as_array);
+            if let Some(choices) = choices.filter(|choices| !choices.contains(value)) {
+                let names: Vec<_> = choices.iter().filter_map(Value::as_str).collect();
+                return Err(format!("The parameter {key} must be one of these: {}.", names.join(", ")));
+            }
+            let expected = schema.and_then(|schema| schema.get("type")).and_then(Value::as_str);
             let fits = match expected {
                 Some("integer") => value.is_u64(),
                 Some("boolean") => value.is_boolean(),
@@ -109,6 +121,39 @@ pub fn time_limit(input: &Value) -> u64 {
 fn tool(access: Access, name: &str, description: &str, properties: Value, required: Value) -> (Tool, Access) {
     let input_schema = json!({ "type": "object", "properties": properties, "required": required });
     (Tool { name: name.into(), description: description.into(), input_schema }, access)
+}
+
+fn pictures() -> [(Tool, Access); 2] {
+    let caption = json!({"type": "string", "description": "One sentence for the user, in their language, shown under the picture."});
+    let last_step = json!({"type": "boolean", "description": "true if the user only wants the picture. false if you have to do something else after it, such as a page that shows it."});
+    [
+        tool(
+            Access::Edit,
+            tool::CREATE_IMAGE,
+            "Paint a new picture: a photo, a painting, a poster, an illustration. It takes minutes, so do it only if the user asks for one of those. Icons, logos, charts, and simple drawings go in an .svg file with write_file, and diagrams in draw_diagram.",
+            json!({
+                "path": {"type": "string", "description": "Where to save it, such as beach.png."},
+                "prompt": {"type": "string", "description": "What to paint, in English and in detail: the subject, the place, the light, the colors, the style. Words to be written in the picture go in double quotes, in the language of the user."},
+                "shape": {"type": "string", "enum": ["square", "wide", "tall"]},
+                "caption": caption,
+                "last_step": last_step
+            }),
+            json!(["path", "prompt", "shape", "caption", "last_step"]),
+        ),
+        tool(
+            Access::Edit,
+            tool::EDIT_IMAGE,
+            "Change a photo or another picture that is already there: a color, some words, the background, something to add or to take away. It takes minutes, and the original stays as it is. An .svg is changed with edit_file.",
+            json!({
+                "picture": {"type": "string", "description": "The picture to change: its path, or its id if the user sent it."},
+                "path": {"type": "string", "description": "Where to save the new one, such as beach-pink.png."},
+                "prompt": {"type": "string", "description": "What to change, as an order in English that names each thing: Make the sky pink. Keep everything else as it is. Words to be written in the picture go in double quotes."},
+                "caption": caption,
+                "last_step": last_step
+            }),
+            json!(["picture", "path", "prompt", "caption", "last_step"]),
+        ),
+    ]
 }
 
 fn web() -> [(Tool, Access); 2] {
@@ -256,6 +301,21 @@ mod tests {
         let search = json!({"query": "doom"});
         assert!(tools.validate(Mode::Plan, true, "web_search", &search).is_ok());
         assert!(tools.validate(Mode::Auto, false, "web_search", &search).unwrap_err().contains("not available"));
+    }
+
+    #[test]
+    fn a_picture_says_all_that_there_is_to_say_before_it_is_painted() {
+        let tools = ToolRegistry::builtin().with_pictures();
+        assert_eq!(tools.offered(Mode::Plan, true).len(), ToolRegistry::builtin().offered(Mode::Plan, true).len());
+        let asked =
+            json!({"path": "a.png", "prompt": "A cat", "shape": "wide", "caption": "Um gato", "last_step": true});
+        let check = |input: &Value| tools.validate(Mode::Ask, true, "create_image", input);
+        assert_eq!(check(&asked), Ok(()));
+        let mut unclear = asked.clone();
+        unclear["shape"] = json!("landscape");
+        assert!(check(&unclear).unwrap_err().ends_with("must be one of these: square, wide, tall."));
+        unclear.as_object_mut().unwrap().remove("last_step");
+        assert!(check(&unclear).unwrap_err().contains("last_step is missing"));
     }
 
     #[test]

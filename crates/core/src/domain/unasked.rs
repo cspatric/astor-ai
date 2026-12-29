@@ -39,7 +39,7 @@ pub fn question(answer: &[Block], thread: &[Message], run: Uuid) -> Option<Strin
     let said = visible_text(&thread[at].content);
     let name = fold(&Path::new(path).file_name()?.to_string_lossy());
     let has_name = |text: &str| fold(text).contains(&name);
-    let changes = [tool::WRITE_FILE, tool::EDIT_FILE, tool::DELETE_FILE];
+    let changes = [tool::WRITE_FILE, tool::EDIT_FILE, tool::DELETE_FILE, tool::CREATE_IMAGE, tool::EDIT_IMAGE];
     // One that was there already is being worked on, and what comes after a
     // change is the rest of the work.
     let is_work = |block: &message::Block| match block {
