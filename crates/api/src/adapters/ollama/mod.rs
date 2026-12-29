@@ -66,6 +66,9 @@ struct Generate<'a> {
     model: &'a str,
     prompt: &'a str,
     raw: bool,
+    /// Whether Ollama takes the thoughts out of the answer, which it does even to a raw
+    /// one unless told not to. They are read here, along with all the rest.
+    think: bool,
     stream: bool,
     /// Fail loudly on overflow instead of silently dropping the conversation.
     truncate: bool,
@@ -214,6 +217,7 @@ impl Ollama {
             model: &model.id,
             prompt: &format!("{prompt}{}", answer.raw()),
             raw: true,
+            think: false,
             stream: true,
             truncate: false,
             shift: false,
