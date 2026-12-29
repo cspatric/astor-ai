@@ -3,8 +3,12 @@
 //! things, so it opens nothing but public ones, and knows nothing worth stealing:
 //! no chats, no files, no keys.
 
+mod address;
+mod document;
 mod error;
+mod feed;
 mod fetch;
+mod html;
 mod reach;
 mod recent;
 mod robots;
