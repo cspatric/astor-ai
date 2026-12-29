@@ -92,6 +92,7 @@ a message is sending another one with the same `parent_id`, so the old one is st
 | Block | What it has |
 |---|---|
 | `text` | `text` |
+| `thinking` | `thinking`, what the model thought before the rest, and `duration_ms`, for how long. It always comes first, and is not part of the answer: it is not exported, found by a search, or read out loud |
 | `attachment` | `name` and `text` of a file that came with the message |
 | `tool_use` | `id`, `name`, and `input` of something the model wants done. With a `defect`, it is not trusted as it is: `cut_off` and `unreadable` calls are refused, and a `quoted` one, which may be only an example, always needs permission to change anything |
 | `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `sources`, the pages that it comes from, each with its `url` and `title`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
@@ -148,10 +149,10 @@ hour that follows, since its messages have everything. When there is nothing lef
 
 | Event | What it has |
 |---|---|
-| `status` | `phase`: `queued`, `loading_model`, `reading_prompt`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
+| `status` | `phase`: `queued`, `loading_model`, `reading_prompt`, `thinking`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
 | `message_start` | `model`. A message begins |
 | `content_block_start` | `index` and `content_block`. When an `index` comes again, the block takes the place of the one that had it, and of those after it |
-| `content_block_delta` | `index` and `delta`: a `text_delta` with `text`, or an `input_json_delta` with `partial_json` |
+| `content_block_delta` | `index` and `delta`: a `text_delta` with `text`, a `thinking_delta` with `thinking`, or an `input_json_delta` with `partial_json` |
 | `content_block_stop` | `index` |
 | `message_delta` | `delta`, with the `stop_reason` and its `stop_details`, and `usage` |
 | `message_stop` | |
@@ -316,7 +317,9 @@ A warning has a `category` and a `reason`:
 
 Models come as the Messages API has them, in the `data` of a page, with `id`, `display_name`, `max_input_tokens`, and
 `max_tokens`. Astor adds who serves them, in `provider`, and whether what they read leaves this computer, in
-`is_remote`. For the ones on it, there are also `parameters`, `quantization`, and `size_bytes`.
+`is_remote`. For the ones on it, there are also `parameters`, `quantization`, and `size_bytes`. With `thinks`, a model
+thinks before it answers and shows what it thinks, for as long as the `effort` lets it, except when it is spoken to.
+Claude and the models of OpenAI keep what they think to themselves.
 
 The context has three sizes: the one in use (`context_window`), the one that the model starts with
 (`default_context_window`), and the largest that it takes (`max_context_window`). Each token of context needs about
@@ -381,13 +384,19 @@ local models. It keeps nothing, and has nothing to do with the conversations abo
 
 | | |
 |---|---|
-| Taken into account | `model`, `messages`, `max_tokens`, `system`, `tools`, `stream`, `stop_sequences`, `temperature`, `top_p`, `output_config` with `format` and `effort`, and `tool_choice` with `auto` or `none` |
+| Taken into account | `model`, `messages`, `max_tokens`, `system`, `tools`, `stream`, `stop_sequences`, `temperature`, `top_p`, `thinking`, `output_config` with `format` and `effort`, and `tool_choice` with `auto` or `none` |
 | Refused | Images and documents, a `tool_choice` that forces a tool, and a last message that is not from the user |
-| Accepted, and of no effect | Everything else, such as `metadata`, `thinking`, and `cache_control` |
+| Accepted, and of no effect | Everything else, such as `metadata` and `cache_control` |
 
 In `usage`, `cache_read_input_tokens` is how much of the prompt had already been read, and `input_tokens` is the rest.
 Ollama does not say at which of the `stop_sequences` it stopped, so with its models the `stop_reason` is `end_turn`
 then. `effort` makes a difference to the models that think, such as Claude.
+
+A model on this computer whose [`thinks`](#models-folders-and-settings) is `true` does it here as well, unless
+`thinking` is `disabled` or the answer has a `format`. It stops after the `budget_tokens` of `enabled`, or else when its
+`effort` says, and never takes more than half of `max_tokens`. The `thinking` blocks only come to those who ask for
+them, with `enabled` or `adaptive`, and without a `display` of `omitted`. Their `signature` is empty. Send them back
+with the results of the tools, and the model goes on from what it thought.
 
 The [guardrails](#guardrails) apply here too, so a `stop_reason` can be `refusal`, with its `stop_details`, whichever
 model it is.

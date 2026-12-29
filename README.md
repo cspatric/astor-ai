@@ -33,7 +33,8 @@ written in Rust.
 
 You need Linux, [Docker](https://docs.docker.com/engine/install/) 25 or later with Compose, [just](https://just.systems),
 and [Ollama](https://ollama.com/download) with one of the models that Astor speaks to: Qwen3 Coder (about 16 GB of free
-memory) or Qwen3 Coder Next (about 48 GB, or 20 GB for the smallest quantizations).
+memory) or Qwen3 Coder Next (about 48 GB, or 20 GB for the smallest quantizations). Their relatives that are not only
+for code take as much: Qwen3 30B, and Qwen3 Next 80B, which has a version that thinks before it answers.
 
 ```bash
 ollama pull qwen3-coder:30b
@@ -195,8 +196,10 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 
 ## Limits worth knowing
 
-- In Ollama, it speaks the formats of Qwen3 Coder and Qwen3 Coder Next. Another family of models needs a new dialect,
-  in [`crates/api/src/adapters/ollama`](crates/api/src/adapters/ollama), or a server of the Chat Completions API.
+- In Ollama, it speaks the formats of the Qwen3 models that are a mixture of experts: Coder, Coder Next, and the general
+  ones, such as 30B and Next 80B. Another family of models needs a new dialect, in
+  [`crates/api/src/adapters/ollama`](crates/api/src/adapters/ollama), or a server of the Chat Completions API.
+- Only the models with "thinking" in their name think before they answer. Those that can do it or not are asked not to.
 - One answer is written at a time: there is one graphics card. Others wait in line, and nothing is lost.
 - It reads what a site sends, without running its scripts, so some pages say little. It does not read PDFs, nor sites
   that ask programs to stay away.

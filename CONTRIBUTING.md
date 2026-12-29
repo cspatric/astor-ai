@@ -57,8 +57,9 @@ speak with the accent of their recording: add one from the country, with its `lo
 **Somebody who serves models.** Implement `LanguageModel` and `Models` in `crates/api/src/adapters`, as `openai.rs`
 does, and add it to `others` in `crates/api/src/parts.rs`. `tests/providers.rs` has a server to test it with.
 
-**A family of models.** Write a dialect in `crates/api/src/adapters/ollama`: how it writes the calls to the tools, and
-how it reads them.
+**A family of models.** Write a dialect in `crates/api/src/adapters/ollama`: `dialect.rs` says how to know its models,
+`prompt` writes what they read, and `parser` reads the calls that they write. Test the prompt against the template that
+the model comes with, as `tests/templates` does for Qwen3.
 
 ## How we write
 

@@ -57,14 +57,14 @@ database, so most of it will look familiar:
 
 | There | Here |
 |---|---|
-| Content blocks: `text`, `tool_use`, `tool_result` | The same, saved as they are in `messages.content`, with `attachment` and `review` besides |
+| Content blocks: `text`, `thinking`, `tool_use`, `tool_result` | The same, saved as they are in `messages.content`, with `attachment` and `review` besides |
 | The agent loop: ask, run the tools while `stop_reason` is `tool_use`, send the results back | [`AgentRuntime`](../crates/core/src/agent/mod.rs), one saved step at a time |
 | `message_start`, `content_block_delta`, `message_delta`, `message_stop` | The same events in `POST /v1/messages` and in the log of a run, which adds its own for tools and permissions |
 | `stop_reason: "refusal"` with `stop_details` | The same, from Claude or from [the guardrails](#the-guardrails), whichever model answers |
 | Prompt caching: a prefix that never changes, and what does at the end | The same idea, which is what makes a local model bearable. See [the context window](#the-context-window) |
 | Compaction | A summary in place of the start, made with the prompt that was just read |
 | `web_search` and `web_fetch`, which run on the server and only open addresses that were in the conversation | The same names, as tools like any other. Before any other address, [the user is asked](#the-internet) |
-| Thinking blocks go back unchanged | [`Message::raw`](../crates/core/src/domain/prompt.rs), replayed only to the model that wrote it |
+| Thinking blocks go back unchanged | [`Message::raw`](../crates/core/src/domain/prompt.rs), replayed only to the model that wrote it. On this computer, [until the next question](#models-that-think) |
 | Errors with a `type` and a `request_id` | The same envelope, with a `code` and `params` for whoever translates it |
 | The API is stateless | So is `POST /v1/messages`. Conversations are kept by the layer above it |
 
@@ -173,8 +173,8 @@ calling. The model has ten tools: read, list, find, search, edit, write, delete,
 - **Some calls are never just done**, not even in `auto`: see [the guardrails](#the-guardrails).
 - **Every edit is kept whole**, before and after. That is what the user sees before saying yes, and what makes undo
   safe: it refuses to erase something newer.
-- **Effort** buys real things, since these models have no hidden reasoning: more steps, a plan first, and one or two
-  rounds of the model reviewing its own diff.
+- **Effort** buys real things, since most of these models do not think before they answer: more steps, a plan first, and
+  one or two rounds of the model reviewing its own diff. [Those that do](#models-that-think) also get more time for it.
 - **Going in circles is noticed.** The same call may run three times with no file changed in between. The fourth time,
   the model gets a warning instead, and the fifth ends the run.
 - **An announcement is not an answer.** Small models say what they are going to do, and end their turn there. So after a
@@ -204,6 +204,26 @@ starts with exactly the same bytes. Everything here protects that:
   about the user, travel with the message they belong to, and are saved with it.
 - When the thread fills most of the window, 65% unless the settings say otherwise, its start gives way to a summary. The
   request for that summary extends the prompt that was just read, so it is cheap too.
+
+### Models that think
+
+Some models write down what they think before they answer. That is a block of its own: it is shown apart, and judged by
+[the guardrails](#the-guardrails) like everything that is shown, but it is not the answer. No title, search, summary,
+memory, or voice knows of it. [`thought.rs`](../crates/api/src/adapters/ollama/thought.rs) tells one from the other
+while they are being written.
+
+- **It ends in time.** Nobody can tell how long a model will think. So it is first asked for no more than the effort
+  gives it, in [`effort.rs`](../crates/core/src/domain/effort.rs), and never for more than half of the room that is
+  left. If it is still at it by then, Astor ends the thought, in words that the model knows, and asks it to go on from
+  there. Whoever follows the answer sees only one. That is the work of
+  [`answer.rs`](../crates/api/src/adapters/ollama/answer.rs).
+- **Not everything deserves a thought.** Somebody who speaks would wait for it in silence, and Astor has questions of
+  its own that take a word or two. The model is then made to believe that it has already thought.
+- **It lasts as long as the question.** From one call to the next, the model still knows what it thought. When the user
+  goes on to something else, that leaves the prompt, as in the template of these models, and what came after it has to
+  be read again.
+
+[Decision 12](decisions/0012-thinking-has-a-budget.md) has the reasons.
 
 ### The internet
 

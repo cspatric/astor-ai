@@ -14,3 +14,4 @@ so and the old one stays.
 9. [One door to every model](0009-one-door-to-every-model.md)
 10. [The internet has a container of its own](0010-the-internet-has-a-container-of-its-own.md)
 11. [Guardrails stand outside of the models](0011-guardrails-stand-outside-of-the-models.md)
+12. [Thinking has a budget](0012-thinking-has-a-budget.md)
