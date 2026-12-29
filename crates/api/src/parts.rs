@@ -17,13 +17,13 @@ use astor_core::{
     jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::TurnQueue,
     memory::{Learner, MemoryEngine},
-    ports::{Jobs as _, Judge as _, Signals, StoreResult},
+    ports::{Jobs as _, Judge as _, Signals, StoreResult, Web},
 };
 use astor_store::{PostgresSignals, Store};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    adapters::{Anthropic, Endpoint, Ollama, OpenAi, QwenGuard, Runner, Seat, Speech},
+    adapters::{Anthropic, Browser, Endpoint, Ollama, OpenAi, QwenGuard, Runner, Seat, Speech},
     config::{Config, Remote},
     http::App,
     lexicons,
@@ -41,6 +41,7 @@ pub struct Parts {
     sieve: Arc<Sieve>,
     rules: Arc<Rulebooks>,
     speech: Option<Speech>,
+    web: Option<Arc<dyn Web>>,
     hanging_up: CancellationToken,
 }
 
@@ -52,6 +53,7 @@ pub struct Outside {
     pub judge: QwenGuard,
     pub runner: Runner,
     pub speech: Option<Speech>,
+    pub browser: Option<Browser>,
     pub lexicons: Vec<Lexicon>,
     pub rules: Rulebooks,
 }
@@ -86,6 +88,7 @@ impl Parts {
             others: others(config.anthropic.as_ref(), config.openai.as_ref())?,
             runner: Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned()),
             speech: config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new),
+            browser: config.browser_url.as_ref().map(Endpoint::new).transpose()?.map(Browser::new),
             lexicons,
             rules,
         })
@@ -93,7 +96,7 @@ impl Parts {
     }
 
     pub async fn join(outside: Outside) -> anyhow::Result<Self> {
-        let Outside { store, ollama, others, judge, runner, speech, lexicons, rules } = outside;
+        let Outside { store, ollama, others, judge, runner, speech, browser, lexicons, rules } = outside;
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
         let store = Arc::new(store);
@@ -115,17 +118,19 @@ impl Parts {
             settings: store.clone(),
             log: store.clone(),
         });
+        let tools = ToolRegistry::builtin();
         Ok(Self {
             store,
             signals: Arc::new(signals),
             gateway,
             model,
             runner: Arc::new(runner),
-            tools: Arc::new(ToolRegistry::builtin()),
+            tools: Arc::new(if browser.is_some() { tools.with_web() } else { tools }),
             sieve: Arc::new(Sieve::new(&lexicons)),
             lexicons: lexicons.into(),
             rules,
             speech,
+            web: browser.map(|browser| Arc::new(browser) as _),
             hanging_up,
         })
     }
@@ -153,13 +158,14 @@ impl Parts {
             tools: self.tools.clone(),
             workspace: self.runner.clone(),
             speech: self.speech.clone(),
+            web: self.web.clone(),
             closing,
         }
     }
 
     /// A worker with a handler for every kind of job.
     pub async fn worker(&self, name: String, timing: Timing) -> StoreResult<Arc<Worker>> {
-        let agent = Arc::new(AgentRuntime::new(
+        let agent = AgentRuntime::new(
             &self.store,
             self.signals.clone(),
             self.model.clone(),
@@ -167,7 +173,8 @@ impl Parts {
             self.runner.clone(),
             self.tools.clone(),
             self.rules.clone(),
-        ));
+        );
+        let agent = Arc::new(agent.with_web(self.web.clone()));
         let learner = Learner {
             conversations: self.store.clone(),
             messages: self.store.clone(),

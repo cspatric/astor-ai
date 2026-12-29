@@ -27,6 +27,8 @@ pub struct Status {
     runner: bool,
     database: bool,
     speech: bool,
+    /// `None` when it is not installed.
+    browser: Option<bool>,
     /// Without one, messages are accepted and nobody answers.
     worker: bool,
     loaded: Vec<LoadedModel>,
@@ -36,11 +38,13 @@ pub struct Status {
 
 pub async fn status(State(app): Shared) -> Answer<Status> {
     let speech = OptionFuture::from(app.speech.as_ref().map(Speech::healthy));
-    let (loaded, runner, worker, speech, memory_available) = tokio::join!(
+    let browser = OptionFuture::from(app.web.as_ref().map(|web| web.is_answering()));
+    let (loaded, runner, worker, speech, browser, memory_available) = tokio::join!(
         app.gateway.loaded(),
         app.workspace.healthy(),
         app.jobs.has_worker(None),
         speech,
+        browser,
         memory_available()
     );
     Answer(Status {
@@ -48,6 +52,7 @@ pub async fn status(State(app): Shared) -> Answer<Status> {
         runner,
         database: worker.is_ok(),
         speech: speech.unwrap_or(false),
+        browser,
         worker: worker.unwrap_or(false),
         loaded: loaded.unwrap_or_default(),
         memory_available,

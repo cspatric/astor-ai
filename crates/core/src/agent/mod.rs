@@ -7,6 +7,7 @@
 
 mod context;
 mod executor;
+mod internet;
 mod permissions;
 
 use std::{sync::Arc, time::Instant};
@@ -35,8 +36,8 @@ use crate::{
     },
     ports::{
         Calls, Changes, Completion, Conversations, GuardrailLog, LanguageModel, Messages, ModelError, Models, Purpose,
-        Request, Runs, SettingsStore, Signals, StoreError, StoreResult, Ticket, Urgency, Workspace, WorkspaceError,
-        Written,
+        Request, Runs, SettingsStore, Signals, StoreError, StoreResult, Ticket, Urgency, Web, Workspace,
+        WorkspaceError, Written,
     },
     recorder::Recorder,
     stop::{Reason, Stop},
@@ -148,10 +149,18 @@ impl AgentRuntime {
                 calls: store.clone(),
                 changes: store.clone(),
                 workspace,
+                web: None,
             },
             model,
             models,
         }
+    }
+
+    /// Lets it look things up on the internet, if there is a way to it.
+    #[must_use]
+    pub fn with_web(mut self, web: Option<Arc<dyn Web>>) -> Self {
+        self.executor.web = web;
+        self
     }
 
     /// Works on a run until it ends or is told to stop.

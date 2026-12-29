@@ -2,6 +2,7 @@
 //! folder, real workers, and a scripted model behind the API of Ollama.
 #![allow(dead_code, reason = "each test binary uses a different part")]
 
+pub mod browser;
 pub mod cloud;
 pub mod model;
 
@@ -13,7 +14,7 @@ use std::{
 };
 
 use astor_api::{
-    adapters::{Address, Endpoint, QwenGuard, Runner, Speech},
+    adapters::{Address, Browser, Endpoint, QwenGuard, Runner, Speech},
     config::{Remote, Secret},
     http::{AllowedHosts, router},
     parts::{Outside, Parts, others},
@@ -44,6 +45,7 @@ struct Around {
     ollama: String,
     runner: String,
     speech: Option<String>,
+    browser: Option<String>,
     anthropic: Option<Remote>,
     openai: Option<Remote>,
 }
@@ -62,6 +64,7 @@ impl Around {
             judge: QwenGuard::new(at(&self.ollama), model::JUDGE.into()),
             runner: Runner::new(at(&self.runner), TOKEN.into()),
             speech: self.speech.as_ref().map(at).map(Speech::new),
+            browser: self.browser.as_ref().map(at).map(Browser::new),
             lexicons: vec![Lexicon::english()],
             rules: vec![Rulebook::english()].into(),
         };
@@ -73,6 +76,7 @@ pub struct Setup<'a> {
     /// The context window of the model.
     pub window: u32,
     pub speech: Option<&'a str>,
+    pub browser: Option<&'a str>,
     /// Where else there are models.
     pub anthropic: Option<&'a str>,
     pub openai: Option<&'a str>,
@@ -82,7 +86,7 @@ pub struct Setup<'a> {
 
 impl Default for Setup<'_> {
     fn default() -> Self {
-        Self { window: 32_768, speech: None, anthropic: None, openai: None, worker: true }
+        Self { window: 32_768, speech: None, browser: None, anthropic: None, openai: None, worker: true }
     }
 }
 
@@ -113,6 +117,7 @@ impl TestApp {
             ollama: serve(model::ollama(model.clone(), setup.window)).await,
             runner: serve(runner).await,
             speech: setup.speech.map(str::to_owned),
+            browser: setup.browser.map(str::to_owned),
             anthropic: setup.anthropic.map(remote),
             openai: setup.openai.map(remote),
         };

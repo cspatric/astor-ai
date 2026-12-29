@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::{
     AgentError, Work,
     context::Scene,
+    internet,
     permissions::{PermissionManager, Verdict},
 };
 use crate::{
@@ -17,13 +18,13 @@ use crate::{
         conversation::Conversation,
         diff,
         guardrails::{Category, Warning},
-        message::{Block, Call, ChangeSummary, Defect, ResultDetails},
+        message::{Block, Call, ChangeSummary, Defect, Message, ResultDetails},
         output,
         progress::Progress,
         run::{Phase, RunEvent},
         tools::{self, Access, ToolRegistry},
     },
-    ports::{Attempted, Calls, Changes, Conversations, StoreResult, Workspace},
+    ports::{Attempted, Calls, Changes, Conversations, StoreResult, Web, Workspace},
     stop::Reason,
 };
 
@@ -37,6 +38,8 @@ pub struct ToolExecutor {
     pub calls: Arc<dyn Calls>,
     pub changes: Arc<dyn Changes>,
     pub workspace: Arc<dyn Workspace>,
+    /// Without it, the tools of the internet are not in the registry either.
+    pub web: Option<Arc<dyn Web>>,
 }
 
 struct Executed {
@@ -113,11 +116,11 @@ impl ToolExecutor {
             Verdict::Blocked(warning) => return Ok(Some(blocked(call, warning))),
         }
         // The last chance to stop. From here on, it runs.
-        match work.stop.reason() {
-            None => self.carry_out(work, &conversation, call, &request, budget).await.map(Some),
-            Some(Reason::User) => Ok(Some(stopped(call))),
-            Some(_) => Ok(None),
-        }
+        let done = match work.stop.reason() {
+            None => self.carry_out(work, &conversation, &scene.thread, call, &request, budget).await?,
+            Some(_) => None,
+        };
+        Ok(done.or_else(|| (work.stop.reason() == Some(Reason::User)).then(|| stopped(call))))
     }
 
     /// Returns the result of a call that must not run, or that has already run.
@@ -158,22 +161,30 @@ impl ToolExecutor {
         })
     }
 
+    /// `None` when it was told to stop and nothing came of it.
     async fn carry_out(
         &self,
         work: &Work<'_>,
         conversation: &Conversation,
+        thread: &[Message],
         call: &Call,
         request: &ToolRequest,
         budget: &Budget,
-    ) -> Result<Executed, AgentError> {
+    ) -> Result<Option<Executed>, AgentError> {
         let started = Instant::now();
         self.calls.start(work.ticket, &call.id).await?;
         work.phase(Phase::RunningTool);
         work.emit(RunEvent::ToolStart { tool_use_id: call.id.clone() });
-        let (outcome, mut details) = if call.name == tool::RUN_COMMAND {
-            self.run_command(work, call, conversation, budget).await?
-        } else {
-            (self.workspace.call(request).await?, ResultDetails::default())
+        let (outcome, mut details) = match (call.name.as_str(), &self.web) {
+            (tool::RUN_COMMAND, _) => self.run_command(work, call, conversation, budget).await?,
+            (tool::WEB_SEARCH | tool::WEB_FETCH, Some(web)) => {
+                let max = budget.tool_output_bytes();
+                match internet::look_up(web.as_ref(), call, thread, max, work.stop.token()).await {
+                    Some(found) => found,
+                    None => return Ok(None),
+                }
+            }
+            _ => (self.workspace.call(request).await?, ResultDetails::default()),
         };
         if let Some(file) = outcome.change {
             details.change = Some(self.record(conversation, call, file).await?);
@@ -186,7 +197,7 @@ impl ToolExecutor {
         };
         let result = Block::ToolResult { tool_use_id: call.id.clone(), content, is_error: outcome.is_error, details };
         self.calls.finish(work.ticket, &call.id, &result).await?;
-        Ok(Executed { result, halt: false })
+        Ok(Some(Executed { result, halt: false }))
     }
 
     async fn record(&self, conversation: &Conversation, call: &Call, file: FileChange) -> StoreResult<ChangeSummary> {

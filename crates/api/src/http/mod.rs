@@ -26,7 +26,7 @@ use astor_core::{
     memory::MemoryEngine,
     ports::{
         Changes, Conversations, GuardrailLog, Health, Jobs, Judge, LanguageModel, Memories, Messages, RunLog, Runs,
-        SettingsStore, Signals, Workspace,
+        SettingsStore, Signals, Web, Workspace,
     },
 };
 use axum::{
@@ -78,6 +78,8 @@ pub struct App {
     pub workspace: Arc<dyn Workspace>,
     /// Listens and speaks. Everything else works without it.
     pub speech: Option<Speech>,
+    /// The internet, if there is a way to it.
+    pub web: Option<Arc<dyn Web>>,
     /// Ends the event streams, which would otherwise hold the shutdown.
     pub closing: CancellationToken,
 }

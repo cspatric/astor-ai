@@ -5,7 +5,7 @@ use std::sync::Arc;
 use astor_protocol::{FileChange, ToolRequest};
 use serde_json::Value;
 
-use super::{AgentError, Work, context::Scene};
+use super::{AgentError, Work, context::Scene, internet};
 use crate::{
     domain::{
         conversation::{Conversation, ConversationPatch, Mode},
@@ -103,6 +103,7 @@ impl PermissionManager {
         if access != Access::Read && self.gave_orders(&scene.thread) {
             found.push(Reason::AfterHiddenOrders);
         }
+        found.extend(internet::objection(call, &scene.thread));
         let mut by_gravity = Reason::ALL.iter().copied();
         by_gravity.find(|reason| found.contains(reason) && guardrails.covers(reason.category())).map(Warning::from)
     }
@@ -179,7 +180,9 @@ impl PermissionManager {
                 self.conversations.update(conversation.id, patch).await?;
                 work.emit(RunEvent::Mode { mode });
             }
-        } else if let Some(command) = command(call) {
+        } else if access == Access::Execute
+            && let Some(command) = command(call)
+        {
             self.conversations.allow_command(conversation.id, command).await?;
         }
         Ok(())
