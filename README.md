@@ -5,15 +5,18 @@
   </picture>
 </p>
 
-Astor is a coding assistant that runs entirely on your own computer. It chats, edits files, runs commands, listens,
-speaks, and gets to know you, with open models served by [Ollama](https://ollama.com). Nothing you say, write, or show
-it leaves the machine, unless you [add a model that lives elsewhere](#other-models).
+Astor is a coding assistant that runs entirely on your own computer. It chats, edits files, runs commands, looks things
+up, listens, speaks, and gets to know you, with open models served by [Ollama](https://ollama.com). Nothing you say,
+write, or show it leaves the machine, except for the words of its [searches on the internet](#the-internet), which you
+can turn off, and what [models that live elsewhere](#other-models) read, if you add any.
 
 This repository is the backend: an HTTP API, the worker that does the job behind it, and the services around them,
 written in Rust.
 
 - **An agent, not just a chat.** It reads, searches, edits, and runs things in a folder of yours, asks before it does,
   shows what it is about to change, and can undo every edit it made.
+- **It looks things up.** What a model knows ends on the day it was trained. When a question needs more than that, Astor
+  searches the internet, reads the pages, and says where the answer comes from.
 - **Work that survives.** Answers are jobs in a queue. Close the connection or kill the worker, and the answer goes on
   from where it was, without running a command twice.
 - **A memory of its own.** It picks up what you tell it about yourself, word for word, and never from a file it read.
@@ -74,6 +77,22 @@ print(astor.messages.create(
 ```
 
 [docs/api.md](docs/api.md) describes every route, event, and error.
+
+### The internet
+
+When an answer depends on something that may have changed, such as a version, a price, or the news, the agent looks it
+up by itself, in every mode. The words of a search go to search engines, and a site can tell that somebody opened its
+page. Nothing else of the conversation goes with them, and you are asked before it opens an address that did not come
+from you, from a search, or from a page that it read.
+
+To keep all of it at home, turn this off:
+
+```bash
+curl -s $api/settings | jq '.web_access = false' | curl -X PUT $api/settings -H "$json" -d @-
+```
+
+Searches and pages go through a service of their own, whose address the API and the worker get in `BROWSER_URL`. Without
+it, the agent has no internet, and everything else works.
 
 ### Other models
 

@@ -94,14 +94,16 @@ a message is sending another one with the same `parent_id`, so the old one is st
 | `text` | `text` |
 | `attachment` | `name` and `text` of a file that came with the message |
 | `tool_use` | `id`, `name`, and `input` of something the model wants done. With a `defect`, it is not trusted as it is: `cut_off` and `unreadable` calls are refused, and a `quoted` one, which may be only an example, always needs permission to change anything |
-| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
+| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `sources`, the pages that it comes from, each with its `url` and `title`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
 | `review` | `changes`, a diff that the agent gives back to the model for it to check its own work |
 
 When something is [declined](#guardrails), the `stop_reason` is `refusal`, and `stop_details` has the `category`, an
 `explanation`, and the `stage`: `input` for what was asked, and `output` for what was being answered.
 
 The model has these tools: `read_file`, `list_directory`, `find_files`, `search_files`, `edit_file`, `write_file`,
-`delete_file`, and `run_command`.
+`delete_file`, and `run_command`. Where there is a browser, and `web_access` is on in the
+[settings](#models-folders-and-settings), it also has `web_search`, which takes a `query`, and `web_fetch`, which takes
+the `url` of a page and the `offset` to go on from. They change nothing, so every mode has them.
 
 ## Messages and answers
 
@@ -173,7 +175,7 @@ middle of it. Either way, everything up to that point is saved, and it can be [a
 An answer that needs permission waits after `approval_requested`, for as long as it takes. When the model wants to
 change a file, `preview` is the [diff](#changes-to-files) of what would change, and `path` is the file. It may not be
 the file that the model named, if that one is a link. With a `warning`, there is a [reason](#guardrails) to think twice,
-and it is asked about whatever the mode.
+and it is asked about whatever the mode. That is the only case in which a search or a page waits for a yes.
 
 ```bash
 curl -X POST http://localhost:8780/v1/runs/$run/approvals/$tool_use_id \
@@ -281,6 +283,7 @@ A warning has a `category` and a `reason`:
 | `writes_a_secret`, `names_a_secret` | Asked | Changing `.env`, or a command that mentions it |
 | `publishes`, `sends_data` | Asked | `git push`, `npm publish`, an upload |
 | `probes_others` | Asked | Scanning other computers |
+| `unknown_address` | Asked | Opening an address that neither the user, nor a search, nor a page that was read gave |
 | `runs_on_its_own`, `installs_software` | Asked | A service, a scheduled task, `npm install` |
 
 ## Models, folders, and settings
@@ -291,7 +294,7 @@ A warning has a `category` and a `reason`:
 | `GET` | `/v1/models/{id}` | One of them |
 | `POST` | `/v1/models/unload` | Takes the one in `model` out of memory, and the voice with it. Answers `204` |
 | `GET` | `/v1/providers` | Who serves them: `id`, `name`, `is_remote`, `is_answering`, and how many `models` |
-| `GET` | `/v1/tools` | What the agent can use: `name`, `description`, `input_schema`, and `access`, which is `read`, `edit`, or `run` |
+| `GET` | `/v1/tools` | What the agent can use: `name`, `description`, `input_schema`, and `access`, which is `read`, `edit`, `run`, or `web` |
 | `GET` | `/v1/workspaces` | The folders inside `path`, or inside the one that you allowed: `path`, `parent`, and `folders`, each with `name`, `path`, and `is_project` |
 | `GET` | `/v1/workspaces/files` | Up to 12 files of a `workspace` that match `query` |
 | `GET` | `/v1/settings` | |
@@ -318,6 +321,7 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 | `context_windows` | `{}` | Tokens of context by model id, from 4096 up |
 | `summarize_at` | `65` | How much of the context a conversation may fill before its start is summarized, from 40 to 80% |
 | `learn_about_me` | `true` | Pick up what the user says about themselves. When it is off, "Remember that…" is not kept either, and new conversations are not told what is known |
+| `web_access` | `true` | Let the agent search the internet and read its pages |
 | `guardrails` | all of them | See [guardrails](#guardrails) |
 | `release_after` | `1` | Minutes without use after which the model and the voice leave the memory and the graphics card, up to 480 |
 | `voices` | `{}` | Who reads the answers in each language, as in `{"en": "omnivoice/alice"}`. Without one, the first that speaks it |
@@ -384,7 +388,7 @@ model it is.
 
 | | |
 |---|---|
-| `GET /v1/status` | Whether each part works (`ollama`, `runner`, `database`, `speech`, `worker`), the models that are `loaded`, and the `memory_available` in this computer, in bytes |
+| `GET /v1/status` | Whether each part works (`ollama`, `runner`, `database`, `speech`, `worker`, and `browser`, which is `null` when there is none), the models that are `loaded`, and the `memory_available` in this computer, in bytes |
 | `GET /health/live` | `200` while the process works |
 | `GET /health/ready` | `200` when it can answer requests, and `503` when it cannot reach the database |
 | `GET /metrics` | The queue, for Prometheus: `astor_jobs` by `state`, and `astor_oldest_job_seconds` |

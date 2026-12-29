@@ -11,7 +11,7 @@ call a port, in [`crates/core/src/ports`](../crates/core/src/ports). The crates 
 ```mermaid
 flowchart TB
   subgraph api [api: the program]
-    http[http: the API gateway] ~~~ adapters[adapters: Ollama, Claude, Chat Completions, runner, speech]
+    http[http: the API gateway] ~~~ adapters[adapters: Ollama, Claude, Chat Completions, runner, browser, speech]
   end
   subgraph core [core: the rules]
     conversations[ConversationService] ~~~ runtime[AgentRuntime]
@@ -29,6 +29,7 @@ flowchart TB
   api --> store
   core --> protocol[protocol]
   runner[runner: the tools] --> protocol
+  browser[browser: the internet] --> protocol
   speech[speech: ears and voices]
 ```
 
@@ -40,7 +41,7 @@ flowchart TB
 | `core/gateway.rs` | One door to every model, whoever serves it |
 | `core/guarded.rs` | What stands in front of that door: the guardrails about what is asked and answered |
 | `core/jobs` | The kinds of background work, and the worker that takes them from the queue |
-| `core/ports` | What all of that needs: `Conversations`, `Runs`, `Jobs`, `LanguageModel`, `Workspace`… |
+| `core/ports` | What all of that needs: `Conversations`, `Runs`, `Jobs`, `LanguageModel`, `Workspace`, `Web`… |
 | `store` | Those ports on Postgres. A method is a fact about the business, such as "this message was sent", and all that makes it true is saved in one transaction |
 | `api/adapters` | The ports that talk to other programs |
 | `api/parts.rs` | Puts it all together. The only file that knows who implements what |
@@ -62,6 +63,7 @@ database, so most of it will look familiar:
 | `stop_reason: "refusal"` with `stop_details` | The same, from Claude or from [the guardrails](#the-guardrails), whichever model answers |
 | Prompt caching: a prefix that never changes, and what does at the end | The same idea, which is what makes a local model bearable. See [the context window](#the-context-window) |
 | Compaction | A summary in place of the start, made with the prompt that was just read |
+| `web_search` and `web_fetch`, which run on the server and only open addresses that were in the conversation | The same names, as tools like any other. Before any other address, [the user is asked](#the-internet) |
 | Thinking blocks go back unchanged | [`Message::raw`](../crates/core/src/domain/prompt.rs), replayed only to the model that wrote it |
 | Errors with a `type` and a `request_id` | The same envelope, with a `code` and `params` for whoever translates it |
 | The API is stateless | So is `POST /v1/messages`. Conversations are kept by the layer above it |
@@ -151,6 +153,7 @@ Jobs are rows, taken with `for update skip locked`, so any number of workers can
 | Nobody looked after a run for more than 10 minutes | It ends as `interrupted`. Nobody wants yesterday's task to start running commands because the computer was turned on |
 | The database goes away | Workers stop at the first write that fails, and try again when it returns |
 | Ollama or the runner goes away | The run fails and says so, and can be answered again |
+| The browser goes away, or a site does not answer | The model is told what happened, so that it says so instead of guessing. Everything else keeps working |
 | The speech service goes away | Everything else keeps working |
 
 The agent can be picked up anywhere because its loop keeps nothing in memory: at every turn, it reads the thread and
@@ -159,7 +162,8 @@ works out what comes next. That decision is a pure function, [`Progress::next`](
 ## The agent
 
 A run asks the model for an answer, does what it calls for, shows it the results, and repeats until the model stops
-calling. The model has eight tools: read, list, find, search, edit, write, delete, and run a command.
+calling. The model has ten tools: read, list, find, search, edit, write, delete, run a command, and the two of
+[the internet](#the-internet).
 
 - **Permission** depends on the mode of the conversation: `plan` only looks, `ask` asks before every edit and command,
   `accept_edits` asks before commands and before edits to what editors run by themselves, and `auto` asks only when a
@@ -183,6 +187,25 @@ starts with exactly the same bytes. Everything here protects that:
   about the user, travel with the message they belong to, and are saved with it.
 - When the thread fills most of the window, 65% unless the settings say otherwise, its start gives way to a summary. The
   request for that summary extends the prompt that was just read, so it is cheap too.
+
+### The internet
+
+What a model knows ends on the day it was trained, and people ask about what came later. `web_search` and `web_fetch`
+are for that, in every mode, as long as there is a browser and the user has not turned them off. The browser is another
+program. Here it is a small port, [`Web`](../crates/core/src/ports/web.rs), and what goes around it is in
+[`internet.rs`](../crates/core/src/agent/internet.rs).
+
+- **An address can carry something out.** A page could ask for `https://example.com/?` followed by what the model has
+  just read. So only an address that was given is opened without asking: in a message of the user, by a search, or on a
+  page that was read. [`addresses.rs`](../crates/core/src/domain/addresses.rs) looks for it in the thread as it was
+  saved, so a summary makes no difference. It compares whole addresses, since a known site says nothing about the rest
+  of the line, and what is opened is the one that was given, not the one that the model wrote.
+- **What a page says stays in its place**, between two tags that it cannot write, and followed by a line that says that
+  others wrote it, so that it does not pass for the user or for Astor.
+- **It fits.** A search is a few titles, addresses, dates, and excerpts. A long page comes in parts that take a share of
+  the context each, and the model asks for the next one if it needs it.
+- **The model knows what day it is.** The date goes with the first message, and with the first one of every other day.
+  Without it, a model believes that it is still the day it was trained, and argues about what exists.
 
 ## The guardrails
 

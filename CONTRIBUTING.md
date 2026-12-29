@@ -27,7 +27,8 @@ Run them when you change a prompt, a tool, or a dialect, and say what the result
 ## Where things go
 
 **A tool.** Its name goes in `crates/protocol`. What the model reads about it, and who has to agree before it runs, in
-`crates/core/src/domain/tools.rs`. What it does, in `crates/runner/src/tools`.
+`crates/core/src/domain/tools.rs`. What it does, in `crates/runner/src/tools`, or in
+`crates/core/src/agent/internet.rs` if it looks something up on the internet.
 
 **A kind of background work.** Write a `Handler` in `crates/core/src/jobs`, a function that makes the job next to the
 others in `mod.rs`, and add it to the worker in `crates/api/src/parts.rs`. A job can come back half done, so it has to
