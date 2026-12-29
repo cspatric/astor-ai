@@ -37,6 +37,7 @@ x-astor: &astor
     RUNNER_URL: unix:/run/runner/runner.sock
     RUNNER_TOKEN: ${RUNNER_TOKEN:?}
     SPEECH_URL: http://speech:8080
+    GUARD_MODEL: ${GUARD_MODEL:-qwen3guard-gen:0.6b}
     ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
     TZ: ${TZ:-UTC}
     LOG_FORMAT: ${LOG_FORMAT:-text}

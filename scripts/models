@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Downloads the models that listen and speak. Every file is pinned and checked.
-# usage: scripts/models [--lifelike] [--omnivoice] [FOLDER]
+# usage: scripts/models [--guard] [--lifelike] [--omnivoice] [FOLDER]
 #
+# With --guard, also gives Ollama the small model that judges what is said, for the
+# guardrails. It runs on the processor.
 # With --lifelike, also gets the voices that breathe, which need a graphics card.
 # With --omnivoice, the ones with the best intonation, for the same card. Their
 # license, CC BY-NC 4.0, does not allow commercial use.
@@ -9,11 +11,13 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 # Where the settings say, unless they say nothing.
-folder=$(sed -n 's/^MODELS=//p' "$here/.env" 2> /dev/null || true) lifelike= omnivoice=
+setting() { sed -n "s/^$1=//p" "$here/.env" 2> /dev/null || true; }
+folder=$(setting MODELS) guard= lifelike= omnivoice=
 folder=${folder:-models}
 [[ $folder = /* ]] || folder=$here/$folder
 for argument; do
   case $argument in
+    --guard) guard=yes ;;
     --lifelike) lifelike=yes ;;
     --omnivoice) omnivoice=yes ;;
     -*) sed -n '3s/^# //p' "$0" >&2; exit 2 ;;
@@ -69,6 +73,21 @@ imitate() {
     [ -e "$folder/voices/$1/${file##*/}" ] || cp "$file" "$folder/voices/$1/"
   done
 }
+
+# Tells what Astor should decline. Ollama keeps its own copy.
+if [ "$guard" ]; then
+  name=${GUARD_MODEL:-$(setting GUARD_MODEL)} address=${OLLAMA_ADDRESS:-$(setting OLLAMA_ADDRESS)}
+  name=${name:-qwen3guard-gen:0.6b}
+  export OLLAMA_HOST=${address:-127.0.0.1:11434}
+  if ! ollama show "$name" > /dev/null 2>&1; then
+    fetch guard/qwen3guard-gen-0.6b-Q8_0.gguf \
+      127e8833aa16c6839613cd08df5409440302e8c61e90617914b3100f2141411a \
+      mradermacher/Qwen3Guard-Gen-0.6B-GGUF/resolve/2a59799e089fba3807d534a89c6b95bdf38ee76a/Qwen3Guard-Gen-0.6B.Q8_0.gguf
+    echo "FROM ./qwen3guard-gen-0.6b-Q8_0.gguf" > "$folder/guard/Modelfile"
+    ollama create "$name" --file "$folder/guard/Modelfile"
+    rm -r "$folder/guard"
+  fi
+fi
 
 # Speaks on the graphics card, as a person would.
 if [ "$lifelike" ]; then
