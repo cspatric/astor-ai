@@ -58,13 +58,7 @@ impl Speech {
         let folder = models.join("ears");
         anyhow::ensure!(Ears::are_in(&folder), "missing files in {}", folder.display());
         let voices = Voices::open(&models.join("voices"), languages.clone())?;
-        let code = languages.main().code();
-        Ok(Self {
-            ears: Lazy::new(move || Ears::open(&folder, code, threads)),
-            voices,
-            languages,
-            linger: LINGER.into(),
-        })
+        Ok(Self { ears: Lazy::new(move || Ears::open(&folder, threads)), voices, languages, linger: LINGER.into() })
     }
 
     /// Gives the memory back to the models that write code, when nobody is talking.
@@ -218,18 +212,26 @@ async fn speak(State(speech): Shared, Json(body): Json<SpeakBody>) -> Answer<Res
     Ok((headers, Body::from_stream(sound)).into_response())
 }
 
+/// What is going to be heard.
+#[derive(Deserialize)]
+struct Asked {
+    /// Its language, as in "pt-BR", if whoever asks knows it.
+    language: Option<String>,
+}
+
 #[derive(Serialize)]
 struct Transcription {
     text: String,
 }
 
-async fn transcribe(State(speech): Shared, wav: Bytes) -> Answer<Json<Transcription>> {
+async fn transcribe(State(speech): Shared, Query(asked): Query<Asked>, wav: Bytes) -> Answer<Json<Transcription>> {
     let audio = read_wav(&wav).ok_or_else(|| Failure::invalid("Send a mono 16-bit WAV at 16 kHz."))?;
     // As when the microphone is closed right away.
     if audio.is_empty() {
         return Ok(Json(Transcription { text: String::new() }));
     }
-    let work = spawn_blocking(move || speech.ears.get()?.transcribe(&audio));
+    let language = speech.languages.heard_in(asked.language.as_deref());
+    let work = spawn_blocking(move || speech.ears.get()?.transcribe(&audio, &language));
     Ok(Json(Transcription { text: work.await.context("the recognizer crashed")?? }))
 }
 
@@ -248,7 +250,13 @@ impl Chosen {
 }
 
 /// Receives the microphone as 16-bit samples and reports what is said.
-async fn listen(State(speech): Shared, Query(chosen): Query<Chosen>, upgrade: WebSocketUpgrade) -> Response {
+async fn listen(
+    State(speech): Shared,
+    Query(chosen): Query<Chosen>,
+    Query(asked): Query<Asked>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let language = speech.languages.heard_in(asked.language.as_deref());
     upgrade.on_upgrade(async move |mut socket| {
         let voices = speech.clone();
         spawn_blocking(move || {
@@ -257,17 +265,17 @@ async fn listen(State(speech): Shared, Query(chosen): Query<Chosen>, upgrade: We
             }
         });
         // Closing the socket is how the client learns that something went wrong.
-        if let Err(error) = converse(&speech, &mut socket).await {
+        if let Err(error) = converse(&speech, &language, &mut socket).await {
             tracing::error!("stopped listening: {error:#}");
         }
     })
 }
 
-async fn converse(speech: &Arc<Speech>, socket: &mut WebSocket) -> anyhow::Result<()> {
+async fn converse(speech: &Arc<Speech>, language: &str, socket: &mut WebSocket) -> anyhow::Result<()> {
     let loading = speech.clone();
     let ears = spawn_blocking(move || loading.ears.get()).await??;
     let mut detector = ears.detector()?;
-    let mut listener = Listener::new(speech.languages.main().links());
+    let mut listener = Listener::new(speech.languages.links(language));
     let (reader, mut readings) = mpsc::unbounded_channel();
     let mut waiting = Vec::new();
     report(socket, &Heard::Ready).await?;
@@ -296,10 +304,10 @@ async fn converse(speech: &Arc<Speech>, socket: &mut WebSocket) -> anyhow::Resul
             match step {
                 Step::Report(heard) => report(socket, &heard).await?,
                 Step::Read { audio, paused } => {
-                    let (ears, reader) = (ears.clone(), reader.clone());
+                    let (ears, reader, language) = (ears.clone(), reader.clone(), language.to_owned());
                     let reading = spawn_blocking(move || {
                         let done = if paused { Some(ears.sounds_done(&audio)?) } else { None };
-                        anyhow::Ok((ears.read(&audio)?, done))
+                        anyhow::Ok((ears.read(&audio, &language)?, done))
                     });
                     tokio::spawn(async move {
                         // Nobody is waiting for it if the client is gone.
@@ -428,7 +436,10 @@ mod tests {
 
         let mut wav = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\x3e\0\0\0\x7d\0\0\x02\0\x10\0data".to_vec();
         wav.extend([0; 4]);
-        let (status, heard) = post("/transcriptions", wav).await;
-        assert_eq!((status, heard.unwrap().as_str()), (200, r#"{"text":""}"#));
+        // Neither is a language that makes no sense.
+        for query in ["", "?language=pt-BR", "?language=", "?language=%00%FF%0A"] {
+            let (status, heard) = post(&format!("/transcriptions{query}"), wav.clone()).await;
+            assert_eq!((status, heard.unwrap().as_str()), (200, r#"{"text":""}"#), "{query}");
+        }
     }
 }

@@ -315,6 +315,11 @@ The words that these rules look for are data, one file per language in [`crates/
 detector, a transcriber, a judge of whether a sentence is over, and the rules that join them, in
 [`listen.rs`](../crates/speech/src/listen.rs).
 
+Whoever asks can say which language is going to be spoken. The transcriber then does not take an unclear voice for
+another language, and the rules know the words after which nobody ends a sentence, such as "with". A language that the
+transcriber does not know is not mentioned to it, because it would refuse: it finds out by itself which one it hears.
+When nobody says, it is the main language of the service, the first one in its `main.rs`.
+
 To speak, it first finds out the language of the sentence, by its words and by what was said before. That decides how
 the text is read, as `src/main.rs` or `3.2s` become words before they reach a voice, and who reads it: there is one
 voice for each language, so that nobody has to speak English with the accent of another country. The engines are tried

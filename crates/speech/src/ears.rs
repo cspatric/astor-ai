@@ -24,9 +24,10 @@ const LONGEST_MS: i32 = 28_000;
 
 pub struct Ears {
     reader: Mutex<Session>,
+    /// The codes of the languages that the reader knows.
+    languages: Vec<String>,
     judge: Mutex<TurnSession>,
     detector: Model,
-    style: RunOptions,
 }
 
 impl Ears {
@@ -34,19 +35,15 @@ impl Ears {
         [READER, DETECTOR, JUDGE].iter().all(|name| folder.join(name).is_file())
     }
 
-    pub fn open(folder: &Path, language: &str, threads: i32) -> anyhow::Result<Self> {
+    pub fn open(folder: &Path, threads: i32) -> anyhow::Result<Self> {
         let load = |name: &str| Model::load(folder.join(name)).with_context(|| format!("cannot load {name}"));
         let session = SessionOptions { n_threads: threads, ..SessionOptions::default() };
-        let style = RunOptions {
-            language: Some(language.to_owned()),
-            transcript_style: TranscriptStyle::Clean,
-            ..RunOptions::default()
-        };
+        let reader = load(READER)?;
         Ok(Self {
-            reader: Mutex::new(load(READER)?.session_with(&session)?),
+            languages: reader.capabilities()?.languages,
+            reader: Mutex::new(reader.session_with(&session)?),
             judge: Mutex::new(load(JUDGE)?.turn_session()?),
             detector: load(DETECTOR)?,
-            style,
         })
     }
 
@@ -55,9 +52,14 @@ impl Ears {
         Ok(self.detector.vad_session()?)
     }
 
-    /// What is said in up to half a minute of audio.
-    pub fn read(&self, audio: &[f32]) -> anyhow::Result<String> {
-        let text = match lock(&self.reader).run(audio, &self.style) {
+    /// What is said in up to half a minute of audio, in the language with this code.
+    pub fn read(&self, audio: &[f32], language: &str) -> anyhow::Result<String> {
+        let options = RunOptions {
+            language: hint(&self.languages, language),
+            transcript_style: TranscriptStyle::Clean,
+            ..RunOptions::default()
+        };
+        let text = match lock(&self.reader).run(audio, &options) {
             Ok(read) => read.text,
             // Music and noise can make it ramble until it is cut off.
             Err(error) => match error.partial() {
@@ -78,16 +80,22 @@ impl Ears {
     }
 
     /// What is said in a recording of any length.
-    pub fn transcribe(&self, audio: &[f32]) -> anyhow::Result<String> {
+    pub fn transcribe(&self, audio: &[f32], language: &str) -> anyhow::Result<String> {
         let options =
             VadOptions { min_silence_ms: 300, speech_pad_ms: 200, max_speech_ms: LONGEST_MS, ..VadOptions::default() };
         let speech = self.detector()?.run(audio, &options)?.segments;
         let mut said = String::new();
         for (start, end) in parts(&speech) {
-            said = join(&said, &self.read(&audio[start.min(audio.len())..end.min(audio.len())])?);
+            said = join(&said, &self.read(&audio[start.min(audio.len())..end.min(audio.len())], language)?);
         }
         Ok(said)
     }
+}
+
+/// What to tell the reader about the language. It refuses one that it does not
+/// know, but when it is told nothing, it finds out which one it hears.
+fn hint(known: &[String], language: &str) -> Option<String> {
+    known.iter().find(|known| *known == language).cloned()
 }
 
 /// Joins stretches of speech into the longest parts that can be read at once:
@@ -145,6 +153,12 @@ mod tests {
         let seconds: Vec<_> = parts(&speech).iter().map(|(from, to)| (from / RATE, to / RATE)).collect();
         assert_eq!(seconds, [(1, 28), (30, 45), (46, 74)]);
         assert_eq!(parts(&[]), []);
+    }
+
+    #[test]
+    fn a_language_that_the_reader_does_not_know_is_left_for_it_to_find_out() {
+        let known = ["en", "pt"].map(str::to_owned);
+        assert_eq!((hint(&known, "pt").as_deref(), hint(&known, "uk")), (Some("pt"), None));
     }
 
     #[test]
