@@ -282,7 +282,7 @@ fn builtin() -> [(Tool, Access); 10] {
         tool(
             Access::Recall,
             tool::SEARCH_CONVERSATIONS,
-            "Find what the user and you said in other conversations. For when the user speaks of something from before that is not in this one, such as \"what did we decide about the logo?\". Not for files, and not for facts about the world.",
+            "Find what the user and you said in other conversations. For when the user asks if you remember something, or speaks of something from before that is not in this one, such as \"what did we decide about the logo?\". Not for files, and not for facts about the world.",
             json!({"query": {"type": "string", "description": "What to look for, as a question or in a few words, in the language of the user."}}),
             json!(["query"]),
         ),
