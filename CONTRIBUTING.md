@@ -18,6 +18,7 @@ Tests do not need Ollama. The ones that do are ignored unless you ask for them, 
 ```bash
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_model -- --ignored --nocapture     # does it call tools well?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_memory -- --ignored --nocapture    # does it learn well?
+MODEL=qwen3-coder:30b cargo test -p astor-api --test live_internet -- --ignored --nocapture  # does it look things up?
 just eval --models qwen3-coder:30b                                                            # does it do the job?
 ```
 
