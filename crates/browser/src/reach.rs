@@ -110,8 +110,8 @@ const PRIVATE_NAMES: [&str; 12] = [
     ".onion",
 ];
 
-const PRIVATE: &str = "This address is on this computer or on a private network, and only public pages can be read here. \
-                       To look at a server that you started, use run_command with curl.";
+const PRIVATE: &str =
+    "This address is on this computer or on a private network, and only public pages can be read here.";
 
 /// Refuses what can be told from the address alone. Where its name leads to is
 /// checked later, when it is about to be opened.
@@ -124,13 +124,21 @@ pub fn check(url: &Url, reach: &dyn Reach) -> Result<(), Failure> {
     }
     // Every spelling of an IPv4 address, such as 0x7f.1, is already a plain one.
     let host = url.host_str().unwrap_or_default().trim_end_matches('.');
-    let private = match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+    let number = host.trim_matches(['[', ']']).parse::<IpAddr>();
+    let private = match number {
         Ok(address) => !reach.allows(address),
         // The other containers, and most of the devices around, have names without a dot.
         Err(_) => !host.contains('.') || PRIVATE_NAMES.iter().any(|ending| host.ends_with(ending)),
     };
     if private {
-        return Err(private_address());
+        // What an agent starts is beside its tools. Of any other address, nobody
+        // is told another way in: a page may be the one that wants to get there.
+        let beside_the_tools = number.map_or(host == "localhost", |ip| ip.is_loopback() || ip.is_unspecified());
+        return Err(if beside_the_tools {
+            Failure::refused(format!("{PRIVATE} To look at a server that you started, use run_command with curl."))
+        } else {
+            private_address()
+        });
     }
     match url.port_or_known_default() {
         Some(port) if !reach.allows_port(port) => {
@@ -141,7 +149,7 @@ pub fn check(url: &Url, reach: &dyn Reach) -> Result<(), Failure> {
 }
 
 pub fn private_address() -> Failure {
-    Failure::refused(PRIVATE)
+    Failure::refused(format!("{PRIVATE} Try another result."))
 }
 
 #[cfg(test)]
@@ -292,6 +300,25 @@ mod tests {
         ] {
             let refusal = checked(&format!("http://{host}/")).unwrap_err();
             assert!(refusal.contains("private network"), "{host}: {refusal}");
+        }
+    }
+
+    #[test]
+    fn only_what_an_agent_started_has_another_way_in() {
+        for (host, has_another) in [
+            ("localhost", true),
+            ("127.0.0.1", true),
+            ("0.0.0.0", true),
+            ("[::1]", true),
+            ("192.168.0.1", false),
+            ("169.254.169.254", false),
+            ("[::ffff:127.0.0.1]", false),
+            ("host.docker.internal", false),
+            ("router.lan", false),
+            ("db", false),
+        ] {
+            let refusal = checked(&format!("http://{host}:8080/")).unwrap_err();
+            assert_eq!(refusal.contains("curl"), has_another, "{host}: {refusal}");
         }
     }
 
