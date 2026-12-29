@@ -46,7 +46,8 @@ const PICTURES: &str = "Photos and paintings:
 - The picture appears by itself with its caption, which is your answer: write in it what you would say.";
 
 /// Those that think do it in English, and what they find is often in English too.
-const LANGUAGE: &str = "Whatever language you think, search, or read in, write to the user in the language they write in: that goes for what you say before a call as much as for the answer.";
+/// Small ones also mix the Portuguese of two countries, in the same answer.
+const LANGUAGE: &str = "Whatever language you think, search, or read in, write to the user in the language they write in: that goes for what you say before a call as much as for the answer. Write Portuguese as in Brazil (\"está brilhando\", not \"está a brilhar\"), unless the user writes as in Portugal.";
 
 const SPOKEN: &str = "The user is talking to you by voice, and your answer is read aloud while you write it.
 - Answer as in a phone call: one to three short sentences in plain, natural words. No Markdown, lists, code, links, or symbols.
