@@ -207,9 +207,21 @@ fn written_as(message: &Message) -> Value {
         // The API refuses blocks of text with nothing in them.
         let is_blank = |block: &&Block| matches!(block, Block::Text { text } if text.trim().is_empty());
         let said = message.blocks.iter().filter(|block| !is_blank(block));
-        said.map(|block| json!(block)).collect()
+        said.map(accepted).collect()
     });
     json!({ "role": message.role, "content": content })
+}
+
+/// A block with the id of its call in the only signs that the API takes. The call
+/// may be of another model, from before the user changed to this one.
+fn accepted(block: &Block) -> Value {
+    let mut block = json!(block);
+    for name in ["id", "tool_use_id"] {
+        if let Some(Value::String(id)) = block.get_mut(name) {
+            *id = id.replace(|sign: char| !sign.is_ascii_alphanumeric() && !"_-".contains(sign), "_");
+        }
+    }
+    block
 }
 
 fn verbatim(stream: &BetaMessageStream) -> Option<String> {
@@ -423,6 +435,18 @@ mod tests {
         for other in [None, Some("hi<|im_end|>".to_owned()), Some("7".to_owned())] {
             assert_eq!(written_as(&message(other))["content"], json!([{ "type": "text", "text": "hi" }]));
         }
+    }
+
+    #[test]
+    fn a_call_of_another_model_goes_with_an_id_that_is_accepted() {
+        let id = "functions.read_file:0__1a2b3c4d".to_owned();
+        let call = Block::ToolUse { id: id.clone(), name: "read_file".into(), input: json!({ "id": "a.b" }) };
+        let result = Block::ToolResult { tool_use_id: id, content: "a.b:c".into(), is_error: false };
+        let block =
+            |block| written_as(&Message { role: Role::User, blocks: vec![block], raw: None })["content"][0].clone();
+        let (call, result) = (block(call), block(result));
+        assert_eq!((&call["id"], &call["id"]), (&json!("functions_read_file_0__1a2b3c4d"), &result["tool_use_id"]));
+        assert_eq!((&call["input"]["id"], &result["content"]), (&json!("a.b"), &json!("a.b:c")));
     }
 
     /// Reads a stream, and tells what was shown and what came out.
