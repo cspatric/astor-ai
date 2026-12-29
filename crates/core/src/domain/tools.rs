@@ -273,7 +273,10 @@ fn builtin() -> [(Tool, Access); 10] {
             Access::Show,
             tool::DRAW_DIAGRAM,
             "Draw a diagram for the user to see: a flowchart, a sequence, classes, states, tables, a timeline, a mind map, a pie chart. The app draws it at once. Not for a picture of something, such as an animal: that goes in an .svg file.",
-            json!({"mermaid": {"type": "string", "description": "The diagram in Mermaid, with each text in double quotes. No colors or styles: the app chooses them."}}),
+            json!({
+                "mermaid": {"type": "string", "description": "The diagram in Mermaid, with each text in double quotes. No colors or styles: the app chooses them."},
+                "last_step": {"type": "boolean", "description": "true if the user only wants the diagram, which ends your answer. false if you have something else to say or to do after it."}
+            }),
             json!(["mermaid"]),
         ),
         tool(

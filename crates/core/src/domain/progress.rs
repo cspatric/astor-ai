@@ -47,7 +47,7 @@ enum Last {
     /// Something for the model to answer.
     #[default]
     Question,
-    /// A picture, which came with all there was to say about it.
+    /// A picture or a diagram, which came with all there was to say about it.
     Picture,
     Answer,
 }
@@ -253,10 +253,11 @@ mod tests {
     #[test]
     fn a_picture_ends_the_run_when_nothing_is_left_to_do_after_it() {
         let (run, page) = (Uuid::now_v7(), changed("0", Uuid::now_v7()));
-        let paints = |id: &str, last_step: bool| {
+        let calls = |id: &str, name: &str, last_step: bool| {
             let input = json!({ "last_step": last_step });
-            Block::ToolUse { id: id.into(), name: "create_image".into(), input, defect: None }
+            Block::ToolUse { id: id.into(), name: name.into(), input, defect: None }
         };
+        let paints = |id: &str, last_step| calls(id, "create_image", last_step);
         let made = |id: &str| changed(id, Uuid::now_v7());
         let next = |calls: &[Block], results: &[Block], effort| {
             let thread = [of_run(run, Role::Assistant, calls.to_vec()), of_run(run, Role::User, results.to_vec())];
@@ -264,6 +265,8 @@ mod tests {
         };
         assert_eq!(next(&[paints("1", true)], &[made("1")], Effort::Max), Step::Finish, "nobody reviews a picture");
         assert_eq!(next(&[paints("1", false)], &[made("1")], Effort::Low), Step::Ask);
+        assert_eq!(next(&[calls("1", "draw_diagram", true)], &[result("1")], Effort::Low), Step::Finish);
+        assert_eq!(next(&[calls("1", "run_command", true)], &[result("1")], Effort::Low), Step::Ask);
         assert_eq!(next(&[paints("1", true), call("2")], &[made("1"), result("2")], Effort::Low), Step::Ask);
         let mut failed = result("1");
         if let Block::ToolResult { is_error, .. } = &mut failed {

@@ -419,6 +419,12 @@ async fn a_diagram_is_shown_without_asking_anybody() {
     assert_eq!((&wrong["result"]["is_error"], &right["result"]["is_error"]), (&json!(true), &json!(false)));
     assert!(app.model.turns()[1].contains("not a diagram in Mermaid"));
     assert!(app.model.turns()[2].contains("The user is looking at the diagram"));
+
+    // With nothing left to say, nobody waits for the model to say so.
+    let only = |mermaid: &str| Reply::json_call("draw_diagram", &json!({ "mermaid": mermaid, "last_step": true }));
+    app.model.will_reply([only("an if"), only("flowchart TD\n    A --> C")]);
+    assert_eq!(status(&app.exchange(&chat, "another one").await), "completed");
+    assert_eq!(app.model.turns().len(), 5);
 }
 
 #[tokio::test]

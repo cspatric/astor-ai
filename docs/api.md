@@ -110,11 +110,12 @@ When something is [declined](#guardrails), the `stop_reason` is `refusal`, and `
 
 The model has these tools: `read_file`, `list_directory`, `find_files`, `search_files`, `edit_file`, `write_file`,
 `delete_file`, `run_command`, and `draw_diagram`, which takes the diagram in [Mermaid](https://mermaid.js.org). Drawing
-it is up to whoever shows the conversation. Where there is a browser, and `web_access` is on in the
-[settings](#models-folders-and-settings), it also has `web_search`, which takes a `query`, and `web_fetch`, which takes
-the `url` of a page and the `offset` to go on from. With `recall_conversations` on, there is `search_conversations` too,
-which takes a `query` and finds what was said in other conversations, but only for the models on this computer: what was
-said to one of them does not go out to another. These four change nothing, so every mode has them.
+it is up to whoever shows the conversation. With `last_step`, the answer ends with it. Where there is a browser, and
+`web_access` is on in the [settings](#models-folders-and-settings), it also has `web_search`, which takes a `query`, and
+`web_fetch`, which takes the `url` of a page and the `offset` to go on from. With `recall_conversations` on, there is
+`search_conversations` too, which takes a `query` and finds what was said in other conversations, but only for the
+models on this computer: what was said to one of them does not go out to another. These four change nothing, so every
+mode has them.
 
 Where there is a painter, it also has `create_image` and `edit_image`. Both take a `prompt`, the `path` where the
 picture goes, and a `caption`, which the user reads under it. The first one also takes a `shape`: `square`, `wide`, or

@@ -2,6 +2,9 @@
 //! and the memory of the first one, which would take another minute to come
 //! back only to say that the picture is there. So it says beforehand all there
 //! is to say, and whether anything is left to do.
+//!
+//! A diagram is there at once. Still, a large model on a small computer takes
+//! longer to say so than the user takes to see it.
 
 use astor_protocol::tool;
 use serde_json::{Value, json};
@@ -23,7 +26,8 @@ pub fn is_painted(tool: &str) -> bool {
 
 /// Whether nothing is left to do after this call.
 pub fn is_last_step(call: &Call) -> bool {
-    is_painted(&call.name) && call.input.get("last_step").and_then(Value::as_bool).unwrap_or_default()
+    let shows = is_painted(&call.name) || call.name == tool::DRAW_DIAGRAM;
+    shows && call.input.get("last_step").and_then(Value::as_bool).unwrap_or_default()
 }
 
 /// The pictures that the user sent, in the order in which they came.
