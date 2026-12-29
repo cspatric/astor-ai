@@ -12,9 +12,13 @@ mod html;
 mod reach;
 mod recent;
 mod robots;
+mod search;
+mod searxng;
 mod text;
 mod tree;
 
 pub use error::{Failure, Kind};
 pub use fetch::Limits;
 pub use reach::{Internet, Reach};
+pub use search::Engine;
+pub use searxng::Searxng;

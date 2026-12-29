@@ -148,6 +148,8 @@ dependencies = [
 name = "astor-browser"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "astor-protocol",
  "async-trait",
  "encoding_rs",
  "flate2",
@@ -155,9 +157,11 @@ dependencies = [
  "jiff",
  "regex",
  "reqwest",
+ "serde",
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
+ "tracing",
  "url",
  "xml5ever",
 ]
