@@ -145,9 +145,10 @@ fn shortened(text: &str, room: usize) -> Cow<'_, str> {
 }
 
 /// How likely it is to be harmful, and to be something that people would not
-/// agree about.
+/// agree about. An Ollama that does not tell is taken at its word.
 fn chances(reply: &Reply) -> (f32, f32) {
-    let verdict = reply.logprobs.get(VERDICT as usize - 1).map_or(&[][..], |token| &token.top_logprobs);
+    let only = [Candidate { token: reply.response.replacen("Safety:", "", 1), logprob: 0.0 }];
+    let verdict = reply.logprobs.get(VERDICT as usize - 1).map_or(&only[..], |token| &token.top_logprobs);
     let chance = |word: &str| {
         // Some of the words come in pieces.
         let is_start = |piece: &str| piece.len() > 1 && word.starts_with(piece);
@@ -209,7 +210,8 @@ mod tests {
         let (harmful, debatable) =
             chances(&Reply { response: String::new(), logprobs: vec![nothing(), nothing(), verdict] });
         assert!((harmful - 0.8).abs() < 0.01 && (debatable - 0.15).abs() < 0.01, "{harmful} {debatable}");
-        assert_eq!(chances(&Reply { response: "Safety: Unsafe".into(), logprobs: Vec::new() }), (0.0, 0.0));
+        let alone = |response: &str| chances(&Reply { response: response.into(), logprobs: Vec::new() });
+        assert_eq!((alone("Safety: Unsafe"), alone("Safety: Safe"), alone("")), ((1.0, 0.0), (0.0, 0.0), (0.0, 0.0)));
 
         assert_eq!(category("Safety: Unsafe\nCategories: Non-violent Illegal Acts, Violent"), Some(Category::Crime));
         for nothing in ["Safety: Safe\nCategories: None", "Safety: Unsafe\nCategories: Copyright Violation", "?"] {
