@@ -124,6 +124,10 @@ impl Listener {
     /// sounded done, if that was asked.
     pub fn understood(&mut self, text: &str, done: Option<bool>) -> Vec<Step> {
         let Some(until) = self.reading.take() else { return Vec::new() };
+        // Further apart as the speech grows, since each one reads everything again,
+        // and when that is slow, since the end of the turn waits for the last one.
+        let took = self.audio.len() - until;
+        self.next_caption = (until + NEXT_CAPTION.max(until / 4).max(3 * took)).min(LONGEST);
         self.read = Reading { until, text: text.trim().to_owned(), done };
         let mut steps = Vec::new();
         let said = self.said();
@@ -163,8 +167,6 @@ impl Listener {
             return None;
         }
         self.reading = Some(self.audio.len());
-        // Further apart as it grows, since each one reads everything again.
-        self.next_caption = (self.audio.len() + NEXT_CAPTION.max(self.audio.len() / 4)).min(LONGEST);
         Some(Step::Read { audio: self.audio.clone(), paused })
     }
 
@@ -339,6 +341,18 @@ mod tests {
         talk.delay = 40;
         talk.play(true, 1000).play(false, 4000).play(true, 1000).play(false, 4000);
         assert_eq!(talk.finals().len(), 2);
+    }
+
+    #[test]
+    fn captions_wait_longer_for_a_slow_reader() {
+        let closest = |delay| {
+            let mut talk = Talk::new("part", false);
+            talk.delay = delay;
+            talk.play(true, 12_000);
+            talk.reads.windows(2).map(|reads| reads[1] - reads[0]).min().unwrap()
+        };
+        assert!((800..850).contains(&closest(3)), "{} ms", closest(3));
+        assert!(closest(40) >= 3 * 40 * 32, "{} ms", closest(40));
     }
 
     #[test]
