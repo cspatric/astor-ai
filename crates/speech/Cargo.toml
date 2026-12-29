@@ -12,6 +12,7 @@ anyhow.workspace = true
 axum = { workspace = true, features = ["ws"] }
 base64.workspace = true
 bytes.workspace = true
+nvml-wrapper = "0.13"
 ptts = { version = "0.10.2", default-features = false, features = ["audio", "hf"] }
 regex.workspace = true
 serde.workspace = true

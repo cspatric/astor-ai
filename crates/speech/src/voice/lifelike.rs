@@ -147,6 +147,10 @@ impl Engine for Lifelike {
     fn rest(&self, idle: Duration) {
         self.server.rest(idle);
     }
+
+    fn is_loaded(&self) -> bool {
+        self.server.is_here()
+    }
 }
 
 impl Make {

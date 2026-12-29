@@ -39,6 +39,10 @@ impl Engine for Phonon {
     fn rest(&self, idle: Duration) {
         self.0.rest(idle);
     }
+
+    fn is_loaded(&self) -> bool {
+        self.0.is_here()
+    }
 }
 
 fn load(folder: &PathBuf, language: Lang) -> anyhow::Result<Synth> {

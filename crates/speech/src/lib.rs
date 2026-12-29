@@ -4,6 +4,7 @@
 //! [`Language`](language::Language) in a crate of your own, and give it to
 //! [`run`] in its `main`, before or after the ones you want to keep.
 
+mod card;
 mod ears;
 mod http;
 pub mod language;

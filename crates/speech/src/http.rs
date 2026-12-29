@@ -28,6 +28,7 @@ use tokio::{sync::mpsc, task::spawn_blocking, time};
 use tokio_stream::{StreamExt as _, wrappers::UnboundedReceiverStream};
 
 use crate::{
+    card::Card,
     ears::{self, Ears},
     language::Languages,
     listen::{FRAME, Heard, Listener, Step},
@@ -88,6 +89,7 @@ pub fn router(speech: Arc<Speech>) -> Router {
         .route("/transcribers", get(transcribers))
         .route("/transcriptions", post(transcribe))
         .route("/listen", get(listen))
+        .route("/card", get(card))
         .route("/place", post(place))
         .route("/rest", post(rest))
         .layer(middleware::from_fn_with_state(speech.clone(), settle))
@@ -139,6 +141,15 @@ impl From<anyhow::Error> for Failure {
 impl axum::response::IntoResponse for Failure {
     fn into_response(self) -> Response {
         (self.0, self.1).into_response()
+    }
+}
+
+/// What is left on the graphics card, if there is one.
+async fn card(State(speech): Shared) -> Answer<Json<Card>> {
+    let look = spawn_blocking(move || Card::look(speech.voices.are_on_the_card()));
+    match look.await.context("the driver crashed")? {
+        Ok(card) => Ok(Json(card)),
+        Err(reason) => Err(Failure(StatusCode::NOT_FOUND, format!("there is no graphics card: {reason}"))),
     }
 }
 
@@ -364,6 +375,10 @@ mod tests {
         }
 
         fn rest(&self, _: Duration) {}
+
+        fn is_loaded(&self) -> bool {
+            true
+        }
     }
 
     fn service() -> Router {

@@ -36,6 +36,9 @@ pub trait Engine: Send + Sync {
 
     /// Gives the memory back, if nobody has used it for this long.
     fn rest(&self, idle: Duration);
+
+    /// Whether it takes any of it now.
+    fn is_loaded(&self) -> bool;
 }
 
 /// Something to say, already written the way it is said.
@@ -279,6 +282,11 @@ impl Voices {
             kit.engine.rest(idle);
         }
     }
+
+    /// Whether one of them has a place on the graphics card.
+    pub fn are_on_the_card(&self) -> bool {
+        self.kits.iter().any(|kit| kit.is_lifelike() && kit.engine.is_loaded())
+    }
 }
 
 impl Kit {
@@ -405,6 +413,10 @@ mod tests {
 
         fn rest(&self, _: Duration) {
             self.heard.lock().unwrap().push("rests".into());
+        }
+
+        fn is_loaded(&self) -> bool {
+            false
         }
     }
 

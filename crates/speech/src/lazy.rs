@@ -42,6 +42,11 @@ impl<T> Lazy<T> {
         (self.load)().inspect_err(|error| *failed = Some((Instant::now(), format!("{error:#}"))))
     }
 
+    /// Whether it is in memory, or about to be.
+    pub fn is_here(&self) -> bool {
+        self.kept.try_lock().map_or(true, |kept| kept.is_some())
+    }
+
     /// Forgets this one, which stopped working, unless there is already another.
     pub fn let_go(&self, value: &Arc<T>) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
