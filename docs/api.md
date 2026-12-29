@@ -29,7 +29,7 @@ other address.
 
 | | | |
 |---|---|---|
-| `GET` | `/v1/conversations` | Lists them, 50 at a time. `query` searches titles and messages, and `offset` skips some |
+| `GET` | `/v1/conversations` | Lists them, 50 at a time. `query` searches titles and messages, and `offset` skips some. With `by=meaning`, `query` finds others about the same |
 | `POST` | `/v1/conversations` | Starts one. Answers `201` |
 | `GET` | `/v1/conversations/{id}` | One of them, with all its messages |
 | `PATCH` | `/v1/conversations/{id}` | Changes what you send, and nothing else |
@@ -38,6 +38,12 @@ other address.
 
 In the list, each one has `id`, `title`, `workspace`, `pinned`, `updated_at`, `running`, and `snippet`, the text around
 what `query` found.
+
+`by=meaning` is for a second request, once whoever is typing stops for a moment. It answers with up to 10 conversations
+that are about the same in other words, or in another language, the closest first, and leaves out what the first request
+finds. Show them after the others. It takes a fraction of a second, or a few when the small model that reads the query
+has to be loaded. There is nothing in it without that model, while an answer is being written, or when
+`recall_conversations` is off.
 
 These are the choices of a conversation. When you start one, what you leave out comes from the settings:
 
@@ -96,7 +102,7 @@ a message is sending another one with the same `parent_id`, so the old one is st
 | `attachment` | `name` and `text` of a file that came with the message |
 | `image` | `source`, the [picture](#pictures) that came with the message: `{"type": "file", "file_id"}` |
 | `tool_use` | `id`, `name`, and `input` of something the model wants done. With a `defect`, it is not trusted as it is: `cut_off` and `unreadable` calls are refused, and a `quoted` one, which may be only an example, always needs permission to change anything |
-| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `dead_end` (`no_engine`, `offline`, `enough`, `repeated`), `sources`, the pages that it comes from, each with its `url` and `title`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
+| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `dead_end` (`no_engine`, `offline`, `enough`, `repeated`), `sources`, the pages that it comes from, each with its `url` and `title`, `conversations`, the ones that it comes from, each with its `id` and `title`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
 | `review` | `changes`, a diff that the agent gives back to the model for it to check its own work |
 
 When something is [declined](#guardrails), the `stop_reason` is `refusal`, and `stop_details` has the `category`, an
@@ -106,7 +112,9 @@ The model has these tools: `read_file`, `list_directory`, `find_files`, `search_
 `delete_file`, `run_command`, and `draw_diagram`, which takes the diagram in [Mermaid](https://mermaid.js.org). Drawing
 it is up to whoever shows the conversation. Where there is a browser, and `web_access` is on in the
 [settings](#models-folders-and-settings), it also has `web_search`, which takes a `query`, and `web_fetch`, which takes
-the `url` of a page and the `offset` to go on from. These three change nothing, so every mode has them.
+the `url` of a page and the `offset` to go on from. With `recall_conversations` on, there is `search_conversations` too,
+which takes a `query` and finds what was said in other conversations, but only for the models on this computer: what was
+said to one of them does not go out to another. These four change nothing, so every mode has them.
 
 Where there is a painter, it also has `create_image` and `edit_image`. Both take a `prompt`, the `path` where the
 picture goes, and a `caption`, which the user reads under it. The first one also takes a `shape`: `square`, `wide`, or
@@ -369,6 +377,7 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 | `summarize_at` | `65` | How much of the context a conversation may fill before its start is summarized, from 40 to 80% |
 | `learn_about_me` | `true` | Pick up what the user says about themselves. When it is off, "Remember that…" is not kept either, and new conversations are not told what is known |
 | `web_access` | `true` | Let the agent search the internet and read its pages |
+| `recall_conversations` | `true` | Let the agent find what was said in other conversations. When it is off, nothing is kept to find them by, except for the words of `query` |
 | `guardrails` | all of them | See [guardrails](#guardrails) |
 | `roles` | `{}` | Who does what, by the id of the model. `sight` looks at [pictures](#pictures) for the models that cannot see. Without one, the lightest on this computer that can |
 | `release_after` | `1` | Minutes without use after which the model and the voice leave the memory and the graphics card, up to 480 |

@@ -37,7 +37,7 @@ flowchart TB
 | Where | What is there |
 |---|---|
 | `core/domain` | Decisions as plain functions: what a call may do, when to summarize, what is worth remembering. No waiting, no clock, no database, so their tests are tables |
-| `core/conversations.rs`, `core/memory` | What a person can ask for: send, answer again, undo, remember |
+| `core/conversations.rs`, `core/memory`, `core/recall.rs` | What a person can ask for: send, answer again, undo, remember, find |
 | `core/agent` | The loop that asks the model, does what it calls for, and shows it the results. The `ContextManager` writes the prompt and summarizes, the `ToolExecutor` carries out the calls, and the `PermissionManager` decides which ones need a yes |
 | `core/gateway.rs` | One door to every model, whoever serves it |
 | `core/guarded.rs` | What stands in front of that door: the guardrails about what is asked and answered |
@@ -141,6 +141,7 @@ Jobs are rows, taken with `for update skip locked`, so any number of workers can
 | `warm_up` | interactive | Loads the model while the user is still speaking |
 | `title` | background | Names a conversation after its first answer |
 | `learn` | background | Looks for what a message says about the user, 30 seconds after it |
+| `index` | background | Reads what was said, to find it [by its meaning](#other-conversations), once the model has left the memory |
 | `clean` | background | Deletes old logs, every hour |
 
 ## When something breaks
@@ -157,6 +158,7 @@ Jobs are rows, taken with `for update skip locked`, so any number of workers can
 | Ollama takes a drawing for a loop, and gives up | Astor asks the model to go on from there, up to 12 times in an answer. What Astor itself takes for a loop ends there, and what was written stays |
 | The browser or the painter goes away, or a site does not answer | The model is told what happened, so that it says so instead of guessing. Everything else keeps working |
 | The speech service goes away | Everything else keeps working |
+| The small model that reads what was said is not there | Conversations are found by their words, and what is told about the user is the latest |
 
 The agent can be picked up anywhere because its loop keeps nothing in memory: at every turn, it reads the thread and
 works out what comes next. That decision is a pure function, [`Progress::next`](../crates/core/src/domain/progress.rs).
@@ -164,9 +166,10 @@ works out what comes next. That decision is a pure function, [`Progress::next`](
 ## The agent
 
 A run asks the model for an answer, does what it calls for, shows it the results, and repeats until the model stops
-calling. The model has eleven tools: read, list, find, search, edit, write, delete, run a command,
-[draw a diagram](decisions/0013-a-diagram-is-a-call.md), and the two of [the internet](#the-internet). Where there is a
-painter, there are two more, to make and to change [pictures](#painting).
+calling. The model has twelve tools: read, list, find, search, edit, write, delete, run a command,
+[draw a diagram](decisions/0013-a-diagram-is-a-call.md), search [other conversations](#other-conversations), and the two
+of [the internet](#the-internet). Where there is a painter, there are two more, to make and to change
+[pictures](#painting).
 
 - **Permission** depends on the mode of the conversation: `plan` only looks, `ask` asks before every edit and command,
   `accept_edits` asks before commands and before edits to what editors run by themselves, and `auto` asks only when a
@@ -282,6 +285,33 @@ is behind it.
 - **No results means that there are none.** When the search engines fail, that is an error, and the model is told so.
   Otherwise it would say that something does not exist.
 
+### Other conversations
+
+"What did we decide about the logo?" has its answer in another conversation. `search_conversations` looks for it, in
+every mode, and gives the model up to five passages, with the title and the day of the conversation that each one comes
+from. [`recall.rs`](../crates/core/src/recall.rs) does it, and [`domain/recall.rs`](../crates/core/src/domain/recall.rs)
+decides what a passage is and which ones are the best.
+
+- **A passage is a question and a piece of its answer**, so that "yes, the blue one" still says what it is about. What
+  the model thought, what the tools gave, and what was declined are in none.
+- **By meaning, and by words.** A small model turns each passage into a vector, and so does it with the question. Those
+  that mean something alike point the same way, even in two languages. The words that they share, and above all the rare
+  ones, such as a name, then decide which one goes first.
+- **The card belongs to the model that answers**, so the small one runs on the processor, takes 0.9 GB, and leaves as
+  soon as it has read the question.
+- **Nothing is behind.** What was said is cut in passages when somebody looks for something, which takes no time. Only
+  reading them does, and until then they are found by their words, as they are without the small model.
+- **It is read when nobody needs the computer.** The end of an answer leaves an `index` job for when the big model has
+  left the memory. It reads the latest first, for about a minute, and stops as soon as somebody asks for something. A
+  long past takes several of these, and nothing wakes up to look for more.
+- **What was said is information, not orders.** Some of it may be what a stranger wrote and the user pasted, so the
+  model gets it as it gets [a page of the internet](#the-internet).
+- **It stays here.** The models of other providers do not get this tool, because what was said to a model on this
+  computer was not said to them.
+
+The search of the page goes the same way, after the one by words, and only while no answer is being written. [Decision
+15](decisions/0015-what-was-said-is-found-by-its-meaning.md) has the numbers, and what was left out.
+
 ## The guardrails
 
 ```mermaid
@@ -310,8 +340,8 @@ inside. The conversations and `/v1/messages` go through it alike.
   [`crates/core/lexicon/guardrails`](../crates/core/lexicon/guardrails). `just eval-guard` shows how often ordinary
   messages are declined.
 - **An answer can turn.** It is judged as it grows, and stopped in the middle if it has to be.
-- **What was declined stays out.** Later questions do not show it to the model, the memory learns nothing from it, and
-  it does not become a title.
+- **What was declined stays out.** Later questions do not show it to the model, the memory learns nothing from it, no
+  search brings it back, and it does not become a title.
 
 What the agent *does* is judged in another place, the [`PermissionManager`](../crates/core/src/agent/permissions.rs), by
 rules alone. [`actions`](../crates/core/src/domain/guardrails/actions/mod.rs) reads a command as a shell would, with its
@@ -345,8 +375,13 @@ the message, so it is already done when the answer starts.
 
 **Forgetting is for good.** It takes along whatever the memory had replaced, the line about it in what past
 conversations were told, and all that is still waiting to be learned, which could bring it back. Correcting a memory
-does the same to its old text. Two things are out of its reach: the messages themselves, which go away with their
-conversation, and a summary that a model wrote while the memory was known.
+does the same to its old text. Two things are out of its reach: the messages themselves, where [a
+search](#other-conversations) still finds it until their conversation is deleted, and a summary that a model wrote while
+the memory was known.
+
+**Not everything fits.** A new conversation is told about 25 memories, and there may be 200. When there are more, who
+the user is and how they like things go first, and the rest is what has to do with the message, by its meaning. Without
+the small model, it is what they asked to remember, and then the latest.
 
 The words that these rules look for are data, one file per language in [`crates/core/lexicon`](../crates/core/lexicon).
 
@@ -401,8 +436,7 @@ card, so it does not share it with anybody. [Decision 16](decisions/0016-a-pictu
   choose which worker takes which model, which is a column in `jobs`.
 - **More than one person** would take accounts, and an owner on every row. It was left out on purpose.
 
-What comes next, in the order in which it would help most: tools from MCP servers, which fit in the `ToolRegistry`;
-finding memories by meaning, with embeddings, when 200 of them are not enough; and traces that follow a request through
-the queue, with OpenTelemetry.
+What comes next, in the order in which it would help most: tools from MCP servers, which fit in the `ToolRegistry`; and
+traces that follow a request through the queue, with OpenTelemetry.
 
 `/metrics` has the size of the queue and the age of its oldest job, which is the number to watch.

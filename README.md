@@ -21,6 +21,8 @@ written in Rust.
   from where it was, without running a command twice.
 - **A memory of its own.** It picks up what you tell it about yourself, word for word, and never from a file it read.
   You can see all of it and correct it, and what you make it forget stays forgotten.
+- **It finds what you talked about.** Ask what you decided about the logo last week, in any words or language, and it
+  looks through your other conversations and says which one the answer comes from.
 - **Limits that do not depend on the model.** What is asked, what is answered, and what the agent is about to do are
   checked from the outside, so a model without any limits gets the same ones. You choose which apply.
 - **A voice.** You can talk to it and interrupt it. On a computer with an NVIDIA card, it breathes and changes its tone
@@ -39,6 +41,7 @@ for code take as much: Qwen3 30B, and Qwen3 Next 80B, which has a version that t
 
 ```bash
 ollama pull qwen3-coder:30b
+ollama pull qwen3-embedding:0.6b    # finds what you talked about by its meaning: 0.6 GB, on the processor
 
 git clone https://github.com/cspatric/astor-ai && cd astor-ai
 just setup ~/projects    # the folder where the agent may work; writes .env
@@ -237,8 +240,8 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 ## License
 
 [Apache 2.0](LICENSE). The models are downloaded separately, each under its own license: Cohere Transcribe, Qwen3-ASR,
-Phonon, Qwen3-TTS, and Qwen3Guard under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD 2-Clause. The lifelike
-voices run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
+Phonon, Qwen3-TTS, Qwen3Guard, and Qwen3-Embedding under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD
+2-Clause. The lifelike voices run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
 [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use. Searches go through
 [SearXNG](https://github.com/searxng/searxng), which runs in a container of its own, under AGPL 3.0, with nothing changed
