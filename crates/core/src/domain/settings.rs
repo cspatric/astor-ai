@@ -13,6 +13,7 @@ use crate::domain::{
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools, reason = "each one is a switch of its own")]
 pub struct Settings {
     pub user_name: String,
     pub custom_instructions: String,
@@ -40,6 +41,8 @@ pub struct Settings {
     pub learn_about_me: bool,
     /// Let the agent search the web and read pages.
     pub web_access: bool,
+    /// Let the agent find what was said in other conversations.
+    pub recall_conversations: bool,
     pub guardrails: GuardrailSettings,
     pub roles: Roles,
 }
@@ -73,6 +76,7 @@ impl Default for Settings {
             release_after: 1,
             learn_about_me: true,
             web_access: true,
+            recall_conversations: true,
             guardrails: GuardrailSettings::default(),
             roles: Roles::default(),
         }

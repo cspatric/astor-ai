@@ -5,6 +5,7 @@ use std::time::Duration;
 use astor_core::{
     domain::{
         conversation::{Effort, Mode, NewConversation},
+        meaning::Meaning,
         memory::{MOST, Memory, MemoryKind, MemoryPatch, NewMemory, Origin},
         settings::Settings,
     },
@@ -220,4 +221,26 @@ async fn a_memory_outlives_its_conversation_without_the_words_around_it() {
         store.complete(&job).await.unwrap();
     }
     assert_eq!(database.count("select count(*) from memories where evidence is not null").await, 0);
+}
+
+#[tokio::test]
+async fn what_a_memory_means_lasts_as_long_as_its_words() {
+    let database = TestDatabase::new().await;
+    let store = &database.store;
+    let (vim, tea) = (add(store, "I use Vim").await, add(store, "I like tea").await);
+    let meaning = |vector: [f32; 2]| Meaning { model: "m".into(), vector: vector.into() };
+    store.understand(vim, "I use Vim", &meaning([1.0, 0.0])).await.unwrap();
+    store.understand(tea, "I like tea", &meaning([0.0, 1.0])).await.unwrap();
+    assert_eq!(store.compare(&meaning([0.0, 1.0])).await.unwrap(), [(vim, 0.0), (tea, 1.0)].into());
+    assert_eq!(store.compare(&Meaning { model: "other".into(), ..meaning([0.0, 1.0]) }).await.unwrap(), [].into());
+
+    let edit = async |text: Option<&str>, kind| {
+        store.edit(tea, &MemoryPatch { kind, text: text.map(Into::into) }).await.unwrap()
+    };
+    edit(None, Some(MemoryKind::Preference)).await;
+    assert_eq!(store.unread("m", 10).await.unwrap(), []);
+    edit(Some("I like coffee"), None).await;
+    store.understand(tea, "I like tea", &meaning([0.0, 1.0])).await.unwrap();
+    assert_eq!(store.unread("m", 10).await.unwrap(), [(tea, "I like coffee".to_owned())]);
+    assert_eq!(store.unread("other", 10).await.unwrap().len(), 2);
 }

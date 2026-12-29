@@ -3,7 +3,7 @@
 //! Whatever has to be true together is written in one transaction, including the
 //! job that will act on it. A transaction that needs several of these locks them
 //! in this order, or two of them could wait for each other: a run, its
-//! conversation, the memories, the jobs, and the messages.
+//! conversation, the memories, the jobs, the messages, and the passages.
 
 mod changes;
 mod conversations;
@@ -12,6 +12,7 @@ mod guardrails;
 mod jobs;
 mod memories;
 mod messages;
+mod passages;
 mod runs;
 mod settings;
 mod signals;

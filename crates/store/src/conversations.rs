@@ -13,12 +13,12 @@ use uuid::Uuid;
 
 use crate::{SqlResult as _, Store, memories, messages::storable, signals::notify, text, word};
 
-const SELECT: &str = "select c.*,
+pub(crate) const SELECT: &str = "select c.*,
         (select r.id from runs r where r.conversation_id = c.id and r.status in ('queued', 'running')) as run_id
      from conversations c";
 
 #[derive(FromRow)]
-struct Row {
+pub(crate) struct Row {
     id: Uuid,
     title: String,
     titled_by_user: bool,
@@ -61,7 +61,7 @@ impl TryFrom<Row> for Conversation {
 }
 
 #[derive(FromRow)]
-struct SummaryRow {
+pub(crate) struct SummaryRow {
     id: Uuid,
     title: String,
     workspace: String,

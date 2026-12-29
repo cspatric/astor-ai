@@ -15,6 +15,7 @@ testing = []
 astor-core.workspace = true
 astor-protocol.workspace = true
 async-trait.workspace = true
+futures-util.workspace = true
 jiff-sqlx = { version = "1", features = ["postgres"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -25,7 +26,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-futures-util.workspace = true
 astor-core = { workspace = true, features = ["testing"] }
 astor-store = { path = ".", features = ["testing"] }
 

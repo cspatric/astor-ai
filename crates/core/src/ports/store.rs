@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
+
 use crate::domain::{
     Kind, Problem,
     change::{Change, ListedChange, NewChange},
     conversation::{Compaction, Conversation, ConversationPatch, ConversationSummary, NewConversation},
     file::{Contents, File, NewFile},
     guardrails::{Event, NewEvent},
+    meaning::Meaning,
     memory::{Memory, MemoryPatch, NewMemory},
     message::Message,
     settings::Settings,
@@ -136,6 +139,12 @@ pub trait Memories: Send + Sync {
     /// Returns nothing, and changes nothing, if another one says the same. A new
     /// text is what the user says, wherever the old one came from.
     async fn edit(&self, id: Uuid, patch: &MemoryPatch) -> StoreResult<Option<Memory>>;
+    /// Those that `model` has not read, with their text.
+    async fn unread(&self, model: &str, limit: usize) -> StoreResult<Vec<(Uuid, String)>>;
+    /// Changes nothing if the user has corrected the text in the meantime.
+    async fn understand(&self, id: Uuid, text: &str, meaning: &Meaning) -> StoreResult<()>;
+    /// How close each one is to something else that the same model has read.
+    async fn compare(&self, meaning: &Meaning) -> StoreResult<BTreeMap<Uuid, f32>>;
     /// Takes what it had replaced along with it.
     async fn forget(&self, id: Uuid) -> StoreResult<()>;
     async fn forget_all(&self) -> StoreResult<()>;
@@ -145,7 +154,7 @@ pub trait Memories: Send + Sync {
 pub trait SettingsStore: Send + Sync {
     async fn load(&self) -> StoreResult<Settings>;
     /// If learning about the user is off, also drops the lessons that are still to
-    /// be learned.
+    /// be learned, and if no conversation may know about the others, the passages.
     async fn save(&self, settings: &Settings) -> StoreResult<()>;
 }
 

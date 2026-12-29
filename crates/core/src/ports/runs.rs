@@ -55,6 +55,8 @@ pub trait Runs: Send + Sync {
     async fn start(&self, run: NewRun, jobs: Vec<NewJob>) -> StoreResult<Option<Message>>;
     async fn get(&self, id: Uuid) -> StoreResult<Run>;
     async fn last(&self, conversation: Uuid) -> StoreResult<Option<Run>>;
+    /// Whether anything is being answered, or waits to be.
+    async fn any_active(&self) -> StoreResult<bool>;
     /// Asks for a run to stop. One that nobody has started ends right here.
     async fn request_cancel(&self, id: Uuid) -> StoreResult<()>;
     async fn cancel_requested(&self, id: Uuid) -> StoreResult<bool>;

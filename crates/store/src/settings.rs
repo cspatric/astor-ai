@@ -5,7 +5,7 @@ use astor_core::{
 use async_trait::async_trait;
 use sqlx::types::Json;
 
-use crate::{SqlResult as _, Store, memories, messages::storable};
+use crate::{SqlResult as _, Store, memories, messages::storable, passages};
 
 #[async_trait]
 impl SettingsStore for Store {
@@ -22,6 +22,9 @@ impl SettingsStore for Store {
             .execute(&mut *tx)
             .await
             .or_failed()?;
+        if !settings.recall_conversations {
+            passages::drop_all(&mut tx).await?;
+        }
         if !settings.learn_about_me {
             memories::stop_learning(&mut tx).await?;
         }

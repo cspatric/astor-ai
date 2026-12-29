@@ -113,6 +113,11 @@ impl Runs for Store {
         row.or_failed()?.map(Run::try_from).transpose()
     }
 
+    async fn any_active(&self) -> StoreResult<bool> {
+        let sql = "select exists (select from runs where status in ('queued', 'running'))";
+        sqlx::query_scalar(sql).fetch_one(&self.pool).await.or_failed()
+    }
+
     async fn request_cancel(&self, id: Uuid) -> StoreResult<()> {
         let mut tx = self.pool.begin().await.or_failed()?;
         let (status, conversation): (String, Uuid) =

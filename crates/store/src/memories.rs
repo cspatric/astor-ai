@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+
 use astor_core::{
-    domain::memory::{
-        MOST, Memory, MemoryChanges, MemoryKind, MemoryPatch, NewMemory, Origin, SECTION, line, signature,
+    domain::{
+        meaning::{Meaning, closeness},
+        memory::{MOST, Memory, MemoryChanges, MemoryKind, MemoryPatch, NewMemory, Origin, SECTION, line, signature},
     },
     jobs::LEARN,
     ports::{Added, Job, Memories, Signal, StoreError, StoreResult},
@@ -244,6 +247,8 @@ impl Memories for Store {
                  signature = coalesce($4, signature),
                  origin = case when $3 is null or $3 = text then origin else $5 end,
                  evidence = case when $3 is null or $3 = text then evidence end,
+                 vector = case when $3 is null or $3 = text then vector end,
+                 model = case when $3 is null or $3 = text then model end,
                  updated_at = now()
              where id = $1",
         )
@@ -266,6 +271,36 @@ impl Memories for Store {
         notify(&mut tx, Signal::Memories).await?;
         tx.commit().await.or_failed()?;
         Ok(Some(new))
+    }
+
+    async fn unread(&self, model: &str, limit: usize) -> StoreResult<Vec<(Uuid, String)>> {
+        sqlx::query_as(
+            "select id, text from memories where replaced_by is null and (vector is null or model <> $1) limit $2",
+        )
+        .bind(model)
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .fetch_all(&self.pool)
+        .await
+        .or_failed()
+    }
+
+    async fn understand(&self, id: Uuid, text: &str, meaning: &Meaning) -> StoreResult<()> {
+        sqlx::query("update memories set model = $3, vector = $4 where id = $1 and text = $2")
+            .bind(id)
+            .bind(text)
+            .bind(&meaning.model)
+            .bind(&meaning.vector)
+            .execute(&self.pool)
+            .await
+            .or_failed()?;
+        Ok(())
+    }
+
+    async fn compare(&self, meaning: &Meaning) -> StoreResult<BTreeMap<Uuid, f32>> {
+        let sql = "select id, vector from memories where replaced_by is null and model = $1";
+        let read: Vec<(Uuid, Vec<f32>)> =
+            sqlx::query_as(sql).bind(&meaning.model).fetch_all(&self.pool).await.or_failed()?;
+        Ok(read.into_iter().map(|(id, vector)| (id, closeness(&meaning.vector, &vector))).collect())
     }
 
     async fn forget(&self, id: Uuid) -> StoreResult<()> {
