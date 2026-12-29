@@ -207,6 +207,18 @@ async fn a_key_never_reaches_the_internet() {
 }
 
 #[tokio::test]
+async fn the_user_can_give_an_address_with_a_key_in_it() {
+    const ADDRESS: &str = "https://films.example/list?key=ghp_abcdEFGH1234567890abcdEFGH12345678";
+    let (app, browser) = online().await;
+    browser.will_show(ADDRESS, "Doom, Doom 2.", None);
+    app.model.will_reply([fetch(ADDRESS), Reply::text("Two films.")]);
+    let chat = app.conversation("ask").await;
+    let events = app.exchange(&chat, &format!("How many films are at {ADDRESS}?")).await;
+    assert_eq!((status(&events), of_kind(&events, "approval_requested").len()), ("completed", 0));
+    assert_eq!(browser.opened(), [ADDRESS]);
+}
+
+#[tokio::test]
 async fn the_user_can_turn_the_internet_off() {
     let (app, browser) = online().await;
     let mut settings = app.get("/v1/settings").await;

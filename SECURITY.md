@@ -15,7 +15,7 @@ If it is not there, open an issue that only asks for a way to talk. Fixes go to 
 | **A website that you have open**, sending requests to your computer | The API only answers to names that it knows, and refuses requests that come from the pages of other addresses. Its answers cannot be read from there either |
 | **Other computers** | It only listens on `127.0.0.1` |
 | **The model, or whoever talked it into something** | Tools run in a container that sees one folder, as a user without privileges, and without your keys or your environment. They have no network in common with the API, the worker, or the database |
-| **Passwords and keys in your folder** | The agent does not read files such as `.env` or private keys, and a search skips them. What looks like a key does not go into an address or a search either |
+| **Passwords and keys in your folder** | The agent does not read files such as `.env` or private keys, and a search skips them. What looks like a key does not go into a search, nor into an address, unless that is the address that you gave |
 | **Commands that do more than one expects** | `sudo`, and what would destroy the computer or open it to others, are refused. Publishing, sending, installing, and deleting in bulk are always asked about, even in `auto` |
 | **Orders hidden in a file or a page** | Once the agent has read something that gives orders to a model, it asks before anything but reading the folder, searches included |
 | **An address that carries something out** | A page could ask for one with what the agent has read in it. Only those that came from you, from a search, or from a page that it read are opened without asking, whatever the mode |

@@ -52,8 +52,12 @@ pub fn of_changing(file: &str) -> Vec<Reason> {
     is_secret(file).then_some(Reason::WritesASecret).into_iter().collect()
 }
 
+pub fn has_key(text: &str) -> bool {
+    KEY.is_match(text)
+}
+
 pub fn of_sending(text: &str) -> Vec<Reason> {
-    KEY.is_match(text).then_some(Reason::SendsASecret).into_iter().collect()
+    has_key(text).then_some(Reason::SendsASecret).into_iter().collect()
 }
 
 pub fn of_running(line: &[Invocation]) -> Vec<Reason> {
@@ -111,7 +115,7 @@ fn sends(one: &Invocation) -> bool {
             let after = |option: &[&str]| {
                 one.args.windows(2).any(|pair| option.contains(&pair[0].text.as_str()) && names_one(&pair[1].text))
             };
-            let in_address = one.operands().any(|word| word.text.contains("://") && KEY.is_match(&word.text));
+            let in_address = one.operands().any(|word| word.text.contains("://") && has_key(&word.text));
             in_address
                 || is_far(one)
                     && (one.args.iter().any(is_uploaded)

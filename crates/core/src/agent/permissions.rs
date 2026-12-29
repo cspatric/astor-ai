@@ -103,7 +103,7 @@ impl PermissionManager {
         if access != Access::Read && self.gave_orders(&scene.thread) {
             found.push(Reason::AfterHiddenOrders);
         }
-        found.extend(internet::objection(call, &scene.thread));
+        found.extend(internet::objections(call, &scene.thread));
         let mut by_gravity = Reason::ALL.iter().copied();
         by_gravity.find(|reason| found.contains(reason) && guardrails.covers(reason.category())).map(Warning::from)
     }

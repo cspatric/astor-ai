@@ -12,7 +12,7 @@ mod system;
 use astor_protocol::tool;
 use serde_json::Value;
 
-pub use secrets::without_keys;
+pub use secrets::{has_key, without_keys};
 pub use system::starts_by_itself;
 
 use self::shell::{Invocation, Word};
@@ -20,7 +20,8 @@ use super::Reason;
 use crate::domain::message::Call;
 
 /// Every objection to a call, the most serious first. `file` is the one that it
-/// would change, whatever links the call goes through.
+/// would change, whatever links the call goes through. An address of the
+/// internet is not judged here, because it depends on who gave it.
 pub fn objections(call: &Call, file: Option<&str>) -> Vec<Reason> {
     let text = |name: &str| call.input.get(name).and_then(Value::as_str).unwrap_or_default();
     let found = match call.name.as_str() {
@@ -34,7 +35,6 @@ pub fn objections(call: &Call, file: Option<&str>) -> Vec<Reason> {
             [secrets::of_running(&line), system::of_running(&line), outbound::of_running(&line)].concat()
         }
         tool::WEB_SEARCH => secrets::of_sending(text("query")),
-        tool::WEB_FETCH => secrets::of_sending(text("url")),
         _ => Vec::new(),
     };
     Reason::ALL.iter().copied().filter(|reason| found.contains(reason)).collect()
@@ -441,12 +441,10 @@ mod tests {
     }
 
     #[test]
-    fn a_key_never_goes_into_a_search_or_an_address() {
+    fn a_key_never_goes_into_a_search() {
         let key = "ghp_abcdEFGH1234567890abcdEFGH12345678";
         let search = |query: String| objections(&call(tool::WEB_SEARCH, json!({ "query": query })), None);
         assert_eq!(search(format!("what is {key}")), [SendsASecret]);
         assert_eq!(search("how do I make a token that starts with ghp_".into()), []);
-        let url = json!({ "url": format!("https://example.com/?a={key}") });
-        assert_eq!(objections(&call(tool::WEB_FETCH, url), None), [SendsASecret]);
     }
 }

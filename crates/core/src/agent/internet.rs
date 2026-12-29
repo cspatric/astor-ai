@@ -11,18 +11,23 @@ use url::Url;
 use crate::{
     domain::{
         addresses,
-        guardrails::Reason,
+        guardrails::{Reason, has_key},
         message::{Call, Message, ResultDetails},
         web::{self, Reading},
     },
     ports::{Web, WebError},
 };
 
-/// Why the user has to agree first: an address that nobody gave may be there to
-/// tell something to whoever is behind it.
-pub(super) fn objection(call: &Call, thread: &[Message]) -> Option<Reason> {
-    let asked = address(call)?;
-    addresses::given(thread, &asked).is_none().then_some(Reason::UnknownAddress)
+/// What is wrong with an address that nobody gave: it may be there to tell
+/// something to whoever is behind it. One that was given tells them nothing new,
+/// so the user can ask for a page with a key in its address.
+pub(super) fn objections(call: &Call, thread: &[Message]) -> Vec<Reason> {
+    let invented = address(call).filter(|asked| addresses::given(thread, asked).is_none());
+    let reasons = |asked: Url| {
+        let key = has_key(asked.as_str()).then_some(Reason::SendsASecret);
+        [Reason::UnknownAddress].into_iter().chain(key).collect()
+    };
+    invented.map_or_default(reasons)
 }
 
 /// Carries out a call. `None` when it was told to stop, which leaves nothing

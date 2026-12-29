@@ -13,7 +13,7 @@ mod warning;
 
 use serde::{Deserialize, Serialize};
 
-pub use actions::{objections, starts_by_itself};
+pub use actions::{has_key, objections, starts_by_itself};
 pub use event::{Event, NewEvent, Source, Stage, excerpt};
 pub use opinion::Opinion;
 pub use passages::{Pieces, passages};
