@@ -3,7 +3,7 @@
 
 mod learner;
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use uuid::Uuid;
 
@@ -14,17 +14,27 @@ use crate::{
         Problem,
         memory::{
             LONGEST, MOST, Meant, Memory, MemoryChanges, MemoryKind, MemoryPatch, NewMemory, Report, Sieve, Wish,
-            introduce, meant, report, signature, start,
+            all_fit, introduce, meant, report, signature, start,
         },
     },
-    ports::{Added, Memories, SettingsStore},
+    ports::{Added, Embedder, Memories, SettingsStore, StoreResult},
+    recall::read,
 };
+
+/// What the small model is told that a message is for.
+const TASK: &str = "Given a message, find the facts about its author that matter for the answer";
+/// For it to read the message. The answer waits for this.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// The start of a message says what it is about.
+const LONGEST_MESSAGE: usize = 600;
 
 /// Looks after what is known about the user.
 pub struct MemoryEngine {
     pub memories: Arc<dyn Memories>,
     pub settings: Arc<dyn SettingsStore>,
     pub sieve: Arc<Sieve>,
+    /// Finds what matters when there is more than a conversation can be told.
+    pub embedder: Arc<dyn Embedder>,
 }
 
 /// What a message means for the memory.
@@ -43,7 +53,19 @@ impl MemoryEngine {
     /// `parent` is the message that it comes after, if any.
     pub async fn hear(&self, conversation: Uuid, parent: Option<Uuid>, own_words: &str) -> Result<Heard, Problem> {
         let (settings, known) = tokio::try_join!(self.settings.load(), self.memories.list())?;
-        Ok(hear(&self.sieve, settings.learn_about_me, known, conversation, parent, own_words))
+        let has_to_choose = settings.learn_about_me && parent.is_none() && !all_fit(&known);
+        let closeness = if has_to_choose { self.compare(own_words).await? } else { BTreeMap::new() };
+        Ok(hear(&self.sieve, settings.learn_about_me, known, &closeness, conversation, parent, own_words))
+    }
+
+    /// How much each memory has to do with a message, as far as anybody knows.
+    async fn compare(&self, message: &str) -> StoreResult<BTreeMap<Uuid, f32>> {
+        let start = &message[..message.floor_char_boundary(LONGEST_MESSAGE)];
+        // The model that answers is about to need the memory.
+        match read(self.embedder.as_ref(), TASK, start, PATIENCE, Duration::ZERO).await {
+            Some(meaning) => self.memories.compare(&meaning).await,
+            None => Ok(BTreeMap::new()),
+        }
     }
 
     /// Keeps what the user writes down themselves, outside a conversation. It is
@@ -97,6 +119,7 @@ fn hear(
     sieve: &Sieve,
     is_on: bool,
     mut known: Vec<Memory>,
+    closeness: &BTreeMap<Uuid, f32>,
     conversation: Uuid,
     parent: Option<Uuid>,
     own_words: &str,
@@ -126,7 +149,7 @@ fn hear(
             }
         }
     }
-    let known = if is_on && parent.is_none() { introduce(&known) } else { None };
+    let known = if is_on && parent.is_none() { introduce(&known, closeness) } else { None };
     let notes: Vec<String> = [known, report(&reports)].into_iter().flatten().collect();
     let said = Some(start(own_words, LONGEST_LESSON)).filter(|said| is_on && !sieve.promising(said).is_empty());
     let told = changes.keep.iter().map(|new| new.id).collect();
@@ -158,7 +181,7 @@ mod tests {
     use crate::domain::memory::{Lexicon, tests::memory};
 
     fn hears(known: Vec<Memory>, said: &str) -> Heard {
-        hear(&Sieve::new(&[Lexicon::english()]), true, known, Uuid::nil(), None, said)
+        hear(&Sieve::new(&[Lexicon::english()]), true, known, &BTreeMap::new(), Uuid::nil(), None, said)
     }
 
     #[test]

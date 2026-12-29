@@ -42,6 +42,23 @@ async fn what_the_user_says_is_known_in_the_next_conversation() {
 }
 
 #[tokio::test]
+async fn when_there_is_too_much_to_tell_it_is_what_the_message_is_about() {
+    let app = TestApp::new().await;
+    app.model.takes_as_alike(&[&["bake", "nuts"]]);
+    let facts = (0..40).map(|number| format!("This is one more fact, and its number is {number}"));
+    for text in ["I cannot eat nuts".to_owned()].into_iter().chain(facts) {
+        assert_eq!(app.send("POST", "/v1/memories", json!({ "text": text, "kind": "other" })).await.0, 201);
+    }
+    for (round, knows) in [(0, false), (1, true)] {
+        app.exchange(&app.conversation("ask").await, "What can I bake today?").await;
+        let turn = &app.model.turns()[round];
+        assert!(turn.contains("its number is 39") && turn.contains("I cannot eat nuts") == knows, "{turn}");
+        // They are read once there is time for it.
+        app.let_it_think().await;
+    }
+}
+
+#[tokio::test]
 async fn a_model_cannot_make_anything_up() {
     let app = TestApp::new().await;
     app.model.will_think([

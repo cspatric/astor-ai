@@ -176,7 +176,8 @@ impl Parts {
 
     pub fn app(&self, closing: CancellationToken) -> App {
         let (memories, settings) = (self.store.clone(), self.store.clone());
-        let memory = Arc::new(MemoryEngine { memories, settings, sieve: self.sieve.clone() });
+        let embedder = self.recall.embedder.clone();
+        let memory = Arc::new(MemoryEngine { memories, settings, sieve: self.sieve.clone(), embedder });
         App {
             service: ConversationService::new(&self.store, self.gateway.clone(), self.runner.clone(), memory.clone()),
             memory,
