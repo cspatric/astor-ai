@@ -74,6 +74,8 @@ impl Reply {
 
 /// The model that judges what is said, served by the same program.
 pub const JUDGE: &str = "judge:latest";
+/// The one that turns texts into vectors.
+pub const EMBEDDER: &str = "embedder:latest";
 
 /// A model that sees, for the tests that want one next to the other.
 pub const EYES: &str = "eyes:latest";
@@ -222,8 +224,8 @@ pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Route
 
 async fn running(State(model): Shared) -> Json<Value> {
     let mut loaded = model.loaded.lock().unwrap().clone();
-    // It is there as well, and is nobody's business.
-    loaded.push(JUDGE.to_owned());
+    // They are there as well, and are nobody's business.
+    loaded.extend([JUDGE, EMBEDDER].map(str::to_owned));
     let loaded: Vec<Value> = loaded.iter().map(|name| json!({ "name": name })).collect();
     Json(json!({ "models": loaded }))
 }

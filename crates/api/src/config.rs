@@ -19,6 +19,9 @@ pub struct Config {
     /// The model of Ollama that judges what is said. Without it, the guardrails
     /// only look after what the agent does.
     pub guard_model: String,
+    /// The model of Ollama that turns texts into vectors, to compare what they
+    /// mean.
+    pub embedding_model: String,
     pub runner_url: Address,
     pub runner_token: Secret,
     /// Without it, Astor neither listens nor speaks.
@@ -135,6 +138,7 @@ impl Config {
                 anthropic,
                 openai,
                 guard_model: get("GUARD_MODEL").unwrap_or_else(|| "qwen3guard-gen:0.6b".to_owned()),
+                embedding_model: get("EMBEDDING_MODEL").unwrap_or_else(|| "qwen3-embedding:0.6b".to_owned()),
                 runner_url,
                 runner_token,
                 speech_url,
@@ -176,7 +180,7 @@ mod tests {
         assert_eq!(config.runner_url, Address::Http("http://127.0.0.1:8790".to_owned()));
         assert_eq!(config.allowed_hosts.len(), 3);
         assert_eq!((config.anthropic, config.openai), (None, None));
-        assert_eq!(config.guard_model, "qwen3guard-gen:0.6b");
+        assert_eq!((&*config.guard_model, &*config.embedding_model), ("qwen3guard-gen:0.6b", "qwen3-embedding:0.6b"));
     }
 
     #[test]

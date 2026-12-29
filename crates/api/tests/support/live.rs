@@ -23,7 +23,7 @@ pub struct Talk {
 impl Talk {
     pub async fn new() -> Self {
         let url = std::env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-        let ollama = Ollama::new(Endpoint::new(&url.parse().unwrap()).unwrap(), None, None, String::new());
+        let ollama = Ollama::new(Endpoint::new(&url.parse().unwrap()).unwrap(), None, None, Vec::new());
         let model = match std::env::var("MODEL") {
             Ok(name) => ollama.find(&name).await.unwrap(),
             Err(_) => ollama.installed().await.unwrap().remove(0),

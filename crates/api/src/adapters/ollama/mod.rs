@@ -58,9 +58,9 @@ pub struct Ollama {
     voice: Option<Seat>,
     /// Takes the whole card, and most of the memory, while it paints.
     easel: Option<Easel>,
-    /// Served by the same program, but it is not one of the models: it takes no
-    /// room on the graphics card, and nobody but the guardrails uses it.
-    judge: String,
+    /// Served by the same program, but they are not among the models: they take no
+    /// room on the graphics card, and nobody can talk to them.
+    helpers: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -125,8 +125,8 @@ struct Running {
 }
 
 impl Ollama {
-    pub fn new(endpoint: Endpoint, voice: Option<Seat>, easel: Option<Easel>, judge: String) -> Self {
-        Self { endpoint, known: Mutex::default(), voice, easel, judge }
+    pub fn new(endpoint: Endpoint, voice: Option<Seat>, easel: Option<Easel>, helpers: Vec<String>) -> Self {
+        Self { endpoint, known: Mutex::default(), voice, easel, helpers }
     }
 
     /// Installed models whose tool-call format this project speaks.
@@ -323,7 +323,7 @@ impl Models for Ollama {
 
     async fn loaded(&self) -> Result<Vec<LoadedModel>, ModelError> {
         let mut running: Running = self.ask(self.endpoint.get("/api/ps")).await?;
-        running.models.retain(|model| !is_called(&model.name, &self.judge));
+        running.models.retain(|model| !self.helpers.iter().any(|helper| is_called(&model.name, helper)));
         Ok(running.models)
     }
 

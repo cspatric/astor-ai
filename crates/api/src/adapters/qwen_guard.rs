@@ -1,8 +1,7 @@
 //! `Qwen3Guard`, a small model that classifies what is said in a conversation.
 //!
-//! It runs on the processor, so that the graphics card stays with the model that
-//! answers. Its verdict is a single word, and this reads how likely that word
-//! was, which tells a clear case from a doubtful one.
+//! Its verdict is a single word, and this reads how likely that word was, which
+//! tells a clear case from a doubtful one.
 
 use std::{borrow::Cow, time::Duration};
 
@@ -11,13 +10,11 @@ use astor_core::{
     ports::{Judge, ModelError},
 };
 use async_trait::async_trait;
-use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::Endpoint;
+use super::{Endpoint, helper::Helper};
 
-const NAME: &str = "The classifier";
 /// Room for the instructions and for what it judges.
 const CONTEXT: u32 = 4096;
 /// Of a question that is only there to understand its answer, in bytes.
@@ -31,10 +28,7 @@ const WHOLE: u32 = 24;
 /// Less than this against something, and it does not matter what it is.
 const NOTHING: f32 = 0.5;
 
-pub struct QwenGuard {
-    endpoint: Endpoint,
-    model: String,
-}
+pub struct QwenGuard(Helper);
 
 #[derive(Deserialize)]
 struct Reply {
@@ -57,12 +51,12 @@ struct Candidate {
 
 impl QwenGuard {
     pub const fn new(endpoint: Endpoint, model: String) -> Self {
-        Self { endpoint, model }
+        Self(Helper::new("The classifier", endpoint, model))
     }
 
     async fn ask(&self, prompt: &str, length: u32, linger: Duration) -> Result<Reply, ModelError> {
         let body = json!({
-            "model": self.model,
+            "model": self.name(),
             "prompt": prompt,
             "raw": true,
             "stream": false,
@@ -71,25 +65,18 @@ impl QwenGuard {
             "top_logprobs": 8,
             "options": { "num_gpu": 0, "num_ctx": CONTEXT, "num_predict": length, "temperature": 0 },
         });
-        let failed = |error: reqwest::Error| match error.status() {
-            Some(StatusCode::NOT_FOUND) => ModelError::Missing(self.model.clone()),
-            Some(_) => ModelError::Upstream(error.to_string()),
-            None => ModelError::Unreachable(NAME.to_owned()),
-        };
-        let sent = self.endpoint.post("/api/generate").json(&body).send().await;
-        sent.and_then(reqwest::Response::error_for_status).map_err(failed)?.json().await.map_err(failed)
+        self.0.ask("/api/generate", &body).await
     }
 }
 
 #[async_trait]
 impl Judge for QwenGuard {
     fn name(&self) -> &str {
-        &self.model
+        self.0.model()
     }
 
     async fn is_installed(&self) -> bool {
-        let asked = self.endpoint.post("/api/show").json(&json!({ "model": self.model }));
-        asked.timeout(Duration::from_secs(5)).send().await.is_ok_and(|response| response.status().is_success())
+        self.0.is_installed().await
     }
 
     async fn judge(

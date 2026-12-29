@@ -1,6 +1,7 @@
 //! What the use cases need from the outside, in their own words. Each port is
 //! small, so that whoever implements or replaces one has little to promise.
 
+mod embedder;
 mod jobs;
 mod judge;
 mod model;
@@ -11,6 +12,7 @@ mod store;
 mod web;
 mod workspace;
 
+pub use embedder::*;
 pub use jobs::*;
 pub use judge::*;
 pub use model::*;

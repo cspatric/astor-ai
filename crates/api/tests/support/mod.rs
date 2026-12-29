@@ -15,7 +15,7 @@ use std::{
 };
 
 use astor_api::{
-    adapters::{Address, Browser, Easel, Endpoint, QwenGuard, Runner, Speech},
+    adapters::{Address, Browser, Easel, Endpoint, QwenEmbedding, QwenGuard, Runner, Speech},
     config::{Remote, Secret},
     http::{AllowedHosts, router},
     parts::{Outside, Parts, others},
@@ -64,6 +64,7 @@ impl Around {
             ollama: at(&self.ollama),
             others: others(self.anthropic.as_ref(), self.openai.as_ref()).unwrap(),
             judge: QwenGuard::new(at(&self.ollama), model::JUDGE.into()),
+            embedder: QwenEmbedding::new(at(&self.ollama), model::EMBEDDER.into()),
             runner: Runner::new(at(&self.runner), TOKEN.into()),
             speech: self.speech.as_ref().map(at).map(Speech::new),
             browser: self.browser.as_ref().map(at).map(Browser::new),

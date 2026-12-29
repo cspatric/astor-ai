@@ -14,6 +14,7 @@ pub mod diff;
 pub mod effort;
 pub mod file;
 pub mod guardrails;
+pub mod meaning;
 pub mod memory;
 pub mod message;
 pub mod model;

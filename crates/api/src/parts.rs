@@ -17,14 +17,17 @@ use astor_core::{
     jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::{PainterInLine, TurnQueue},
     memory::{Learner, MemoryEngine},
-    ports::{Jobs as _, Judge, Painter, Signals, StoreResult, Web},
+    ports::{Embedder as _, Jobs as _, Judge, Painter, Signals, StoreResult, Web},
     sighted::SightedModel,
 };
 use astor_store::{PostgresSignals, Store};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    adapters::{Anthropic, Browser, Easel, Endpoint, LonePainter, Ollama, OpenAi, QwenGuard, Runner, Seat, Speech},
+    adapters::{
+        Anthropic, Browser, Easel, Endpoint, LonePainter, Ollama, OpenAi, QwenEmbedding, QwenGuard, Runner, Seat,
+        Speech,
+    },
     config::{Config, Remote},
     http::App,
     lexicons,
@@ -54,6 +57,7 @@ pub struct Outside {
     pub ollama: Endpoint,
     pub others: Vec<Provider>,
     pub judge: QwenGuard,
+    pub embedder: QwenEmbedding,
     pub runner: Runner,
     pub speech: Option<Speech>,
     pub browser: Option<Browser>,
@@ -88,6 +92,7 @@ impl Parts {
         Self::join(Outside {
             store,
             judge: QwenGuard::new(ollama.clone(), config.guard_model.clone()),
+            embedder: QwenEmbedding::new(ollama.clone(), config.embedding_model.clone()),
             ollama,
             others: others(config.anthropic.as_ref(), config.openai.as_ref())?,
             runner: Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned()),
@@ -101,12 +106,14 @@ impl Parts {
     }
 
     pub async fn join(outside: Outside) -> anyhow::Result<Self> {
-        let Outside { store, ollama, others, judge, runner, speech, browser, easel, lexicons, rules } = outside;
+        let Outside { store, ollama, others, judge, embedder, runner, speech, browser, easel, lexicons, rules } =
+            outside;
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
         let store = Arc::new(store);
         let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
-        let ollama = Arc::new(Ollama::new(ollama, seat, easel.clone(), judge.name().to_owned()));
+        let helpers = [judge.name(), embedder.name()].map(str::to_owned).into();
+        let ollama = Arc::new(Ollama::new(ollama, seat, easel.clone(), helpers));
         // There is one graphics card, so one answer or one picture at a time.
         let line = Arc::new(TurnQueue::new(ollama.clone(), ollama.clone()));
         let painter = easel.map(|easel| {
