@@ -165,6 +165,19 @@ async fn nobody_waits_long_in_silence_while_it_thinks() {
 }
 
 #[tokio::test]
+async fn what_it_does_after_a_thought_is_not_questioned() {
+    let app = thinker().await;
+    *app.model.only_promises.lock().unwrap() = true;
+    let write = Reply::json_call("write_file", &json!({ "path": "haiku.md", "content": "An old silent pond" }));
+    let asked = Reply::thought("They want it in a file.").and(&write);
+    app.model.will_reply([asked, thought("It is there.", "Let me know what you think.")]);
+    let chat = app.conversation("auto").await;
+    assert_eq!(status(&app.exchange(&chat, "write a haiku").await), "completed");
+    assert_eq!(app.file("haiku.md").trim_end(), "An old silent pond");
+    assert_eq!(app.model.turns().len(), 2);
+}
+
+#[tokio::test]
 async fn stopped_while_it_thinks_it_has_said_nothing() {
     let app = thinker().await;
     app.model.will_reply([Reply::text(&"Let me think. ".repeat(80)).slow(), thought("Again.", "Hello!")]);

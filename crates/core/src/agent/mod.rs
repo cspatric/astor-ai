@@ -365,7 +365,7 @@ impl AgentRuntime {
     }
 
     /// Whether the model writes a file for a user who only expects an answer. The
-    /// remote ones know better.
+    /// remote ones know better, and so do those that have thought about it.
     async fn only_wanted_words(
         &self,
         work: &Work<'_>,
@@ -374,7 +374,7 @@ impl AgentRuntime {
         sorting: Request,
     ) -> bool {
         let is_whole = completion.stop_reason == StopReason::ToolUse && completion.defects.is_empty();
-        if !is_whole || scene.model.is_remote {
+        if !is_whole || scene.model.is_remote || scene.model.thinks {
             return false;
         }
         let Some(question) = unasked::question(&completion.blocks, &scene.thread, work.run.id) else { return false };
@@ -382,9 +382,10 @@ impl AgentRuntime {
     }
 
     /// Whether the last message only announces something, which is yet to be
-    /// done. The remote models keep their word, and charge for the question.
+    /// done. The remote models keep their word, and charge for the question. Those
+    /// that think do not tell one from the other without thinking.
     async fn only_promised(&self, work: &Work<'_>, scene: &Scene, budget: &Budget) -> bool {
-        if scene.model.is_remote {
+        if scene.model.is_remote || scene.model.thinks {
             return false;
         }
         let Some(question) = promise::question(&scene.thread) else { return false };
