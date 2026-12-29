@@ -48,6 +48,7 @@ use crate::{
         Request, Runs, SettingsStore, Signals, StoreError, StoreResult, Ticket, Urgency, Web, Workspace,
         WorkspaceError, Written,
     },
+    recall::Recall,
     recorder::Recorder,
     stop::{Reason, Stop},
 };
@@ -164,6 +165,7 @@ impl AgentRuntime {
                 workspace,
                 web: None,
                 studio: None,
+                recall: None,
             },
             model,
             models,
@@ -181,6 +183,13 @@ impl AgentRuntime {
     #[must_use]
     pub fn with_studio(mut self, studio: Option<Studio>) -> Self {
         self.executor.studio = studio;
+        self
+    }
+
+    /// Lets it search what was said in other conversations.
+    #[must_use]
+    pub fn with_recall(mut self, recall: Arc<Recall>) -> Self {
+        self.executor.recall = Some(recall);
         self
     }
 

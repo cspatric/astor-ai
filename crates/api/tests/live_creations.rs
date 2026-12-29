@@ -11,7 +11,7 @@ use astor_core::domain::{
     diagram,
     notes::system_prompt,
     prompt::{Block, plain_text},
-    tools::ToolRegistry,
+    tools::{Reach, ToolRegistry},
 };
 use live::{Talk, calls};
 
@@ -97,7 +97,8 @@ async fn writes_pages_to_a_file_without_searching_first() {
 #[ignore = "needs Ollama and a model"]
 async fn knows_which_pictures_are_painted() {
     let talk = Talk::new().await;
-    let tools = ToolRegistry::builtin().with_web().with_pictures().offered(Mode::Ask, true);
+    let everywhere = Reach { internet: true, conversations: true };
+    let tools = ToolRegistry::builtin().with_web().with_pictures().offered(Mode::Ask, everywhere);
     let mut wrong = Vec::new();
     for (said, function, told) in PICTURES {
         let mut request = talk.after(said, false);

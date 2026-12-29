@@ -226,9 +226,13 @@ mod tests {
 
     #[test]
     fn the_internet_and_the_painter_are_mentioned_only_to_who_can_use_them() {
-        use crate::domain::{conversation::Mode, tools::ToolRegistry};
-        let prompt =
-            |tools: ToolRegistry, web_access, custom| system_prompt(&tools.offered(Mode::Plan, web_access), custom);
+        use crate::domain::{
+            conversation::Mode,
+            tools::{Reach, ToolRegistry},
+        };
+        let prompt = |tools: ToolRegistry, internet, custom| {
+            system_prompt(&tools.offered(Mode::Plan, Reach { internet, conversations: true }), custom)
+        };
         let online = prompt(ToolRegistry::builtin().with_web(), true, " Use tabs.\n");
         assert!(online.contains("search before you answer") && online.contains("in the same message"), "{online}");
         assert!(
@@ -237,7 +241,8 @@ mod tests {
         let offline = prompt(ToolRegistry::builtin().with_web(), false, " ");
         assert_eq!(offline, format!("{INSTRUCTIONS}\n\n{LANGUAGE}"));
         assert_eq!(prompt(ToolRegistry::builtin(), true, ""), offline);
-        let paints = ToolRegistry::builtin().with_pictures().offered(Mode::Ask, false);
+        let paints =
+            ToolRegistry::builtin().with_pictures().offered(Mode::Ask, Reach { internet: false, conversations: true });
         assert_eq!(system_prompt(&paints, ""), format!("{INSTRUCTIONS}\n\n{PICTURES}\n\n{LANGUAGE}"));
         assert_eq!(
             prompt(ToolRegistry::builtin().with_pictures(), false, ""),

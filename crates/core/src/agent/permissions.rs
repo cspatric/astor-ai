@@ -201,7 +201,7 @@ fn is_allowed(call: &Call, commands: &[String]) -> bool {
 
 /// `file` is the one that an edit would change.
 fn rule(mode: Mode, access: Access, call: &Call, file: Option<&str>, allowed_commands: &[String]) -> Rule {
-    if matches!(access, Access::Read | Access::Web | Access::Show) {
+    if matches!(access, Access::Read | Access::Web | Access::Show | Access::Recall) {
         return Rule::Allow;
     }
     if mode == Mode::Plan {
@@ -243,6 +243,8 @@ mod tests {
             (Mode::Ask, Access::Web, Rule::Allow),
             (Mode::Plan, Access::Show, Rule::Allow),
             (Mode::Ask, Access::Show, Rule::Allow),
+            (Mode::Plan, Access::Recall, Rule::Allow),
+            (Mode::Ask, Access::Recall, Rule::Allow),
         ];
         for (mode, access, expected) in table {
             let call = call(json!({"command": "npm test"}));

@@ -112,6 +112,9 @@ pub struct Model {
     /// What it answers about the user, and what it was asked.
     opinions: Mutex<VecDeque<Value>>,
     questions: Mutex<Vec<String>>,
+    /// Words that mean the same to the one that turns texts into vectors. Without
+    /// any, it is not installed.
+    synonyms: Mutex<Vec<&'static [&'static str]>>,
     /// Words that the judge finds harmful, and what it calls them.
     harms: Mutex<Vec<(&'static str, &'static str)>>,
     /// The last thing said in each talk that was judged.
@@ -126,6 +129,11 @@ impl Model {
     /// What it will answer when asked about what the user said.
     pub fn will_think(&self, opinions: impl IntoIterator<Item = Value>) {
         self.opinions.lock().unwrap().extend(opinions);
+    }
+
+    /// Two texts will mean something alike if they have any of the same group.
+    pub fn takes_as_alike(&self, synonyms: &[&'static [&'static str]]) {
+        self.synonyms.lock().unwrap().extend(synonyms);
     }
 
     /// The judge will object to whatever has this word in it.
@@ -213,6 +221,7 @@ pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Route
     });
     Router::new()
         .route("/api/generate", post(generate))
+        .route("/api/embed", post(embed))
         .route("/api/tags", get(async || Json(tags)))
         .route(
             "/api/show",
@@ -250,6 +259,23 @@ fn judge(model: &Model, body: &Value) -> Value {
         "response": response, "done": true,
         "logprobs": [token("Safety"), token(":"), token(&format!(" {verdict}"))]
     })
+}
+
+async fn embed(State(model): Shared, Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
+    let synonyms = model.synonyms.lock().unwrap().clone();
+    if synonyms.is_empty() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    assert_eq!((&body["model"], &body["options"]["num_gpu"]), (&json!(EMBEDDER), &json!(0)));
+    let vector = |text: &Value| {
+        let text = text.as_str().unwrap().to_lowercase();
+        let has = synonyms.iter().map(|words| f32::from(u8::from(words.iter().any(|word| text.contains(word)))));
+        // Something of its own, so that no text is about nothing.
+        let vector: Vec<f32> = has.chain([0.2]).collect();
+        let length = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+        vector.iter().map(|x| x / length).collect::<Vec<_>>()
+    };
+    Ok(Json(json!({ "embeddings": body["input"].as_array().unwrap().iter().map(vector).collect::<Vec<_>>() })))
 }
 
 async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {

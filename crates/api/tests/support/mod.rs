@@ -183,8 +183,11 @@ impl TestApp {
     /// Has it think now about what was left for a quiet moment.
     pub async fn let_it_think(&self) {
         eventually(async || {
-            self.database.run("update jobs set available_at = now() where kind = 'learn' and status = 'ready'").await;
-            (self.database.count("select count(*) from jobs where kind = 'learn'").await == 0).then_some(())
+            let waiting = "kind in ('learn', 'index')";
+            self.database
+                .run(&format!("update jobs set available_at = now() where {waiting} and status = 'ready'"))
+                .await;
+            (self.database.count(&format!("select count(*) from jobs where {waiting}")).await == 0).then_some(())
         })
         .await;
     }

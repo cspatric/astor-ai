@@ -9,6 +9,7 @@ use crate::domain::{
     conversation::{Effort, Mode},
     guardrails::GuardrailSettings,
     model::Model,
+    tools::Reach,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +103,11 @@ impl Settings {
         self.voices.values().filter(|voice| !voice.is_empty()).cloned().collect()
     }
 
+    /// Where a model may look. What was said to the ones on this computer stays there.
+    pub fn reach(&self, model: &Model) -> Reach {
+        Reach { internet: self.web_access, conversations: self.recall_conversations && !model.is_remote }
+    }
+
     /// The model with the window that the user chose for it.
     pub fn apply_to(&self, model: Model) -> Model {
         let chosen = self.context_windows.get(&model.id).copied();
@@ -148,6 +154,19 @@ mod tests {
         assert_eq!(code(|s| s.release_after = 0).as_deref(), Some("release_out_of_range"));
         let tiny = |s: &mut Settings| s.context_windows = [("m".to_owned(), 10)].into();
         assert_eq!(code(tiny).as_deref(), Some("context_too_small"));
+    }
+
+    #[test]
+    fn what_was_said_here_is_not_for_a_model_elsewhere() {
+        let near = Model::named("near");
+        let far = Model { is_remote: true, ..Model::named("far") };
+        let on = Settings::default();
+        let off = Settings { recall_conversations: false, ..Settings::default() };
+        let reaches = [(&on, &near), (&on, &far), (&off, &near)].map(|(settings, model)| settings.reach(model));
+        assert_eq!(
+            reaches.map(|reach| (reach.internet, reach.conversations)),
+            [(true, true), (true, false), (true, false)]
+        );
     }
 
     #[test]

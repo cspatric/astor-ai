@@ -9,7 +9,7 @@ use astor_core::{
         model::Model,
         notes::{Notes, describe_day, system_prompt, voice},
         prompt::{Block, Message, Role},
-        tools::ToolRegistry,
+        tools::{Reach, ToolRegistry},
     },
     ports::{LanguageModel as _, Models as _, Request},
 };
@@ -33,7 +33,8 @@ impl Talk {
 
     /// What the agent would ask, after a first message like this one.
     pub fn after(&self, said: &str, spoken: bool) -> Request {
-        let tools = ToolRegistry::builtin().with_web().offered(Mode::Ask, true);
+        let tools =
+            ToolRegistry::builtin().with_web().offered(Mode::Ask, Reach { internet: true, conversations: true });
         let today = jiff::ZonedDateTime::now().date().to_string();
         let notes = Notes { workspace: Some(describe_day(&today)), voice: voice(&[], spoken), ..Notes::default() };
         let blocks = notes.write().into_iter().chain([said.to_owned()]).map(Block::text).collect();

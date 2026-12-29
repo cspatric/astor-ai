@@ -16,16 +16,18 @@ use crate::{
     domain::{
         budget::Budget,
         change::NewChange,
-        conversation::Conversation,
+        conversation::{Conversation, ConversationSummary},
         diagram, diff,
         guardrails::{Category, Warning},
-        message::{Block, Call, ChangeSummary, DeadEnd, Defect, Message, ResultDetails},
+        message::{Block, Call, ChangeSummary, DeadEnd, Defect, Mention, Message, ResultDetails},
         output,
         progress::Progress,
+        recall::describe,
         run::{Phase, RunEvent},
         tools::{self, Access, ToolRegistry},
     },
     ports::{Attempted, Calls, Changes, Conversations, StoreResult, Web, Workspace},
+    recall::Recall,
     stop::Reason,
 };
 
@@ -43,6 +45,7 @@ pub struct ToolExecutor {
     pub web: Option<Arc<dyn Web>>,
     /// Nor those that paint, without this.
     pub studio: Option<Studio>,
+    pub recall: Option<Arc<Recall>>,
 }
 
 struct Executed {
@@ -147,8 +150,8 @@ impl ToolExecutor {
                 Some("the call was cut off before it ended, so nothing was drawn. Draw a smaller one.".to_owned())
             }
             _ => {
-                let (mode, web_access) = (scene.conversation.mode, scene.settings.web_access);
-                self.tools.validate(mode, web_access, &call.name, &call.input).err()
+                let reach = scene.settings.reach(&scene.model);
+                self.tools.validate(scene.conversation.mode, reach, &call.name, &call.input).err()
             }
         };
         if let Some(mistake) = mistake {
@@ -179,16 +182,23 @@ impl ToolExecutor {
         self.calls.start(work.ticket, &call.id).await?;
         work.phase(Phase::RunningTool);
         work.emit(RunEvent::ToolStart { tool_use_id: call.id.clone() });
-        let (outcome, mut details) = match (call.name.as_str(), &self.web, &self.studio) {
-            (tool::RUN_COMMAND, ..) => self.run_command(work, call, request, budget).await?,
-            (tool::DRAW_DIAGRAM, ..) => (show_diagram(call), ResultDetails::default()),
-            (tool::CREATE_IMAGE | tool::EDIT_IMAGE, _, Some(studio)) => {
+        let (outcome, mut details) = match call.name.as_str() {
+            tool::RUN_COMMAND => self.run_command(work, call, request, budget).await?,
+            tool::DRAW_DIAGRAM => (show_diagram(call), ResultDetails::default()),
+            tool::CREATE_IMAGE | tool::EDIT_IMAGE if let Some(studio) = &self.studio => {
                 match studio.paint(work, &*self.workspace, call, request).await? {
                     Some(outcome) => (outcome, ResultDetails::default()),
                     None => return Ok(None),
                 }
             }
-            (tool::WEB_SEARCH | tool::WEB_FETCH, Some(web), _) => {
+            tool::SEARCH_CONVERSATIONS if let Some(recall) = &self.recall => {
+                let searching = search_conversations(recall, call, conversation, budget.tool_output_bytes());
+                match work.stop.token().run_until_cancelled(searching).await {
+                    Some(found) => found?,
+                    None => return Ok(None),
+                }
+            }
+            tool::WEB_SEARCH | tool::WEB_FETCH if let Some(web) = &self.web => {
                 let appetite =
                     internet::Appetite { effort: conversation.effort, max_bytes: budget.tool_output_bytes() };
                 match internet::look_up(web.as_ref(), call, thread, appetite, work.stop.token()).await {
@@ -252,6 +262,26 @@ impl ToolExecutor {
         let details = ResultDetails { exit_code: ending.code, timed_out: ending.timed_out, ..ResultDetails::default() };
         Ok((ToolOutcome { content, is_error: ending.code != Some(0), change: None }, details))
     }
+}
+
+/// `reader` is the conversation that wants to know.
+async fn search_conversations(
+    recall: &Recall,
+    call: &Call,
+    reader: &Conversation,
+    max: usize,
+) -> StoreResult<(ToolOutcome, ResultDetails)> {
+    let query = call.input.get("query").and_then(Value::as_str).unwrap_or_default();
+    let found = recall.find(query, reader).await?;
+    let content = describe(&found, max, &jiff::ZonedDateTime::now());
+    let mut conversations: Vec<Mention> = Vec::new();
+    for ConversationSummary { id, title, .. } in found.into_iter().map(|found| found.conversation) {
+        if conversations.iter().all(|known| known.id != id) {
+            conversations.push(Mention { id, title });
+        }
+    }
+    let details = ResultDetails { conversations, ..ResultDetails::default() };
+    Ok((ToolOutcome { content, is_error: false, change: None }, details))
 }
 
 /// The page draws it from the call, so there is nothing to do but to say so.

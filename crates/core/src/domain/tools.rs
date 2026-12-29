@@ -22,6 +22,15 @@ pub enum Access {
     Web,
     /// Puts something before the user, and touches nothing else.
     Show,
+    /// Finds what was said in other conversations.
+    Recall,
+}
+
+/// Where the agent may look, besides the folder that it works in.
+#[derive(Debug, Clone, Copy)]
+pub struct Reach {
+    pub internet: bool,
+    pub conversations: bool,
 }
 
 /// Every tool there is. What is not here does not exist for the agent, whatever
@@ -54,11 +63,11 @@ impl ToolRegistry {
         self.0.iter().map(|(tool, access)| (tool, *access))
     }
 
-    /// `web_access` is what the user decided about the internet.
-    pub fn offered(&self, mode: Mode, web_access: bool) -> Arc<[Tool]> {
+    pub fn offered(&self, mode: Mode, reach: Reach) -> Arc<[Tool]> {
         let is_offered = |access| match access {
             Access::Read | Access::Show => true,
-            Access::Web => web_access,
+            Access::Web => reach.internet,
+            Access::Recall => reach.conversations,
             Access::Edit | Access::Execute => mode != Mode::Plan,
         };
         self.iter().filter(|(_, access)| is_offered(*access)).map(|(tool, _)| tool.clone()).collect()
@@ -70,8 +79,8 @@ impl ToolRegistry {
     }
 
     /// Explains what is wrong with a call in words the model can act on.
-    pub fn validate(&self, mode: Mode, web_access: bool, name: &str, input: &Value) -> Result<(), String> {
-        let tools = self.offered(mode, web_access);
+    pub fn validate(&self, mode: Mode, reach: Reach, name: &str, input: &Value) -> Result<(), String> {
+        let tools = self.offered(mode, reach);
         let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
             let names: Vec<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
             return Err(format!("The function {name} is not available. Available functions: {}.", names.join(", ")));
@@ -178,7 +187,7 @@ fn web() -> [(Tool, Access); 2] {
     ]
 }
 
-fn builtin() -> [(Tool, Access); 9] {
+fn builtin() -> [(Tool, Access); 10] {
     let time_limit =
         format!("Time limit in seconds: {DEFAULT_COMMAND_SECONDS} by default, {LONGEST_COMMAND_SECONDS} at most.");
     [
@@ -267,12 +276,21 @@ fn builtin() -> [(Tool, Access); 9] {
             json!({"mermaid": {"type": "string", "description": "The diagram in Mermaid, with each text in double quotes. No colors or styles: the app chooses them."}}),
             json!(["mermaid"]),
         ),
+        tool(
+            Access::Recall,
+            tool::SEARCH_CONVERSATIONS,
+            "Find what the user and you said in other conversations. For when the user speaks of something from before that is not in this one, such as \"what did we decide about the logo?\". Not for files, and not for facts about the world.",
+            json!({"query": {"type": "string", "description": "What to look for, as a question or in a few words, in the language of the user."}}),
+            json!(["query"]),
+        ),
     ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const EVERYWHERE: Reach = Reach { internet: true, conversations: true };
 
     #[test]
     fn commands_do_not_run_for_ever() {
@@ -286,30 +304,38 @@ mod tests {
     fn plan_mode_offers_no_way_to_write() {
         let tools = ToolRegistry::builtin().with_web();
         let writes = |tool: &Tool| matches!(tools.access(&tool.name), Some(Access::Edit | Access::Execute));
-        assert!(!tools.offered(Mode::Plan, true).iter().any(writes));
-        assert_eq!((tools.offered(Mode::Plan, true).len(), tools.offered(Mode::Ask, true).len()), (7, 11));
+        assert!(!tools.offered(Mode::Plan, EVERYWHERE).iter().any(writes));
+        assert_eq!((tools.offered(Mode::Plan, EVERYWHERE).len(), tools.offered(Mode::Ask, EVERYWHERE).len()), (8, 12));
         assert_eq!(tools.access("fly"), None);
     }
 
     #[test]
     fn the_internet_is_there_only_with_a_browser_and_if_the_user_wants_it() {
-        let has_web = |tools: &ToolRegistry, web_access| {
-            tools.offered(Mode::Ask, web_access).iter().any(|tool| tool.name == "web_search")
-        };
+        let offline = Reach { internet: false, ..EVERYWHERE };
+        let has_web =
+            |tools: &ToolRegistry, reach| tools.offered(Mode::Ask, reach).iter().any(|tool| tool.name == "web_search");
         let tools = ToolRegistry::builtin().with_web();
-        assert!(has_web(&tools, true) && !has_web(&tools, false) && !has_web(&ToolRegistry::builtin(), true));
+        assert!(has_web(&tools, EVERYWHERE) && !has_web(&tools, offline));
+        assert!(!has_web(&ToolRegistry::builtin(), EVERYWHERE));
         let search = json!({"query": "doom"});
-        assert!(tools.validate(Mode::Plan, true, "web_search", &search).is_ok());
-        assert!(tools.validate(Mode::Auto, false, "web_search", &search).unwrap_err().contains("not available"));
+        assert!(tools.validate(Mode::Plan, EVERYWHERE, "web_search", &search).is_ok());
+        assert!(tools.validate(Mode::Auto, offline, "web_search", &search).unwrap_err().contains("not available"));
+        // One has nothing to do with the other.
+        assert!(tools.validate(Mode::Plan, offline, "search_conversations", &search).is_ok());
+        let alone = Reach { conversations: false, ..EVERYWHERE };
+        assert!(has_web(&tools, alone) && tools.validate(Mode::Plan, alone, "search_conversations", &search).is_err());
     }
 
     #[test]
     fn a_picture_says_all_that_there_is_to_say_before_it_is_painted() {
         let tools = ToolRegistry::builtin().with_pictures();
-        assert_eq!(tools.offered(Mode::Plan, true).len(), ToolRegistry::builtin().offered(Mode::Plan, true).len());
+        assert_eq!(
+            tools.offered(Mode::Plan, EVERYWHERE).len(),
+            ToolRegistry::builtin().offered(Mode::Plan, EVERYWHERE).len()
+        );
         let asked =
             json!({"path": "a.png", "prompt": "A cat", "shape": "wide", "caption": "Um gato", "last_step": true});
-        let check = |input: &Value| tools.validate(Mode::Ask, true, "create_image", input);
+        let check = |input: &Value| tools.validate(Mode::Ask, EVERYWHERE, "create_image", input);
         assert_eq!(check(&asked), Ok(()));
         let mut unclear = asked.clone();
         unclear["shape"] = json!("landscape");
@@ -321,11 +347,12 @@ mod tests {
     #[test]
     fn validation_explains_the_problem() {
         let tools = ToolRegistry::builtin();
-        let error = |name: &str, input: Value| tools.validate(Mode::Ask, true, name, &input).unwrap_err();
+        let error = |name: &str, input: Value| tools.validate(Mode::Ask, EVERYWHERE, name, &input).unwrap_err();
         assert!(error("write_file", json!({"path": "a"})).contains("content is missing"));
         assert!(error("read_file", json!({"path": "a", "offset": "x"})).contains("offset must be a valid integer"));
         assert!(error("fly", json!({})).contains("Available functions: read_file"));
-        assert!(tools.validate(Mode::Ask, true, "write_file", &json!({"path": "a", "content": ""})).is_ok());
-        assert!(tools.validate(Mode::Plan, true, "write_file", &json!({"path": "a", "content": ""})).is_err());
+        let empty = json!({"path": "a", "content": ""});
+        assert!(tools.validate(Mode::Ask, EVERYWHERE, "write_file", &empty).is_ok());
+        assert!(tools.validate(Mode::Plan, EVERYWHERE, "write_file", &empty).is_err());
     }
 }

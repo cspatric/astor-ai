@@ -71,7 +71,7 @@ impl ContextManager {
     pub(super) fn request(&self, scene: &Scene, compaction: Option<&Compaction>, budget: &Budget) -> Request {
         let tools = match scene.functions {
             Functions::Hidden => Arc::default(),
-            _ => self.tools.offered(scene.conversation.mode, scene.settings.web_access),
+            _ => self.tools.offered(scene.conversation.mode, scene.settings.reach(&scene.model)),
         };
         let system = system_prompt(&tools, &scene.settings.custom_instructions);
         let mut messages = prompt(&scene.thread, compaction, &scene.model.id);

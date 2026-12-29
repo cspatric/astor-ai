@@ -113,6 +113,9 @@ pub struct ResultDetails {
     /// The pages that it found or read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<Source>,
+    /// The conversations where it found something.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conversations: Vec<Mention>,
     /// Why nothing came of it, when trying again would not change that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dead_end: Option<DeadEnd>,
@@ -137,6 +140,13 @@ pub enum DeadEnd {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub url: String,
+    pub title: String,
+}
+
+/// Another conversation, for the page to lead there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mention {
+    pub id: Uuid,
     pub title: String,
 }
 
