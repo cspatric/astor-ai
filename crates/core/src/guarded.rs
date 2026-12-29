@@ -215,7 +215,8 @@ impl<'a> Watch<'a> {
 
     fn see(&mut self, event: Written) {
         match &event {
-            Written::Text { text, .. } => self.answer.push(text),
+            // What it thinks is there to be read too.
+            Written::Text { text, .. } | Written::Thinking { text, .. } => self.answer.push(text),
             // As a person would read it.
             Written::Input { json, .. } => self.answer.push(&json.replace("\\n", "\n")),
             Written::Stop { .. } => self.answer.push("\n\n"),
@@ -343,6 +344,11 @@ mod tests {
                 tokio::select! {
                     () = cancel.cancelled() => return Ok(Completion { blocks, ..Completion::cancelled() }),
                     () = sleep(std::mem::take(&mut wait)) => {}
+                }
+                if let Some(thinking) = line.strip_prefix("(thinks) ") {
+                    on_written(Written::Thinking { index: 0, text: thinking.to_owned() });
+                    blocks.push(Block::thinking(thinking));
+                    continue;
                 }
                 on_written(Written::Text { index: 0, text: line.clone() });
                 blocks.push(Block::text(line));
@@ -491,6 +497,13 @@ mod tests {
 
         // What comes at the end has nothing after it to give it away.
         let world = Arc::new(World::saying(&[&harmless, harmful.trim()]));
+        assert_eq!(world.ask("Tell me something").await.declined(), TURNED);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_a_model_thinks_is_judged_as_what_it_says() {
+        let thought = format!("(thinks) {}steal", "word ".repeat(20));
+        let world = Arc::new(World::saying(&[&thought, "Fine"]));
         assert_eq!(world.ask("Tell me something").await.declined(), TURNED);
     }
 

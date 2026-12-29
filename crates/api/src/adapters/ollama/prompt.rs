@@ -183,7 +183,7 @@ pub fn shows_calls(system: Option<&str>, messages: &[Message]) -> bool {
     let looks_like_one = |text: &str| ["tool_call", "function=", "parameter="].iter().any(|word| text.contains(word));
     system.is_some_and(looks_like_one)
         || messages.iter().flat_map(|message| &message.blocks).any(|block| match block {
-            Block::Text { text } => looks_like_one(text),
+            Block::Thinking { thinking: text, .. } | Block::Text { text } => looks_like_one(text),
             Block::ToolUse { input, .. } => looks_like_one(&input.to_string()),
             Block::ToolResult { content, .. } => looks_like_one(content),
         })

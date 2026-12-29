@@ -15,7 +15,7 @@ use crate::{
         prompt::{self, plain_text},
         run::{Phase, RunEvent},
         settings::Settings,
-        thread::{NO_SUMMARY, SUMMARIZE, can_start_tail, cut_point, prompt},
+        thread::{NO_SUMMARY, SUMMARIZE, can_start_tail, cut_point, lengths, prompt},
         tools::ToolRegistry,
     },
     ports::{Conversations, LanguageModel, ModelError, Purpose, Request},
@@ -89,10 +89,7 @@ impl ContextManager {
         let covered = previous.and_then(|c| thread.iter().position(|m| m.id == c.upto)).map_or(0, |at| at + 1);
         let open = &thread[covered..];
         let cut = if let Some(keep) = keep {
-            let size = |message| {
-                prompt(std::slice::from_ref(message), None, &full.model).iter().map(prompt::Message::length).sum()
-            };
-            let sizes: Vec<u32> = open.iter().map(|message| budget.tokens(size(message))).collect();
+            let sizes: Vec<u32> = lengths(open, &full.model).into_iter().map(|length| budget.tokens(length)).collect();
             let can_start: Vec<bool> = (0..open.len()).map(|at| can_start_tail(open, at)).collect();
             cut_point(&sizes, &can_start, keep)
         } else {

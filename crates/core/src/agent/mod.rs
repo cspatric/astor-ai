@@ -280,6 +280,7 @@ impl AgentRuntime {
             prompt::Block::ToolUse { id, name, input } => {
                 Block::ToolUse { defect: written.defects.get(&id).copied(), id, name, input }
             }
+            prompt::Block::Thinking { thinking, duration_ms } => Block::Thinking { thinking, duration_ms },
             prompt::Block::Text { text } => Block::Text { text },
             prompt::Block::ToolResult { .. } => unreachable!("only the agent answers calls"),
         });
@@ -459,6 +460,9 @@ impl From<Written> for RunEvent {
         match written {
             Written::Phase(phase) => Self::Status { phase },
             Written::Start { index, block } => Self::ContentBlockStart { index, content_block: block },
+            Written::Thinking { index, text } => {
+                Self::ContentBlockDelta { index, delta: Delta::ThinkingDelta { thinking: text } }
+            }
             Written::Text { index, text } => Self::ContentBlockDelta { index, delta: Delta::TextDelta { text } },
             Written::Input { index, json } => {
                 Self::ContentBlockDelta { index, delta: Delta::InputJsonDelta { partial_json: json } }

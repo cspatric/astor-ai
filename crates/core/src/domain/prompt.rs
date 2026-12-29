@@ -15,6 +15,12 @@ words! {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Block {
+    /// What the model thought before the rest, when it can be read.
+    Thinking {
+        thinking: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u32>,
+    },
     Text {
         text: String,
     },
@@ -35,6 +41,10 @@ impl Block {
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text { text: text.into() }
     }
+
+    pub fn thinking(thinking: impl Into<String>) -> Self {
+        Self::Thinking { thinking: thinking.into(), duration_ms: None }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +54,9 @@ pub struct Message {
     /// The model's own output, exactly as it came and in the form of its provider.
     /// Replaying it keeps the prompt a strict extension of the previous one, so
     /// the server reuses its cache. Only for the model that wrote it.
+    ///
+    /// It may have thinking that is no longer among the blocks, and that who
+    /// renders the prompt has to leave out.
     pub raw: Option<String>,
 }
 
@@ -53,6 +66,7 @@ impl Message {
         self.blocks
             .iter()
             .map(|block| match block {
+                Block::Thinking { thinking, .. } => thinking.len(),
                 Block::Text { text } => text.len(),
                 Block::ToolUse { input, .. } => input.to_string().len() + 80,
                 Block::ToolResult { content, .. } => content.len() + 40,
@@ -129,7 +143,7 @@ pub struct Refusal {
     pub stage: Option<Stage>,
 }
 
-/// The text among these blocks, without the calls.
+/// The text among these blocks, without the thinking and the calls.
 pub fn plain_text(blocks: &[Block]) -> String {
     let texts: Vec<&str> = blocks
         .iter()

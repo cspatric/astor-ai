@@ -204,10 +204,14 @@ fn params(request: &Request, known: &Known) -> MessageCreateParams {
 fn written_as(message: &Message) -> Value {
     let own = message.raw.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok()).filter(Value::is_array);
     let content = own.unwrap_or_else(|| {
-        // The API refuses blocks of text with nothing in them.
-        let is_blank = |block: &&Block| matches!(block, Block::Text { text } if text.trim().is_empty());
-        let said = message.blocks.iter().filter(|block| !is_blank(block));
-        said.map(accepted).collect()
+        // The API refuses blocks of text with nothing in them, and thinking that it
+        // has not signed.
+        let is_welcome = |block: &&Block| match block {
+            Block::Thinking { .. } => false,
+            Block::Text { text } => !text.trim().is_empty(),
+            _ => true,
+        };
+        message.blocks.iter().filter(is_welcome).map(accepted).collect()
     });
     json!({ "role": message.role, "content": content })
 }

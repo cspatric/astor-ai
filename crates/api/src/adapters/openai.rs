@@ -240,6 +240,8 @@ fn translate(message: &Message) -> Vec<Value> {
     let (mut texts, mut calls, mut out) = (Vec::new(), Vec::new(), Vec::new());
     for block in &message.blocks {
         match block {
+            // There is no place for it here.
+            Block::Thinking { .. } => {}
             Block::Text { text } => texts.push(text.as_str()),
             Block::ToolUse { id, name, input } => {
                 let function = json!({ "name": name, "arguments": input.to_string() });

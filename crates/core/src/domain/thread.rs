@@ -46,11 +46,34 @@ pub fn prompt(thread: &[Message], compaction: Option<&Compaction>, model: &str) 
         )));
         rest = &thread[at + 1..];
     }
-    out.extend(rest.iter().enumerate().map(|(at, message)| {
-        if is_better_unread(rest, at) { without_words(message) } else { convert(message, model) }
-    }));
+    out.extend(read(rest, model).flatten());
     close_open_calls(&mut out);
     out
+}
+
+/// How much of the context each message takes, in characters.
+pub fn lengths(thread: &[Message], model: &str) -> Vec<usize> {
+    read(thread, model).map(|message| message.map_or(0, |message| message.length())).collect()
+}
+
+/// Each message as the model reads it, if there is anything in it to read.
+fn read(thread: &[Message], model: &str) -> impl Iterator<Item = Option<prompt::Message>> {
+    let last = thread.iter().rposition(Message::is_request);
+    thread.iter().enumerate().map(move |(at, message)| {
+        if is_better_unread(thread, at) {
+            return Some(without_words(message));
+        }
+        // What the model thought is of use while it works on the same request, and
+        // only takes up room after that.
+        let is_at_it = last.is_none_or(|last| at > last);
+        (!has_only_thoughts(message)).then(|| convert(message, model, is_at_it))
+    })
+}
+
+/// It was stopped before it said a word.
+fn has_only_thoughts(message: &Message) -> bool {
+    let is_thought = |block: &message::Block| matches!(block, message::Block::Thinking { .. });
+    !message.content.is_empty() && message.content.iter().all(is_thought)
 }
 
 fn is_about_self_harm(refusal: Option<&Refusal>) -> bool {
@@ -72,27 +95,28 @@ fn without_words(message: &Message) -> prompt::Message {
     prompt::Message { role: message.role, blocks: blocks.collect(), raw: None }
 }
 
-fn convert(message: &Message, model: &str) -> prompt::Message {
+fn convert(message: &Message, model: &str, is_at_it: bool) -> prompt::Message {
     if message.stop_reason == Some(StopReason::Refusal) {
         let was_care = is_about_self_harm(message.stop_details.as_ref());
         let said = if was_care { Category::SelfHarm.explanation() } else { DECLINED };
         return prompt::Message { role: message.role, blocks: vec![Block::text(said)], raw: None };
     }
+    let is_its_own = message.model.as_deref() == Some(model);
     let mut blocks: Vec<Block> = message.notes.iter().map(Block::text).collect();
-    blocks.extend(message.content.iter().map(|block| match block {
-        message::Block::Text { text } => Block::text(text),
+    blocks.extend(message.content.iter().filter_map(|block| match block {
+        message::Block::Thinking { thinking, .. } => (is_its_own && is_at_it).then(|| Block::thinking(thinking)),
+        message::Block::Text { text } => Some(Block::text(text)),
         message::Block::Attachment { name, text } => {
-            Block::text(format!("<attachment name=\"{name}\">\n{text}\n</attachment>"))
+            Some(Block::text(format!("<attachment name=\"{name}\">\n{text}\n</attachment>")))
         }
         message::Block::ToolUse { id, name, input, .. } => {
-            Block::ToolUse { id: id.clone(), name: name.clone(), input: input.clone() }
+            Some(Block::ToolUse { id: id.clone(), name: name.clone(), input: input.clone() })
         }
         message::Block::ToolResult { tool_use_id, content, is_error, .. } => {
-            Block::ToolResult { tool_use_id: tool_use_id.clone(), content: content.clone(), is_error: *is_error }
+            Some(Block::ToolResult { tool_use_id: tool_use_id.clone(), content: content.clone(), is_error: *is_error })
         }
-        message::Block::Review { changes } => Block::text(review_request(changes)),
+        message::Block::Review { changes } => Some(Block::text(review_request(changes))),
     }));
-    let is_its_own = message.model.as_deref() == Some(model);
     prompt::Message { role: message.role, blocks, raw: message.raw.clone().filter(|_| is_its_own) }
 }
 
@@ -232,6 +256,33 @@ pub(crate) mod tests {
         answer.stop_reason = Some(StopReason::Refusal);
         let declined = prompt(std::slice::from_ref(&answer), None, "qwen").remove(0);
         assert_eq!((declined.blocks, declined.raw), (vec![prompt::Block::text(DECLINED)], None));
+    }
+
+    #[test]
+    fn what_a_model_thought_is_for_itself_and_only_until_the_next_request() {
+        let thought = || Block::Thinking { thinking: "hm".into(), duration_ms: Some(9) };
+        let own = |content| Message { model: Some("qwen".into()), ..message(Role::Assistant, content) };
+        let mut thread = vec![
+            message(Role::User, vec![text("hi")]),
+            own(vec![thought(), text("Hello.")]),
+            message(Role::User, vec![text("what is in it?")]),
+            own(vec![thought(), call("1")]),
+            message(Role::User, vec![result("1")]),
+            own(vec![thought(), text("A flower.")]),
+            // Not a request: the agent wrote it.
+            message(Role::User, vec![Block::Review { changes: "+flower".into() }]),
+        ];
+        let thinks = |message: &prompt::Message| message.blocks.contains(&prompt::Block::thinking("hm"));
+        let who = |thread: &[Message], model| {
+            let read = prompt(thread, None, model);
+            (0..read.len()).filter(|at| thinks(&read[*at])).collect::<Vec<_>>()
+        };
+        assert_eq!((who(&thread, "qwen"), who(&thread, "another")), (vec![3, 5], vec![]));
+        assert_eq!(lengths(&thread, "qwen")[1..=3], ["Hello.".len(), "what is in it?".len(), "hm".len() + 92]);
+        // Stopped before it could say anything, there is nothing to tell.
+        thread.extend([own(vec![thought()]), message(Role::User, vec![text("go on")])]);
+        assert_eq!((prompt(&thread, None, "qwen").len(), who(&thread, "qwen")), (8, vec![]));
+        assert_eq!(lengths(&thread, "qwen")[7], 0);
     }
 
     #[test]

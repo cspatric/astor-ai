@@ -20,7 +20,7 @@ pub fn markdown(title: &str, user: &str, thread: &[Message]) -> String {
                 Block::Text { text } => (message.role, text.clone()),
                 Block::Attachment { name, .. } => (Role::User, format!("> `{name}`")),
                 Block::ToolUse { name, input, .. } => (Role::Assistant, format!("> `{name}` {}", target(input))),
-                Block::ToolResult { .. } | Block::Review { .. } => continue,
+                Block::Thinking { .. } | Block::ToolResult { .. } | Block::Review { .. } => continue,
             };
             if speaking != Some(role) {
                 let _ = writeln!(out, "\n## {}", if role == Role::User { user } else { "Astor" });
@@ -84,7 +84,10 @@ mod tests {
             message(Role::User, vec![Block::Attachment { name: "a.md".into(), text: "hidden".into() }, text("Hi")]),
             message(Role::Assistant, vec![text("Reading."), call, search]),
             message(Role::User, vec![result]),
-            message(Role::Assistant, vec![text("Done.\n")]),
+            message(
+                Role::Assistant,
+                vec![Block::Thinking { thinking: "hidden".into(), duration_ms: None }, text("Done.\n")],
+            ),
         ];
         let expected = "# T\n\n## Ana\n\n> `a.md`\n\nHi\n\n## Astor\n\nReading.\n\n> `read_file` a.md\n\n> `web_search` a b\n\nDone.\n";
         assert_eq!(markdown("T", " Ana ", &thread), expected);

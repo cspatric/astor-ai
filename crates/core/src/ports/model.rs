@@ -140,6 +140,7 @@ impl Request {
 pub enum Written {
     Phase(Phase),
     Start { index: usize, block: Block },
+    Thinking { index: usize, text: String },
     Text { index: usize, text: String },
     Input { index: usize, json: String },
     Stop { index: usize },

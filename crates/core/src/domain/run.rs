@@ -45,6 +45,8 @@ words! {
         Queued = "queued",
         LoadingModel = "loading_model",
         ReadingPrompt = "reading_prompt",
+        /// Before the first word of the answer.
+        Thinking = "thinking",
         Writing = "writing",
         RunningTool = "running_tool",
         WaitingApproval = "waiting_approval",
@@ -133,6 +135,7 @@ pub enum RunEvent {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Delta {
+    ThinkingDelta { thinking: String },
     TextDelta { text: String },
     InputJsonDelta { partial_json: String },
 }
@@ -149,6 +152,10 @@ impl RunEvent {
     /// Returns `next` when they do not.
     pub fn absorb(&mut self, next: Self) -> Option<Self> {
         match (self, next) {
+            (
+                Self::ContentBlockDelta { index, delta: Delta::ThinkingDelta { thinking } },
+                Self::ContentBlockDelta { index: same, delta: Delta::ThinkingDelta { thinking: more } },
+            ) if *index == same => thinking.push_str(&more),
             (
                 Self::ContentBlockDelta { index, delta: Delta::TextDelta { text } },
                 Self::ContentBlockDelta { index: same, delta: Delta::TextDelta { text: more } },
@@ -201,6 +208,13 @@ mod tests {
         assert_eq!(event.absorb(text(0, "b")), None);
         assert_eq!(event, text(0, "ab"));
         assert_eq!(event.absorb(text(1, "c")), Some(text(1, "c")), "another block");
+        let thinking = |thinking: &str| RunEvent::ContentBlockDelta {
+            index: 0,
+            delta: Delta::ThinkingDelta { thinking: thinking.into() },
+        };
+        let mut thought = thinking("a");
+        assert_eq!((thought.absorb(thinking("b")), &thought), (None, &thinking("ab")));
+        assert_eq!(thought.absorb(text(0, "c")), Some(text(0, "c")), "not a thought");
         let output = |id: &str| RunEvent::ToolOutput { tool_use_id: id.into(), data: "x".into() };
         assert_eq!(event.absorb(output("1")), Some(output("1")));
         let mut event = output("1");
@@ -214,6 +228,14 @@ mod tests {
         let json = serde_json::to_value(text(0, "a")).unwrap();
         assert_eq!(json["type"], "content_block_delta");
         assert_eq!(json["delta"], serde_json::json!({"type": "text_delta", "text": "a"}));
+        let start = RunEvent::ContentBlockStart {
+            index: 0,
+            content_block: prompt::Block::Thinking { thinking: String::new(), duration_ms: None },
+        };
+        assert_eq!(
+            serde_json::to_value(start).unwrap()["content_block"],
+            serde_json::json!({"type": "thinking", "thinking": ""})
+        );
         let decision: Decision = serde_json::from_str(r#"{"decision":"deny"}"#).unwrap();
         assert_eq!(decision, Decision::Deny { feedback: String::new() });
     }

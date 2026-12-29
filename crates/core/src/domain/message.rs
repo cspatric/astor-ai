@@ -44,6 +44,13 @@ pub struct Message {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Block {
+    /// What the model thought before it answered. It is there to be read, and is no
+    /// part of the answer.
+    Thinking {
+        thinking: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u32>,
+    },
     Text {
         text: String,
     },
@@ -178,7 +185,7 @@ impl Message {
     }
 }
 
-/// The text a person sees in these blocks, without attachments or tools.
+/// The text of a message, without thinking, attachments, or tools.
 pub fn visible_text(blocks: &[Block]) -> String {
     let texts: Vec<&str> = blocks
         .iter()

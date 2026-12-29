@@ -73,11 +73,12 @@ pub fn as_words(answer: &[Block]) -> Option<(usize, String)> {
         return Some((at, format!("{fence}{extension}\n{content}\n{fence}")));
     }
     // "I will create a file with the poem" is not true any more.
-    let is_announced = answer[..at].iter().all(|block| match block {
+    let first = answer.iter().take_while(|block| matches!(block, Block::Thinking { .. })).count();
+    let is_announced = answer[first..at].iter().all(|block| match block {
         Block::Text { text } => promise::is_possible(text),
         _ => false,
     });
-    Some((if is_announced { 0 } else { at }, content.to_owned()))
+    Some((if is_announced { first } else { at }, content.to_owned()))
 }
 
 /// The file that the answer writes, when that is the only thing it calls for:
@@ -155,6 +156,9 @@ mod tests {
     fn the_answer_takes_the_place_of_the_file() {
         let poem = writes("I will create a file with it.", "sea.txt", "\nwaves\n");
         assert_eq!(as_words(&poem), Some((0, "waves".to_owned())));
+        // What it thought first is still true.
+        let thought = [vec![Block::thinking("A poem, then.")], poem.clone()].concat();
+        assert_eq!(as_words(&thought), Some((1, "waves".to_owned())));
         // More than an announcement is part of the answer.
         let long = writes(&"It goes like this. ".repeat(20), "sea.md", "# Sea");
         assert_eq!(as_words(&long), Some((1, "# Sea".to_owned())));

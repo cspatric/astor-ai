@@ -304,6 +304,9 @@ fn encode(written: Written) -> Option<(&'static str, Value)> {
         Written::Start { index, block } => {
             ("content_block_start", json!({ "type": "content_block_start", "index": index, "content_block": block }))
         }
+        Written::Thinking { index, text } => {
+            ("content_block_delta", delta(index, json!({ "type": "thinking_delta", "thinking": text })))
+        }
         Written::Text { index, text } => {
             ("content_block_delta", delta(index, json!({ "type": "text_delta", "text": text })))
         }
