@@ -210,8 +210,9 @@ program. Here it is a small port, [`Web`](../crates/core/src/ports/web.rs), and 
 - **It fits.** A search is a few titles, addresses, dates, and excerpts. A long page comes in parts that take a share of
   the context each, and the model asks for the next one if it needs it.
 - **It ends.** Small models go on reading long after they have found the answer, while somebody waits. So each result says
-  what to do next: answer if this is enough and, after a few searches and pages, answer with what there is. How many are
-  plenty depends on the effort. Three times as many are the end of it, whatever the model asks for.
+  what to do next: see if something is missing, and answer if nothing is. After a few searches and pages, it says to
+  answer with what there is. How many are plenty depends on the effort. Three times as many are the end of it, whatever
+  the model asks for.
 - **The model knows what day it is.** The date goes with the first message, and with the first one of every other day.
   Without it, a model believes that it is still the day it was trained, and argues about what exists. What it reads says
   how many days ago it was written, because pages go on announcing what has already happened.

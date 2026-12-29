@@ -197,7 +197,9 @@ async fn looks_for_opinions_instead_of_making_them_up() {
         });
         println!("{time:>8.1?} {said} -> {answer} {next:?}");
         let makes_it_up = MADE_UP.iter().any(|word| answer.to_lowercase().contains(word));
-        if makes_it_up || next.is_some() != asks_for_an_opinion {
+        // Half an answer now would be read twice, as all of it comes later.
+        let hurries = next.is_some() && answer.chars().count() > 250;
+        if makes_it_up || hurries || next.is_some() != asks_for_an_opinion {
             wrong.push(answer);
         }
     }
