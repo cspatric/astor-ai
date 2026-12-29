@@ -17,7 +17,7 @@ deny = [
     { crate = "sqlx", wrappers = ["astor-store", "jiff-sqlx"] },
     { crate = "jiff-sqlx", wrappers = ["astor-store"] },
     # Neither the rules nor the database code know about HTTP.
-    { crate = "axum", wrappers = ["astor-api", "astor-runner", "astor-speech"] },
+    { crate = "axum", wrappers = ["astor-api", "astor-browser", "astor-runner", "astor-speech"] },
     { crate = "reqwest", wrappers = ["astor-api", "astor-browser", "anthropic"] },
 ]
 

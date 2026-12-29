@@ -9,7 +9,10 @@ mod error;
 mod feed;
 mod fetch;
 mod html;
+mod http;
+mod parts;
 mod reach;
+mod read;
 mod recent;
 mod robots;
 mod search;
@@ -19,6 +22,7 @@ mod tree;
 
 pub use error::{Failure, Kind};
 pub use fetch::Limits;
+pub use http::{Browser, router};
 pub use reach::{Internet, Reach};
 pub use search::Engine;
 pub use searxng::Searxng;

@@ -151,6 +151,7 @@ dependencies = [
  "anyhow",
  "astor-protocol",
  "async-trait",
+ "axum",
  "encoding_rs",
  "flate2",
  "html5ever",
@@ -162,6 +163,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
  "xml5ever",
 ]

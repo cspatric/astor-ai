@@ -11,6 +11,7 @@ publish.workspace = true
 astor-protocol.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
+axum.workspace = true
 encoding_rs = "0.8"
 flate2 = "1"
 html5ever = "0.40"
@@ -22,6 +23,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 url = "2"
 xml5ever = "0.40"
 
