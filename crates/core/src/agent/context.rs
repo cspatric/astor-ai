@@ -79,7 +79,8 @@ impl ContextManager {
         let length = size(&system, &tools, &messages);
         // Somebody who speaks waits for all of it in silence. None at all would be
         // worse: with functions to choose from, a model like that thinks aloud.
-        let effort = if was_spoken(&scene.thread) { Effort::Low } else { scene.conversation.effort };
+        let aloud = was_spoken(&scene.thread);
+        let effort = if aloud { Effort::Low } else { scene.conversation.effort };
         let thinking_tokens = budget.thinking_tokens(effort.thinking_tokens(), length);
         Request {
             model: scene.model.id.clone(),
@@ -91,6 +92,7 @@ impl ContextManager {
             messages,
             effort: Some(scene.conversation.effort),
             temperature: (!scene.model.thinks && !scene.model.can_think).then_some(TEMPERATURE),
+            aloud,
             purpose: Purpose::Answer(Question::in_thread(scene.conversation.id, &scene.thread)),
             linger: scene.settings.linger(),
             ..Request::default()

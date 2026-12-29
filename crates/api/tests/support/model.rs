@@ -109,6 +109,12 @@ pub struct Model {
     pub loaded: Mutex<Vec<String>>,
     /// How many times one was told to leave.
     pub unloads: Mutex<usize>,
+    /// Who was asked to be on the graphics card, and with how many layers.
+    placed: Mutex<Vec<(String, Value)>>,
+    /// Whether the one in memory has nothing outside of the graphics card.
+    is_whole: Mutex<bool>,
+    /// Whether the graphics card is too small for a whole model.
+    pub is_tight: Mutex<bool>,
     /// What it answers about the user, and what it was asked.
     opinions: Mutex<VecDeque<Value>>,
     questions: Mutex<Vec<String>>,
@@ -166,6 +172,11 @@ impl Model {
         self.shown.lock().unwrap().clone()
     }
 
+    /// Who was asked to be on the graphics card, and with how many layers.
+    pub fn placed(&self) -> Vec<(String, Value)> {
+        self.placed.lock().unwrap().clone()
+    }
+
     /// The titles, and what it is asked about its own answers and about pictures.
     pub fn asides(&self) -> Vec<String> {
         self.asked(true).into_iter().map(|(prompt, _)| prompt).collect()
@@ -197,9 +208,9 @@ type Shared = State<Arc<Model>>;
 pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Router {
     let (name, title) =
         if thinks { ("thinker:latest", "Qwen3 Next 80B A3B Thinking") } else { ("coder:latest", "Qwen3 Coder Next") };
-    let mut tags = vec![json!({ "name": name, "digest": "d", "size": 25 })];
+    let mut tags = vec![json!({ "name": name, "digest": "d", "size": 25_200_000_000_u64 })];
     if sees {
-        tags.push(json!({ "name": EYES, "digest": "e", "size": 6 }));
+        tags.push(json!({ "name": EYES, "digest": "e", "size": 6_550_000_000_u64 }));
     }
     let tags = json!({ "models": tags });
     let eyes = json!({
@@ -208,7 +219,7 @@ pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Route
         "details": { "parameter_size": "9.7B", "quantization_level": "Q4_K_M" },
         "model_info": {
             "general.architecture": "qwen35", "general.base_model.0.name": "Qwen3.5 9B Base",
-            "qwen35.context_length": 262_144
+            "qwen35.context_length": 262_144, "qwen35.block_count": 32
         }
     });
     let show = json!({
@@ -235,7 +246,10 @@ async fn running(State(model): Shared) -> Json<Value> {
     let mut loaded = model.loaded.lock().unwrap().clone();
     // They are there as well, and are nobody's business.
     loaded.extend([JUDGE, EMBEDDER].map(str::to_owned));
-    let loaded: Vec<Value> = loaded.iter().map(|name| json!({ "name": name })).collect();
+    let on_the_card = if *model.is_whole.lock().unwrap() { 5_600_000_000_u64 } else { 3_500_000_000 };
+    // The real one says nothing of the rest, either.
+    let loaded: Vec<Value> =
+        loaded.iter().map(|name| json!({ "name": name, "size": on_the_card, "size_vram": on_the_card })).collect();
     Json(json!({ "models": loaded }))
 }
 
@@ -288,9 +302,19 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
         model.loaded.lock().unwrap().retain(|loaded| *loaded != name);
         return Json(json!({ "done": true, "done_reason": "unload" })).into_response();
     }
+    if let Some(layers) = body["options"].get("num_gpu") {
+        model.placed.lock().unwrap().push((name.clone(), layers.clone()));
+        if *model.is_tight.lock().unwrap() {
+            let error = json!({ "error": "llama-server startup failed: cudaMalloc failed: out of memory" });
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(error)).into_response();
+        }
+    }
     {
         let mut loaded = model.loaded.lock().unwrap();
         assert!(loaded.iter().all(|other| *other == name), "another model is still in memory");
+        if loaded.is_empty() {
+            *model.is_whole.lock().unwrap() = body["options"].get("num_gpu").is_some();
+        }
         *loaded = vec![name];
     }
     let prompt = body["prompt"].as_str().unwrap_or_default().to_owned();

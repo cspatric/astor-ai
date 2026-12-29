@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use astor_core::domain::Problem;
+use astor_core::{domain::Problem, room};
 use axum::{
     Json as Answer,
     body::Body,
@@ -69,6 +69,9 @@ pub struct Speak {
 pub async fn speak(State(app): Shared, Json(body): Json<Speak>) -> ApiResult<Response> {
     let settings = app.settings.load().await?;
     let voices = body.voice.map_or_else(|| settings.voices(), |voice| vec![voice]);
+    if let Err(problem) = room::make(&*app.gateway, &*app.resources).await {
+        tracing::warn!("the voice may find no room on the graphics card: {problem}");
+    }
     let (speaker, sound) = service(&app)?.speak(&body.input, &body.before, &voices, settings.linger()).await?;
     Ok((speaker, [(header::CONTENT_TYPE, "audio/pcm")], Body::from_stream(sound)).into_response())
 }

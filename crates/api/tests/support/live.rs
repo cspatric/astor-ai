@@ -1,8 +1,11 @@
 //! For the tests that talk to a real model. `MODEL` chooses which one.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use astor_api::adapters::{Endpoint, Ollama};
+use astor_api::adapters::{Endpoint, Ollama, ThisComputer};
 use astor_core::{
     domain::{
         conversation::{Effort, Mode},
@@ -23,7 +26,13 @@ pub struct Talk {
 impl Talk {
     pub async fn new() -> Self {
         let url = std::env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-        let ollama = Ollama::new(Endpoint::new(&url.parse().unwrap()).unwrap(), None, None, Vec::new());
+        let ollama = Ollama::new(
+            Endpoint::new(&url.parse().unwrap()).unwrap(),
+            Arc::new(ThisComputer { speech: None }),
+            None,
+            None,
+            Vec::new(),
+        );
         let model = match std::env::var("MODEL") {
             Ok(name) => ollama.find(&name).await.unwrap(),
             Err(_) => ollama.installed().await.unwrap().remove(0),

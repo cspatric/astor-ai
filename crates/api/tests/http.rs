@@ -438,18 +438,6 @@ async fn failures_of_the_speech_service_are_told_apart() {
 }
 
 #[tokio::test]
-async fn the_voice_gets_its_place_on_the_card_before_the_model() {
-    let (address, request) = answer_once("HTTP/1.1 204 No Content\r\n\r\n").await;
-    let app = TestApp::with(Setup { speech: Some(&address), ..Setup::default() }).await;
-    let chat = app.conversation("ask").await;
-    app.exchange(&chat, "Hi.").await;
-    assert!(request.await.unwrap().starts_with("POST /place?voices=&linger=60 "));
-    // With the model in, nobody asks again: this address does not answer any more.
-    app.model.will_reply([Reply::text("Still here.")]);
-    app.exchange(&chat, "Are you there?").await;
-}
-
-#[tokio::test]
 async fn freeing_the_graphics_card_frees_the_voice_too() {
     let (address, request) = answer_once("HTTP/1.1 204 No Content\r\n\r\n").await;
     let app = TestApp::with(Setup { speech: Some(&address), ..Setup::default() }).await;

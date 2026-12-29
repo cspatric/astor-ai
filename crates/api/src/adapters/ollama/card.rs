@@ -39,6 +39,8 @@ struct Details {
 pub struct Described {
     pub model: Model,
     pub dialect: Dialect,
+    /// All of its parts that can go on the graphics card.
+    pub layers: u32,
     /// What the model says about itself, and Ollama goes by when it is told nothing.
     said: Sampling,
 }
@@ -61,7 +63,8 @@ impl Described {
         // Keys and values of every attention layer, at 16 bits each. In the hybrid
         // models only one layer in four keeps them, which the first of them did not say.
         let one_in = number("full_attention_interval").unwrap_or(if architecture == "qwen3next" { 4 } else { 1 });
-        let layers = number("block_count").unwrap_or(0) / one_in.max(1);
+        let blocks = number("block_count").unwrap_or(0);
+        let layers = blocks / one_in.max(1);
         let sizes = number("attention.key_length").unwrap_or(0) + number("attention.value_length").unwrap_or(0);
         let all_heads = number("attention.head_count_kv").unwrap_or(0) * sizes;
         // GLM squeezes those of all its heads into one, and makes both from it.
@@ -87,6 +90,8 @@ impl Described {
                 ..Model::default()
             },
             dialect,
+            // And the last one, which turns what comes out of them into words.
+            layers: u32::try_from(blocks).unwrap_or(0) + 1,
             said: Sampling {
                 temperature: show.number("temperature"),
                 top_p: show.number("top_p"),

@@ -409,6 +409,10 @@ in order: the one chosen, the other lifelike one, and the light one, which works
 The model and the voice share the graphics card. Ollama fits a model into whatever room it finds, so before a model
 is loaded, the voice is asked to claim its room. Then both stay, and neither has to leave when the other works.
 
+The exception is a model that only just fits on the card. In a written conversation it has the card for itself, where
+it writes about twice as fast, and it leaves when somebody starts to talk.
+[Decision 18](decisions/0018-a-model-that-just-fits-has-the-card.md) says how that is known.
+
 ## Painting
 
 `painter` is a separate program too, and an optional one. What it paints with is several times larger than the graphics

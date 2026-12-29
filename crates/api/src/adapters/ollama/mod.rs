@@ -16,8 +16,8 @@ mod thought;
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, PoisonError},
-    time::Duration,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 use astor_core::{
@@ -26,7 +26,7 @@ use astor_core::{
         prompt::{StopReason, Usage},
         run::Phase,
     },
-    ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Request, Written},
+    ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Request, Resources, Written},
 };
 use async_trait::async_trait;
 use futures_util::future::OptionFuture;
@@ -47,6 +47,9 @@ use super::{
 
 const NAME: &str = "Ollama";
 const QUICK: Duration = Duration::from_secs(10);
+/// How long until a model that did not fit on the graphics card is tried there
+/// again: what took the room may be gone.
+const SECOND_CHANCE: Duration = Duration::from_mins(10);
 /// How Ollama, and what it runs, say that something does not fit in memory.
 const NO_MEMORY: [&str; 3] = ["out of memory", "requires more system memory", "unable to allocate"];
 
@@ -55,6 +58,9 @@ pub struct Ollama {
     /// What each model is like, by digest: under the same one it never changes.
     /// `None` marks a model whose format this project does not speak.
     known: Mutex<HashMap<String, Option<Described>>>,
+    resources: Arc<dyn Resources>,
+    /// The models that did not fit on the graphics card with a window, and when.
+    too_large: Mutex<HashMap<(String, u32), Instant>>,
     /// Shares the graphics card. A model takes all the room it finds there, so
     /// the voice has to go in first. The room is then kept, even if it leaves.
     voice: Option<Seat>,
@@ -92,6 +98,10 @@ struct Generate<'a> {
 #[derive(Debug, Serialize)]
 struct Options<'a> {
     num_ctx: u32,
+    /// How many layers go to the graphics card. Without it, Ollama decides, and
+    /// leaves a model that is in memory where it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    num_gpu: Option<u32>,
     num_predict: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
@@ -127,8 +137,15 @@ struct Running {
 }
 
 impl Ollama {
-    pub fn new(endpoint: Endpoint, voice: Option<Seat>, easel: Option<Easel>, helpers: Vec<String>) -> Self {
-        Self { endpoint, known: Mutex::default(), voice, easel, helpers }
+    pub fn new(
+        endpoint: Endpoint,
+        resources: Arc<dyn Resources>,
+        voice: Option<Seat>,
+        easel: Option<Easel>,
+        helpers: Vec<String>,
+    ) -> Self {
+        let (known, too_large) = (Mutex::default(), Mutex::default());
+        Self { endpoint, known, resources, too_large, voice, easel, helpers }
     }
 
     /// Installed models whose tool-call format this project speaks.
@@ -182,11 +199,19 @@ impl Ollama {
         on_written: OnWritten<'_>,
     ) -> Result<StopReason, ModelError> {
         let prompt = found.dialect.render(request.system.as_deref(), &request.tools, &request.messages);
-        self.load(&found.model, on_written).await?;
+        let mut on_the_card = self.load(found, request, on_written).await?;
         loop {
-            let end = match self.write(found, request, &prompt, answer, on_written).await {
+            let end = match self.write(found, request, &prompt, answer, on_the_card, on_written).await {
                 // It was not the prompt, but all that came after it.
                 Err(ModelError::ContextOverflow) if answer.has_begun() => return Ok(StopReason::MaxTokens),
+                // It was worth a try.
+                Err(ModelError::NoMemory(_)) if on_the_card.is_some() => {
+                    tracing::info!(model = found.model.id, "it does not fit on the graphics card");
+                    self.too_large().insert((found.model.id.clone(), request.context_window), Instant::now());
+                    on_the_card = None;
+                    self.seat_the_voice().await;
+                    continue;
+                }
                 end => end?,
             };
             if let Some(stop) = answer.settle(end, on_written) {
@@ -196,11 +221,20 @@ impl Ollama {
     }
 
     /// Makes room for a model, which Ollama then loads with the first request.
-    async fn load(&self, model: &Model, on_written: OnWritten<'_>) -> Result<(), ModelError> {
+    /// Tells how many of its layers have to be on the graphics card, when that is
+    /// not left to Ollama.
+    async fn load(
+        &self,
+        found: &Described,
+        request: &Request,
+        on_written: OnWritten<'_>,
+    ) -> Result<Option<u32>, ModelError> {
         let loaded = self.loaded().await?;
-        if loaded.iter().any(|loaded| loaded.name == model.id) {
+        if let Some(here) = loaded.iter().find(|loaded| loaded.name == found.model.id)
+            && !(request.aloud && self.is_in_the_way(here).await)
+        {
             on_written(Written::Phase(Phase::ReadingPrompt));
-            return Ok(());
+            return Ok(None);
         }
         on_written(Written::Phase(Phase::LoadingModel));
         OptionFuture::from(self.easel.as_ref().map(Easel::idle)).await;
@@ -209,10 +243,38 @@ impl Ollama {
         for other in loaded {
             self.unload(&other.name).await?;
         }
+        if !request.aloud && self.may_have_it_all(found, request.context_window).await {
+            return Ok(Some(found.layers));
+        }
+        self.seat_the_voice().await;
+        Ok(None)
+    }
+
+    /// Whether a voice that is about to speak finds no place because of this one.
+    async fn is_in_the_way(&self, loaded: &LoadedModel) -> bool {
+        loaded.is_on_the_card() && self.resources.look().await.card.is_some_and(|card| card.is_taken_by(loaded))
+    }
+
+    /// Whether to try a model with nothing outside of the graphics card, where it
+    /// writes about twice as fast. Ollama is more careful than it has to be, and
+    /// whether it fits is only known by trying.
+    async fn may_have_it_all(&self, found: &Described, window: u32) -> bool {
+        let tried = self.too_large().get(&(found.model.id.clone(), window)).copied();
+        if tried.is_some_and(|when| when.elapsed() < SECOND_CHANCE) {
+            return false;
+        }
+        let card = self.resources.look().await.card;
+        card.is_some_and(|card| !card.voice && card.is_just_enough_for(found.model.size_bytes))
+    }
+
+    fn too_large(&self) -> std::sync::MutexGuard<'_, HashMap<(String, u32), Instant>> {
+        self.too_large.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn seat_the_voice(&self) {
         if let Some(Err(problem)) = OptionFuture::from(self.voice.as_ref().map(Seat::take)).await {
             tracing::warn!("the voice gets no place on the graphics card: {problem}");
         }
-        Ok(())
     }
 
     /// One request, which goes on from what the answer already has.
@@ -222,6 +284,7 @@ impl Ollama {
         request: &Request,
         prompt: &str,
         answer: &mut Answer,
+        on_the_card: Option<u32>,
         on_written: OnWritten<'_>,
     ) -> Result<End, ModelError> {
         let (model, sampling) = (&found.model, found.sampling(answer.thinks()));
@@ -240,6 +303,7 @@ impl Ollama {
             keep_alive: Some(request.linger.as_secs()).filter(|seconds| *seconds > 0),
             options: Options {
                 num_ctx: request.context_window,
+                num_gpu: on_the_card,
                 num_predict: answer.room(),
                 temperature: request.temperature.or(sampling.temperature),
                 top_p: request.top_p.or(sampling.top_p),

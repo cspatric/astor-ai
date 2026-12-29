@@ -113,6 +113,9 @@ pub struct Request {
     pub effort: Option<Effort>,
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
+    /// A voice reads the answer aloud as it is written, and wants a place on the
+    /// graphics card too.
+    pub aloud: bool,
     pub stop: Vec<String>,
     /// A JSON schema that the answer must follow.
     pub format: Option<serde_json::Value>,
@@ -137,6 +140,7 @@ impl Request {
             format: Some(sorter.format()),
             urgency: self.urgency,
             purpose: Purpose::Chore,
+            aloud: self.aloud,
             linger: self.linger,
             ..Self::default()
         }

@@ -11,6 +11,7 @@
 //! - [`guarded`]: what is asked and answered goes through it, both ways.
 //! - [`sighted`]: has pictures seen, or told to the models that cannot see.
 //! - [`mod@line`]: who gets to use the graphics card next.
+//! - [`room`]: makes a voice fit in it.
 //!
 //! Drivers and frameworks live in other crates, which depend on this one and
 //! never the other way around. The one thing shared with the outside is
@@ -28,6 +29,7 @@ pub mod memory;
 pub mod ports;
 pub mod recall;
 pub mod recorder;
+pub mod room;
 pub mod sighted;
 pub mod stop;
 #[cfg(any(test, feature = "testing"))]

@@ -475,7 +475,7 @@ impl AgentRuntime {
         let budget = scene.budget();
         let request = self.context.request(&scene, scene.compaction(), &budget);
         if budget.tokens(length(&request)) < budget.prompt_limit() {
-            let request = Request { max_tokens: 1, purpose: Purpose::Chore, ..request };
+            let request = Request { max_tokens: 1, purpose: Purpose::Chore, aloud: true, ..request };
             self.model.complete(request, stop.token(), &mut |_| {}).await?;
         }
         Ok(())

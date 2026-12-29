@@ -118,7 +118,7 @@ impl Parts {
         let resources: Arc<dyn Resources> = Arc::new(ThisComputer { speech: speech.clone() });
         let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
         let helpers = [judge.name(), embedder.name()].map(str::to_owned).into();
-        let ollama = Arc::new(Ollama::new(ollama, seat, easel.clone(), helpers));
+        let ollama = Arc::new(Ollama::new(ollama, resources.clone(), seat, easel.clone(), helpers));
         // There is one graphics card, so one answer or one picture at a time.
         let line = Arc::new(TurnQueue::new(ollama.clone(), ollama.clone()));
         let painter = easel.map(|easel| {

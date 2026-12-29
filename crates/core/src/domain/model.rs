@@ -60,3 +60,16 @@ pub struct LoadedModel {
     pub size_vram: u64,
     pub expires_at: Option<String>,
 }
+
+impl LoadedModel {
+    /// Whether all that can be on the graphics card is there. The part that looks at
+    /// pictures may be outside, and is not missed.
+    pub fn is_on_the_card(&self) -> bool {
+        self.size > 0 && self.size_vram >= self.size / 10 * 8
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub fn named(name: &str) -> Self {
+        Self { name: name.to_owned(), size: 0, size_vram: 0, expires_at: None }
+    }
+}
