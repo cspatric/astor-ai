@@ -12,6 +12,7 @@ pub mod conversation;
 pub mod diagram;
 pub mod diff;
 pub mod effort;
+pub mod file;
 pub mod guardrails;
 pub mod memory;
 pub mod message;

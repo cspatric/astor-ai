@@ -2,6 +2,7 @@ use crate::domain::{
     Kind, Problem,
     change::{Change, ListedChange, NewChange},
     conversation::{Compaction, Conversation, ConversationPatch, ConversationSummary, NewConversation},
+    file::{Contents, File, NewFile},
     guardrails::{Event, NewEvent},
     memory::{Memory, MemoryPatch, NewMemory},
     message::Message,
@@ -85,6 +86,17 @@ pub trait Messages: Send + Sync {
     /// The path from the first message down to `leaf`.
     async fn thread(&self, leaf: Uuid) -> StoreResult<Vec<Message>>;
     async fn get(&self, conversation: Uuid, id: Uuid) -> StoreResult<Message>;
+}
+
+/// What the user sends along with a message. It belongs to the conversation that
+/// it was sent to, and goes away with it.
+#[async_trait]
+pub trait Files: Send + Sync {
+    async fn keep(&self, new: NewFile) -> StoreResult<File>;
+    async fn file(&self, id: Uuid) -> StoreResult<File>;
+    async fn contents(&self, id: Uuid) -> StoreResult<Contents>;
+    /// Writes down what a picture shows.
+    async fn describe(&self, id: Uuid, description: &str) -> StoreResult<()>;
 }
 
 #[async_trait]

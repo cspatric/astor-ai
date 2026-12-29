@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    SqlResult as _, Store, conversations, failure,
+    SqlResult as _, Store, conversations, failure, files,
     jobs::{enqueue, enqueue_instead},
     memories,
     messages::{insert, show, storable},
@@ -72,6 +72,7 @@ impl Runs for Store {
                 if let Some(title) = title {
                     conversations::suggest_title(&mut tx, conversation, &title).await?;
                 }
+                files::attach(&mut tx, conversation, &message.content).await?;
                 let message = insert(&mut tx, conversation, None, *message).await?;
                 memories::change(&mut tx, memory).await?;
                 Some(message)

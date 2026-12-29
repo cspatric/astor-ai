@@ -30,6 +30,8 @@ impl Cleaning for Store {
             // Long enough to notice that something was replaced by mistake.
             "delete from memories where replaced_by is not null and updated_at < now() - interval '180 days'",
             "delete from guardrail_events where created_at < now() - interval '90 days'",
+            // Added to a message that was never sent.
+            "delete from files where conversation_id is null and created_at < now() - interval '1 day'",
         ] {
             touched += sqlx::query(leftovers).execute(&self.pool).await.or_failed()?.rows_affected();
         }
