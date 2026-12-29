@@ -1,7 +1,7 @@
 //! Turns parser pieces into content blocks, both as they are written and as
 //! finished values, applying each tool's schema along the way.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use astor_core::{
     domain::{
@@ -71,6 +71,27 @@ impl Assembler {
             slipped: false,
             may_quote,
         }
+    }
+
+    /// What the model thinks, before anything else.
+    pub fn think(&mut self, text: &str) -> Vec<Written> {
+        let mut out = Vec::new();
+        if self.blocks.is_empty() {
+            self.blocks.push(Block::thinking(""));
+            out.push(Written::Start { index: 0, block: Block::thinking("") });
+        }
+        if let Some(Block::Thinking { thinking, .. }) = self.blocks.first_mut() {
+            thinking.push_str(text);
+            out.push(Written::Thinking { index: 0, text: text.to_owned() });
+        }
+        out
+    }
+
+    pub fn end_thought(&mut self, took: Duration) -> Written {
+        if let Some(Block::Thinking { duration_ms, .. }) = self.blocks.first_mut() {
+            *duration_ms = Some(u32::try_from(took.as_millis()).unwrap_or(u32::MAX));
+        }
+        Written::Stop { index: 0 }
     }
 
     pub fn push(&mut self, chunk: &str) -> Vec<Written> {
@@ -239,7 +260,8 @@ impl Assembler {
     }
 
     fn unreadable(&mut self, text: &str, out: &mut Vec<Written>) {
-        if text.is_empty() && !self.blocks.is_empty() {
+        let has_answered = self.blocks.iter().any(|block| !matches!(block, Block::Thinking { .. }));
+        if text.is_empty() && has_answered {
             // Some models open a call when they have nothing left to say. Told
             // that something is wrong with it, they say everything again.
             return;

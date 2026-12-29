@@ -59,6 +59,12 @@ impl Dialect {
         Some(names.iter().find_map(told).unwrap_or(Self::General(Reasoning::Either)))
     }
 
+    /// Whether what the model thinks is worth waiting for. Those that can do without
+    /// it are asked to.
+    pub fn thinks(self) -> bool {
+        self == Self::General(Reasoning::Always)
+    }
+
     pub fn calls(self) -> Syntax {
         match self {
             Self::Coder | Self::CoderNext => Syntax::Tags,

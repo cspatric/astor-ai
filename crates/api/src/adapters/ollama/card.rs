@@ -70,6 +70,7 @@ impl Described {
             model: Model {
                 id: tag.name.clone(),
                 label: label(title, &show.details.quantization_level),
+                thinks: dialect.thinks(),
                 parameters: show.details.parameter_size.clone(),
                 quantization: show.details.quantization_level.clone(),
                 size_bytes: tag.size,
@@ -137,7 +138,7 @@ mod tests {
     #[test]
     fn a_model_from_hugging_face_is_known_for_what_it_is() {
         let found = read("anything:latest", "", &next_thinking()).unwrap();
-        assert_eq!(found.model.label, "Qwen3 Next 80B Thinking");
+        assert_eq!((found.model.label.as_str(), found.model.thinks), ("Qwen3 Next 80B Thinking", true));
         assert_eq!((found.model.context_window, found.model.max_context_window), (8192, 262_144));
         assert_eq!(found.model.context_bytes_per_token, 12 * 2 * 512 * 2, "one layer in four");
         assert_eq!(found.sampling, Sampling { temperature: Some(0.6), top_p: Some(0.95), top_k: Some(20) });
@@ -152,7 +153,7 @@ mod tests {
         assert_eq!(found.sampling, Sampling { temperature: None, top_p: None, top_k: Some(20) });
         let coder = json!({ "general.architecture": "qwen3next", "general.base_model.0.name": "Qwen3 Coder Next" });
         let found = read("anything:latest", "", &coder).unwrap();
-        assert_eq!(found.sampling, Sampling::default());
+        assert_eq!((found.sampling, found.model.thinks), (Sampling::default(), false));
     }
 
     #[test]

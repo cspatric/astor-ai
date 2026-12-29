@@ -5,6 +5,7 @@
 //! slip. Rendering them the same way every time also lets it reuse what it has
 //! already read.
 
+mod answer;
 mod assembler;
 mod card;
 mod dialect;
@@ -22,7 +23,7 @@ use std::{
 use astor_core::{
     domain::{
         model::{LoadedModel, Model},
-        prompt::{Block, StopReason, Usage},
+        prompt::{StopReason, Usage},
         run::Phase,
     },
     ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Request, Written},
@@ -35,7 +36,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use self::{
-    assembler::{Assembled, Assembler},
+    answer::Answer,
     card::{Described, Tag},
 };
 use super::{
@@ -157,34 +158,61 @@ impl Ollama {
         response.error_for_status().map_err(failed)?.json().await.map_err(failed)
     }
 
+    /// Asks for an answer, and again for as long as there is more to come.
     async fn stream(
         &self,
-        Described { model, dialect, sampling }: &Described,
+        found: &Described,
         request: &Request,
         answer: &mut Answer,
         on_written: OnWritten<'_>,
     ) -> Result<StopReason, ModelError> {
-        let prompt = dialect.render(request.system.as_deref(), &request.tools, &request.messages) + &answer.raw;
+        let prompt = found.dialect.render(request.system.as_deref(), &request.tools, &request.messages);
+        self.load(&found.model, on_written).await?;
+        loop {
+            let stop = match self.write(found, request, &prompt, answer, on_written).await {
+                // It was not the prompt, but all that came after it.
+                Err(ModelError::ContextOverflow) if answer.has_begun() => return Ok(StopReason::MaxTokens),
+                stop => stop?,
+            };
+            if let Some(stop) = answer.settle(stop, on_written) {
+                return Ok(stop);
+            }
+        }
+    }
+
+    /// Makes room for a model, which Ollama then loads with the first request.
+    async fn load(&self, model: &Model, on_written: OnWritten<'_>) -> Result<(), ModelError> {
         let loaded = self.loaded().await?;
         if loaded.iter().any(|loaded| loaded.name == model.id) {
             on_written(Written::Phase(Phase::ReadingPrompt));
-        } else {
-            on_written(Written::Phase(Phase::LoadingModel));
-            // Ollama may leave the new model waiting until the old one times
-            // out, minutes later. A request still using the old one finishes.
-            for other in loaded {
-                self.unload(&other.name).await?;
-            }
-            if let Some(Err(problem)) = OptionFuture::from(self.voice.as_ref().map(Seat::take)).await {
-                tracing::warn!("the voice gets no place on the graphics card: {problem}");
-            }
+            return Ok(());
         }
+        on_written(Written::Phase(Phase::LoadingModel));
+        // Ollama may leave the new model waiting until the old one times out,
+        // minutes later. A request still using the old one finishes.
+        for other in loaded {
+            self.unload(&other.name).await?;
+        }
+        if let Some(Err(problem)) = OptionFuture::from(self.voice.as_ref().map(Seat::take)).await {
+            tracing::warn!("the voice gets no place on the graphics card: {problem}");
+        }
+        Ok(())
+    }
 
+    /// One request, which goes on from what the answer already has.
+    async fn write(
+        &self,
+        Described { model, sampling, .. }: &Described,
+        request: &Request,
+        prompt: &str,
+        answer: &mut Answer,
+        on_written: OnWritten<'_>,
+    ) -> Result<StopReason, ModelError> {
         let mut stop = vec!["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<tool_response>"];
         stop.extend(request.stop.iter().map(String::as_str));
         let body = Generate {
             model: &model.id,
-            prompt: &prompt,
+            prompt: &format!("{prompt}{}", answer.raw()),
             raw: true,
             stream: true,
             truncate: false,
@@ -193,7 +221,7 @@ impl Ollama {
             keep_alive: Some(request.linger.as_secs()).filter(|seconds| *seconds > 0),
             options: Options {
                 num_ctx: request.context_window,
-                num_predict: request.max_tokens,
+                num_predict: answer.room(),
                 temperature: request.temperature.or(sampling.temperature),
                 top_p: request.top_p.or(sampling.top_p),
                 top_k: sampling.top_k,
@@ -206,27 +234,22 @@ impl Ollama {
         let response =
             if response.status().is_success() { response } else { return Err(refused(response, &model.id).await) };
         let mut lines = Lines::new(Box::pin(response.bytes_stream()));
-        let mut repetition = repetition::Watch::default();
         while let Some(line) = lines.next::<Chunk>().await {
             let chunk = line.map_err(broken)?;
             if let Some(error) = chunk.error {
                 return Err(ModelError::Upstream(error));
             }
-            if !chunk.response.is_empty() {
-                if answer.usage.output_tokens == 0 {
-                    on_written(Written::Phase(Phase::Writing));
-                }
-                answer.push(&chunk.response, on_written);
-                if repetition.push(&chunk.response) {
-                    return Ok(StopReason::Repetition);
-                }
+            if !chunk.response.is_empty()
+                && let Some(stop) = answer.push(&chunk.response, on_written)
+            {
+                return Ok(stop);
             }
             if chunk.done {
-                answer.usage = Usage {
+                answer.count(Usage {
                     input_tokens: chunk.prompt_eval_count,
                     cached_tokens: chunk.prompt_eval_cached_count,
                     output_tokens: chunk.eval_count,
-                };
+                });
                 return Ok(match chunk.done_reason.as_deref() {
                     Some("length") => StopReason::MaxTokens,
                     _ => StopReason::EndTurn,
@@ -242,46 +265,6 @@ fn is_called(model: &str, name: &str) -> bool {
     model == name || model.strip_suffix(":latest") == Some(name)
 }
 
-/// What has been written so far.
-struct Answer {
-    assembler: Assembler,
-    /// All that comes after the prompt, just as the model has it.
-    raw: String,
-    usage: Usage,
-}
-
-impl Answer {
-    fn push(&mut self, text: &str, on_written: OnWritten<'_>) {
-        self.usage.output_tokens += 1;
-        self.raw.push_str(text);
-        for written in self.assembler.push(text) {
-            on_written(written);
-        }
-    }
-
-    fn finish(self, stop: StopReason, on_written: OnWritten<'_>) -> Completion {
-        let (rest, Assembled { mut blocks, mut defects, clean }) = self.assembler.finish();
-        for written in rest {
-            on_written(written);
-        }
-        if matches!(stop, StopReason::Cancelled | StopReason::Repetition) {
-            blocks.retain(|block| matches!(block, Block::Text { .. }));
-            defects.clear();
-        }
-        let called = blocks.iter().any(|block| matches!(block, Block::ToolUse { .. }));
-        let stop_reason = if called && stop == StopReason::EndTurn { StopReason::ToolUse } else { stop };
-        let finished = matches!(stop_reason, StopReason::EndTurn | StopReason::ToolUse);
-        Completion {
-            blocks,
-            defects,
-            raw: (clean && finished).then_some(self.raw),
-            stop_reason,
-            usage: self.usage,
-            ..Completion::cancelled()
-        }
-    }
-}
-
 #[async_trait]
 impl LanguageModel for Ollama {
     async fn complete(
@@ -295,10 +278,7 @@ impl LanguageModel for Ollama {
             () = cancel.cancelled() => return Ok(Completion::cancelled()),
             found = self.lookup(&request.model) => found?,
         };
-        let may_quote = prompt::shows_calls(request.system.as_deref(), &request.messages);
-        let assembler = Assembler::new(request.tools.clone(), found.dialect.calls(), may_quote);
-        let raw = found.dialect.opening(false).to_owned();
-        let mut answer = Answer { assembler, raw, usage: Usage::default() };
+        let mut answer = Answer::new(found.dialect, &request);
         let stop = tokio::select! {
             biased;
             () = cancel.cancelled() => StopReason::Cancelled,

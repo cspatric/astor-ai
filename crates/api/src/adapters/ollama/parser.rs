@@ -433,12 +433,12 @@ fn tag_name(text: &str) -> Option<(String, usize)> {
 }
 
 /// Whether `text` is a strict prefix of one of `tags`.
-fn could_become(text: &str, tags: &[&str]) -> bool {
+pub fn could_become(text: &str, tags: &[&str]) -> bool {
     tags.iter().any(|tag| text.len() < tag.len() && tag.starts_with(text))
 }
 
 /// Length of the longest suffix of `text` that may be the start of a tag.
-fn held_back(text: &str, tags: &[&str]) -> usize {
+pub fn held_back(text: &str, tags: &[&str]) -> usize {
     text.rfind('<').map_or(0, |at| if could_become(&text[at..], tags) { text.len() - at } else { 0 })
 }
 
