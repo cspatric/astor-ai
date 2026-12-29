@@ -1,5 +1,6 @@
 mod edit;
 mod files;
+mod pictures;
 mod search;
 mod walk;
 
@@ -33,6 +34,11 @@ fn dispatch(ws: &Workspace, request: &ToolRequest, mode: Mode) -> Result<ToolOut
         tool::READ_FILE => files::read(ws, &parse(input)?, max).map(ToolOutcome::ok),
         tool::FIND_FILES => search::find(ws, &parse(input)?).map(ToolOutcome::ok),
         tool::SEARCH_FILES => search::search(ws, &parse(input)?, max).map(ToolOutcome::ok),
+        // It gets a name that was free, so there is nothing that it could replace.
+        tool::CREATE_IMAGE | tool::EDIT_IMAGE => {
+            let made = request.made.as_deref().unwrap_or_default();
+            change(pictures::plan(ws, &parse(input)?, made), None, mode)
+        }
         name => change(plan(ws, name, input), request.approved.as_ref(), mode),
     }
 }
@@ -151,6 +157,7 @@ mod tests {
             max_output_bytes: 20_000,
             approved,
             hide_secrets: false,
+            made: None,
         }
     }
 
@@ -420,6 +427,62 @@ mod tests {
         assert_eq!((change.kind, f.file("docs/a/b.md").as_str()), (ChangeKind::Create, "hi\n"));
         revert(&f.ws, &change);
         assert!(!f.ws.dir().join("docs/a/b.md").exists());
+    }
+
+    #[test]
+    fn a_picture_takes_the_place_of_no_other_and_can_be_undone() {
+        let f = Fixture::new();
+        let paint = |path: &str, made: &[u8]| {
+            let asked = request(tool::CREATE_IMAGE, json!({ "path": path }), None);
+            call(&f.ws, &ToolRequest { made: Some(made.to_vec()), ..asked }, Mode::Apply)
+        };
+        let saved = |outcome: &ToolOutcome| outcome.change.as_ref().map(|change| change.path.clone()).unwrap();
+        for (path, expected) in [
+            ("art/cat.png", "art/cat.png"),
+            ("art/cat.png", "art/cat-2.png"),
+            ("art/cat-2.JPG", "art/cat-3.png"),
+            ("Mr. Whiskers", "Mr. Whiskers.png"),
+            ("trip-2024.png", "trip-2024.png"),
+            ("trip-2024.png", "trip-2024-2.png"),
+        ] {
+            let planned = f.call_as(tool::CREATE_IMAGE, json!({ "path": path }), Mode::Preview);
+            assert!(!f.ws.dir().join(expected).exists(), "{path}: it was only planned");
+            let outcome = paint(path, b"\x89PNG\0one");
+            assert_eq!((saved(&planned).as_str(), saved(&outcome).as_str()), (expected, expected), "{path}");
+        }
+        let change = paint("dog.png", b"\x89PNG\0dog").change.unwrap();
+        assert_eq!(fs::read(f.ws.dir().join("dog.png")).unwrap(), b"\x89PNG\0dog");
+        assert!(!revert(&f.ws, &change).is_error && !f.ws.dir().join("dog.png").exists());
+
+        let change = paint("dog.png", b"\x89PNG\0dog").change.unwrap();
+        fs::write(f.ws.dir().join("dog.png"), b"\x89PNG\0retouched").unwrap();
+        assert!(revert(&f.ws, &change).is_error, "somebody has worked on it since");
+    }
+
+    #[test]
+    fn a_picture_goes_only_where_a_file_may_go() {
+        let f = Fixture::new();
+        f.write(".git/config", "old\n");
+        f.link("next.png", "nowhere.png");
+        for path in ["../cat.png", ".git/cat.png", ".", "src", "next.png"] {
+            let outcome = f.call_as(tool::CREATE_IMAGE, json!({ "path": path }), Mode::Preview);
+            assert!(outcome.is_error && outcome.change.is_none(), "{path}: {}", outcome.content);
+        }
+    }
+
+    #[test]
+    fn only_a_picture_that_is_there_can_be_changed() {
+        let f = Fixture::new();
+        f.write("beach.png", "photo");
+        f.write("logo.svg", "<svg/>");
+        let change = |picture: &str| {
+            f.call_as(tool::EDIT_IMAGE, json!({ "picture": picture, "path": "pink.png" }), Mode::Preview)
+        };
+        assert_eq!(change("beach.png").change.unwrap().path, "pink.png");
+        assert!(change("beech.png").content.contains("Did you mean: beach.png?"));
+        assert!(change("logo.svg").content.contains("use edit_file"));
+        // One that the user sent, which others look for.
+        assert!(!change("0190f6a4-0000-7000-8000-000000000001").is_error);
     }
 
     #[test]

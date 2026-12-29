@@ -105,6 +105,7 @@ impl ToolExecutor {
             max_output_bytes: budget.tool_output_bytes(),
             approved: None,
             hide_secrets: scene.settings.guardrails.covers(Category::Secrets),
+            made: None,
         };
         match self.permissions.review(work, scene, &conversation, call, access, &mut request).await? {
             Verdict::Granted => {}

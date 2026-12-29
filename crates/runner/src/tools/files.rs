@@ -98,8 +98,8 @@ pub fn read(ws: &Workspace, input: &ReadInput, max_bytes: usize) -> Result<Strin
 
 /// The message for the model, and the change to apply to `path`, if there is one.
 pub struct Plan {
-    path: PathBuf,
-    message: String,
+    pub path: PathBuf,
+    pub message: String,
     pub change: Option<FileChange>,
 }
 
@@ -265,7 +265,7 @@ fn write_atomically(
 }
 
 /// Explains to the model why `path`, which it wrote as `raw`, is not a file.
-fn check_file(ws: &Workspace, path: &Path, raw: &str) -> Result<(), ToolError> {
+pub fn check_file(ws: &Workspace, path: &Path, raw: &str) -> Result<(), ToolError> {
     if path.is_dir() {
         return Err(ToolError::new(format!("{raw} is a folder. Use list_directory to see what is inside.")));
     }

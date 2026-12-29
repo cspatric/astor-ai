@@ -17,6 +17,8 @@ pub mod tool {
     pub const FIND_FILES: &str = "find_files";
     pub const RUN_COMMAND: &str = "run_command";
     pub const DRAW_DIAGRAM: &str = "draw_diagram";
+    pub const CREATE_IMAGE: &str = "create_image";
+    pub const EDIT_IMAGE: &str = "edit_image";
     /// As Anthropic calls its own, which do the same.
     pub const WEB_SEARCH: &str = "web_search";
     pub const WEB_FETCH: &str = "web_fetch";
@@ -40,6 +42,10 @@ pub struct ToolRequest {
     /// Show nothing of what is in the files that keep secrets.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_secrets: bool,
+    /// What came out of a call that somebody else carries out and that leaves a
+    /// file here: a picture.
+    #[serde(default, with = "opt_base64", skip_serializing_if = "Option::is_none")]
+    pub made: Option<Vec<u8>>,
 }
 
 fn default_output_chars() -> usize {
