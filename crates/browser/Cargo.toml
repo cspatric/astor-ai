@@ -27,5 +27,11 @@ tracing-subscriber.workspace = true
 url = "2"
 xml5ever = "0.40"
 
+[dev-dependencies]
+futures-util.workspace = true
+http-body-util.workspace = true
+tempfile.workspace = true
+tower.workspace = true
+
 [lints]
 workspace = true

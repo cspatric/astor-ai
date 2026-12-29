@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>retry - Example Library 2.4</title>
+  <link rel="canonical" href="https://docs.example/2.4/retry.html">
+  <base href="/2.4/">
+</head>
+<body>
+  <a class="skip-link sr-only" href="#content">Skip to content</a>
+  <nav aria-label="Main"><a href="index.html">Home</a> <a href="search.html">Search</a></nav>
+  <aside class="toc"><ul><li><a href="retry.html#arguments">Arguments</a></li><li><a href="retry.html#example">Example</a></li></ul></aside>
+  <div id="content" role="main">
+    <h1>retry<a class="headerlink" href="#retry" title="Permalink">¶</a></h1>
+    <p>Calls a function again when it fails. See also <a href="timeout.html">timeout</a>.</p>
+    <h2 id="arguments">Arguments<a class="headerlink" href="#arguments" title="Permalink">¶</a></h2>
+    <table>
+      <thead><tr><th>Name</th><th>Type</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>times</code></td><td>int</td><td>How many times<br>3 without it</td></tr>
+        <tr><td><code>wait</code></td><td>float | None</td><td>Seconds between them. 2<sup>n</sup> without it</td></tr>
+      </tbody>
+    </table>
+    <h2 id="example">Example<a class="headerlink" href="#example" title="Permalink">¶</a></h2>
+    <div class="highlight-python"><table class="highlighttable"><tr>
+      <td class="linenos"><pre>1
+2
+3</pre></td>
+      <td class="code"><pre class="lang-python"><span class="k">def</span> <span class="nf">job</span>():
+    <span class="k">return</span> <span class="n">download</span>()
+<span class="n">retry</span>(job, times=<span class="mi">3</span>)</pre></td>
+    </tr></table><button class="copy">Copy</button></div>
+    <dl>
+      <dt>Raises</dt><dd>The last error, when no call works.</dd>
+      <dt>Added in</dt><dd>Version 2.1</dd>
+    </dl>
+    <ol start="3"><li>Third</li><li>Fourth
+      <ul><li>Nested</li></ul></li></ol>
+  </div>
+  <div role="contentinfo">Built with a generator of pages.</div>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>How do I split a string once? - Help - Example Forum</title>
+  <script type="application/ld+json">
+    {"@context": "https://schema.org", "@type": "DiscussionForumPosting", "headline": "How do I split a string once?",
+     "datePublished": "2026-12-02T14:05:00Z", "author": {"@type": "Person", "name": "ferris"}}
+  </script>
+</head>
+<body>
+  <header class="site-header"><a href="/">Example Forum</a> <a href="/login">Log in</a> <a href="/signup">Sign up</a></header>
+  <main id="topic">
+    <h1><a href="/t/1201">How do I split a string once?</a></h1>
+    <article id="post-1">
+      <div class="meta"><a href="/u/ferris">ferris</a> <time datetime="2026-12-02T14:05:00Z">2 Dec 2026</time></div>
+      <div class="body">
+        <p>I have <code>key=a=b</code> and I want <code>key</code> and <code>a=b</code>. This gives three parts:</p>
+        <pre><code class="language-rust">let parts: Vec&lt;_&gt; = line.split('=').collect();
+</code></pre>
+      </div>
+      <div class="actions"><button>Like</button><span>3 likes</span></div>
+    </article>
+    <article id="post-2">
+      <div class="meta"><a href="/u/crab">crab</a> <time datetime="2026-12-02T14:20:00Z">2 Dec 2026</time></div>
+      <div class="body">
+        <blockquote><p>I want <code>key</code> and <code>a=b</code>.</p></blockquote>
+        <p>That is <a href="https://doc.example/std/str#split_once"><code>split_once</code></a>:</p>
+        <pre><code class="language-rust">if let Some((key, value)) = line.split_once('=') {
+    // "key", and then "a=b"
+}
+</code></pre>
+        <p>It takes the <em>first</em> one. For the last there is <code>rsplit_once</code>.</p>
+      </div>
+      <div class="actions"><button>Like</button><span>12 likes</span></div>
+    </article>
+  </main>
+  <footer>Powered by a forum. <a href="/tos">Terms</a></footer>
+</body>
+</html>
