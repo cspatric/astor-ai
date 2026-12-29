@@ -105,6 +105,8 @@ pub struct Model {
     pub sees_only_words: Mutex<bool>,
     /// Names of the models in memory, as `/api/ps` reports them.
     pub loaded: Mutex<Vec<String>>,
+    /// How many times one was told to leave.
+    pub unloads: Mutex<usize>,
     /// What it answers about the user, and what it was asked.
     opinions: Mutex<VecDeque<Value>>,
     questions: Mutex<Vec<String>>,
@@ -254,6 +256,7 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
         return Json(judge(&model, &body)).into_response();
     }
     if body["keep_alive"] == 0 {
+        *model.unloads.lock().unwrap() += 1;
         model.loaded.lock().unwrap().retain(|loaded| *loaded != name);
         return Json(json!({ "done": true, "done_reason": "unload" })).into_response();
     }

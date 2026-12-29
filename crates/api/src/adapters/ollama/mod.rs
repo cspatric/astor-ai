@@ -41,7 +41,7 @@ use self::{
     prompt::pictures,
 };
 use super::{
-    Endpoint, Seat,
+    Easel, Endpoint, Seat,
     lines::{LineError, Lines},
 };
 
@@ -56,6 +56,8 @@ pub struct Ollama {
     /// Shares the graphics card. A model takes all the room it finds there, so
     /// the voice has to go in first. The room is then kept, even if it leaves.
     voice: Option<Seat>,
+    /// Takes the whole card, and most of the memory, while it paints.
+    easel: Option<Easel>,
     /// Served by the same program, but it is not one of the models: it takes no
     /// room on the graphics card, and nobody but the guardrails uses it.
     judge: String,
@@ -123,8 +125,8 @@ struct Running {
 }
 
 impl Ollama {
-    pub fn new(endpoint: Endpoint, voice: Option<Seat>, judge: String) -> Self {
-        Self { endpoint, known: Mutex::default(), voice, judge }
+    pub fn new(endpoint: Endpoint, voice: Option<Seat>, easel: Option<Easel>, judge: String) -> Self {
+        Self { endpoint, known: Mutex::default(), voice, easel, judge }
     }
 
     /// Installed models whose tool-call format this project speaks.
@@ -199,6 +201,7 @@ impl Ollama {
             return Ok(());
         }
         on_written(Written::Phase(Phase::LoadingModel));
+        OptionFuture::from(self.easel.as_ref().map(Easel::idle)).await;
         // Ollama may leave the new model waiting until the old one times out,
         // minutes later. A request still using the old one finishes.
         for other in loaded {

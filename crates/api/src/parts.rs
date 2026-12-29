@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use astor_core::{
-    agent::AgentRuntime,
+    agent::{AgentRuntime, Studio},
     conversations::ConversationService,
     domain::{
         guardrails::Rulebooks,
@@ -15,16 +15,16 @@ use astor_core::{
     gateway::{ModelGateway, Provider},
     guarded::GuardedModel,
     jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
-    line::TurnQueue,
+    line::{PainterInLine, TurnQueue},
     memory::{Learner, MemoryEngine},
-    ports::{Jobs as _, Judge, Signals, StoreResult, Web},
+    ports::{Jobs as _, Judge, Painter, Signals, StoreResult, Web},
     sighted::SightedModel,
 };
 use astor_store::{PostgresSignals, Store};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    adapters::{Anthropic, Browser, Endpoint, Ollama, OpenAi, QwenGuard, Runner, Seat, Speech},
+    adapters::{Anthropic, Browser, Easel, Endpoint, LonePainter, Ollama, OpenAi, QwenGuard, Runner, Seat, Speech},
     config::{Config, Remote},
     http::App,
     lexicons,
@@ -44,6 +44,7 @@ pub struct Parts {
     rules: Arc<Rulebooks>,
     speech: Option<Speech>,
     web: Option<Arc<dyn Web>>,
+    painter: Option<Arc<dyn Painter>>,
     hanging_up: CancellationToken,
 }
 
@@ -56,6 +57,7 @@ pub struct Outside {
     pub runner: Runner,
     pub speech: Option<Speech>,
     pub browser: Option<Browser>,
+    pub easel: Option<Easel>,
     pub lexicons: Vec<Lexicon>,
     pub rules: Rulebooks,
 }
@@ -91,6 +93,7 @@ impl Parts {
             runner: Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned()),
             speech: config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new),
             browser: config.browser_url.as_ref().map(Endpoint::new).transpose()?.map(Browser::new),
+            easel: config.painter_url.as_ref().map(Endpoint::new).transpose()?.map(Easel::new),
             lexicons,
             rules,
         })
@@ -98,20 +101,19 @@ impl Parts {
     }
 
     pub async fn join(outside: Outside) -> anyhow::Result<Self> {
-        let Outside { store, ollama, others, judge, runner, speech, browser, lexicons, rules } = outside;
+        let Outside { store, ollama, others, judge, runner, speech, browser, easel, lexicons, rules } = outside;
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
         let store = Arc::new(store);
         let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
-        let ollama = Arc::new(Ollama::new(ollama, seat, judge.name().to_owned()));
-        let home = Provider {
-            id: "ollama",
-            name: "Ollama",
-            is_remote: false,
-            // There is one graphics card, so one answer at a time.
-            model: Arc::new(TurnQueue::new(ollama.clone(), ollama.clone())),
-            models: ollama,
-        };
+        let ollama = Arc::new(Ollama::new(ollama, seat, easel.clone(), judge.name().to_owned()));
+        // There is one graphics card, so one answer or one picture at a time.
+        let line = Arc::new(TurnQueue::new(ollama.clone(), ollama.clone()));
+        let painter = easel.map(|easel| {
+            let painter = Arc::new(LonePainter { easel, models: ollama.clone(), speech: speech.clone() });
+            Arc::new(PainterInLine { painter, line: line.clone() }) as _
+        });
+        let home = Provider { id: "ollama", name: "Ollama", is_remote: false, model: line, models: ollama };
         let (gateway, rules) = (Arc::new(ModelGateway::new(home, others)), Arc::new(rules));
         let judge: Arc<dyn Judge> = Arc::new(judge);
         let guarded = GuardedModel {
@@ -127,7 +129,13 @@ impl Parts {
             files: store.clone(),
             settings: store.clone(),
         });
-        let tools = ToolRegistry::builtin();
+        let mut tools = ToolRegistry::builtin();
+        if painter.is_some() {
+            tools = tools.with_pictures();
+        }
+        if browser.is_some() {
+            tools = tools.with_web();
+        }
         Ok(Self {
             store,
             signals: Arc::new(signals),
@@ -135,12 +143,13 @@ impl Parts {
             model,
             judge,
             runner: Arc::new(runner),
-            tools: Arc::new(if browser.is_some() { tools.with_web() } else { tools }),
+            tools: Arc::new(tools),
             sieve: Arc::new(Sieve::new(&lexicons)),
             lexicons: lexicons.into(),
             rules,
             speech,
             web: browser.map(|browser| Arc::new(browser) as _),
+            painter,
             hanging_up,
         })
     }
@@ -170,6 +179,7 @@ impl Parts {
             workspace: self.runner.clone(),
             speech: self.speech.clone(),
             web: self.web.clone(),
+            painter: self.painter.clone(),
             closing,
         }
     }
@@ -185,7 +195,8 @@ impl Parts {
             self.tools.clone(),
             self.rules.clone(),
         );
-        let agent = Arc::new(agent.with_web(self.web.clone()));
+        let studio = self.painter.clone().map(|painter| Studio { painter, sent: None });
+        let agent = Arc::new(agent.with_web(self.web.clone()).with_studio(studio));
         let learner = Learner {
             conversations: self.store.clone(),
             messages: self.store.clone(),

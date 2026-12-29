@@ -26,8 +26,8 @@ use astor_core::{
     gateway::ModelGateway,
     memory::MemoryEngine,
     ports::{
-        Changes, Conversations, Files, GuardrailLog, Health, Jobs, Judge, LanguageModel, Memories, Messages, RunLog,
-        Runs, SettingsStore, Signals, Web, Workspace,
+        Changes, Conversations, Files, GuardrailLog, Health, Jobs, Judge, LanguageModel, Memories, Messages, Painter,
+        RunLog, Runs, SettingsStore, Signals, Web, Workspace,
     },
 };
 use axum::{
@@ -82,6 +82,7 @@ pub struct App {
     pub speech: Option<Speech>,
     /// The internet, if there is a way to it.
     pub web: Option<Arc<dyn Web>>,
+    pub painter: Option<Arc<dyn Painter>>,
     /// Ends the event streams, which would otherwise hold the shutdown.
     pub closing: CancellationToken,
 }
