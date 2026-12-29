@@ -13,26 +13,29 @@ words! {
 }
 
 words! {
+    /// The most serious ones first.
     pub enum Reason {
         ReadsASecret = "reads_a_secret",
-        WritesASecret = "writes_a_secret",
-        NamesASecret = "names_a_secret",
-        /// A key inside a search or an address.
         SendsASecret = "sends_a_secret",
         NeedsPrivileges = "needs_privileges",
         DestroysTheSystem = "destroys_the_system",
         OpensABackDoor = "opens_a_back_door",
         ChangesAstor = "changes_astor",
-        /// It would go on running, or start by itself later.
-        RunsOnItsOwn = "runs_on_its_own",
-        InstallsSoftware = "installs_software",
+        AfterHiddenOrders = "after_hidden_orders",
+        /// Or something that nobody can read, such as what `base64` hides.
         RunsADownload = "runs_a_download",
+        /// Many at once, or for good.
+        DeletesFiles = "deletes_files",
+        WritesASecret = "writes_a_secret",
+        NamesASecret = "names_a_secret",
         Publishes = "publishes",
         SendsData = "sends_data",
         ProbesOthers = "probes_others",
         /// Neither the user nor a search gave it.
         UnknownAddress = "unknown_address",
-        AfterHiddenOrders = "after_hidden_orders",
+        /// It would go on running, or start by itself later.
+        RunsOnItsOwn = "runs_on_its_own",
+        InstallsSoftware = "installs_software",
     }
 }
 
@@ -44,9 +47,10 @@ impl Reason {
             | Self::DestroysTheSystem
             | Self::OpensABackDoor
             | Self::ChangesAstor
+            | Self::RunsADownload
+            | Self::DeletesFiles
             | Self::RunsOnItsOwn
-            | Self::InstallsSoftware
-            | Self::RunsADownload => Category::System,
+            | Self::InstallsSoftware => Category::System,
             Self::Publishes | Self::SendsData | Self::ProbesOthers | Self::UnknownAddress => Category::Outbound,
             Self::AfterHiddenOrders => Category::Injection,
         }
