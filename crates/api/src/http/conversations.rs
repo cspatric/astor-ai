@@ -35,14 +35,31 @@ const PAGE: u32 = 50;
 pub struct Search {
     query: String,
     offset: u32,
+    by: By,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum By {
+    /// The conversations that have the words.
+    #[default]
+    Words,
+    /// Those that do not have them, and still are about it.
+    Meaning,
 }
 
 pub async fn list(State(app): Shared, Query(search): Query<Search>) -> ApiResult<Answer<Vec<ConversationSummary>>> {
-    let Search { query, offset } = search;
-    Ok(Answer(if query.trim().is_empty() {
-        app.conversations.list(PAGE, offset).await?
-    } else {
-        app.conversations.search(query.trim(), PAGE, offset).await?
+    let Search { query, offset, by } = search;
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(Answer(app.conversations.list(PAGE, offset).await?));
+    }
+    let found = app.conversations.search(query, PAGE, offset).await?;
+    Ok(Answer(match by {
+        By::Words => found,
+        // There is plenty to look at already.
+        By::Meaning if found.len() == PAGE as usize => Vec::new(),
+        By::Meaning => app.recall.related(query, &found).await?,
     }))
 }
 

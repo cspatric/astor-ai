@@ -180,6 +180,7 @@ impl Parts {
         App {
             service: ConversationService::new(&self.store, self.gateway.clone(), self.runner.clone(), memory.clone()),
             memory,
+            recall: self.recall.clone(),
             conversations: self.store.clone(),
             messages: self.store.clone(),
             files: self.store.clone(),

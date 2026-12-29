@@ -60,6 +60,7 @@ async fn without_the_small_model_the_words_are_enough() {
     let chat = app.conversation("ask").await;
     assert!(find(&app, &chat, "color of the drawing").await.0.contains("Astor: Blue."));
     assert!(find(&app, &chat, "logo").await.0.contains("Nothing like that was said"));
+    assert_eq!(app.get("/v1/conversations?query=logo&by=meaning").await, json!([]));
 }
 
 #[tokio::test]
@@ -86,6 +87,28 @@ async fn no_conversation_knows_of_the_others_if_the_user_does_not_want_it() {
     assert!(read.contains("search_conversations is not available"), "{read}");
     app.let_it_think().await;
     assert_eq!(app.database.count("select count(*) from passages").await, 0);
+    assert_eq!(app.get("/v1/conversations?query=logo&by=meaning").await, json!([]));
     // The words are still there for the user.
     assert_eq!(app.get("/v1/conversations?query=drawing").await.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_search_also_finds_conversations_about_the_same() {
+    let app = after_two_talks(MEANINGS).await;
+    let snippets = async |query: &str| {
+        let found = app.get(&format!("/v1/conversations?query={query}")).await;
+        found.as_array().unwrap().iter().map(|found| found["snippet"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(snippets("logo").await, [""; 0]);
+    assert_eq!(snippets("logo&by=meaning").await, ["Blue."]);
+    // Those that have the words come with the others.
+    assert_eq!(snippets("drawing").await, ["which color for the drawing?"]);
+    assert_eq!(snippets("drawing&by=meaning").await, [""; 0]);
+
+    // The computer is busy, and looking for words takes nothing from it.
+    app.model.will_reply([Reply::text(&"A long answer. ".repeat(100)).slow()]);
+    let run = app.say(&app.conversation("ask").await, "Tell me more").await;
+    let mut events = app.follow(&run, 0);
+    events.until("content_block_delta").await;
+    assert_eq!((snippets("logo&by=meaning").await.len(), snippets("drawing").await.len()), (0, 1));
 }

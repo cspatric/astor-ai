@@ -29,6 +29,7 @@ use astor_core::{
         Changes, Conversations, Files, GuardrailLog, Health, Jobs, Judge, LanguageModel, Memories, Messages, Painter,
         RunLog, Runs, SettingsStore, Signals, Web, Workspace,
     },
+    recall::Recall,
 };
 use axum::{
     Router,
@@ -59,6 +60,7 @@ const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 pub struct App {
     pub service: ConversationService,
     pub memory: Arc<MemoryEngine>,
+    pub recall: Arc<Recall>,
     pub conversations: Arc<dyn Conversations>,
     pub messages: Arc<dyn Messages>,
     pub files: Arc<dyn Files>,
