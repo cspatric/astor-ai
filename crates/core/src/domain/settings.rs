@@ -18,6 +18,7 @@ use crate::domain::{
 pub struct Settings {
     pub user_name: String,
     pub custom_instructions: String,
+    /// Without one, Astor chooses for each message.
     pub default_model: Option<String>,
     pub default_mode: Mode,
     pub default_effort: Effort,

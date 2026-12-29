@@ -36,7 +36,7 @@ use crate::{
         progress::{self, Progress, Step},
         promise,
         prompt::{self, Role, StopReason, plain_text},
-        run::{Delta, Ending, Phase, Run, RunEvent, RunKind, RunStatus},
+        run::{Delta, Ending, Instead, Phase, Run, RunEvent, RunKind, RunStatus},
         sorter::Sorter,
         text::shorten,
         title,
@@ -44,12 +44,13 @@ use crate::{
         unasked,
     },
     ports::{
-        Calls, Changes, Completion, Conversations, GuardrailLog, LanguageModel, Messages, ModelError, Models, Purpose,
-        Request, Runs, SettingsStore, Signals, StoreError, StoreResult, Ticket, Urgency, Web, Workspace,
-        WorkspaceError, Written,
+        Calls, Changes, Completion, Conversations, GuardrailLog, LanguageModel, Messages, ModelError, Purpose, Request,
+        Runs, SettingsStore, Signals, StoreError, StoreResult, Ticket, Urgency, Web, Workspace, WorkspaceError,
+        Written,
     },
     recall::Recall,
     recorder::Recorder,
+    router::{self, Asked, Chosen, Router},
     stop::{Reason, Stop},
 };
 
@@ -95,7 +96,7 @@ pub struct AgentRuntime {
     changes: Arc<dyn Changes>,
     settings: Arc<dyn SettingsStore>,
     model: Arc<dyn LanguageModel>,
-    models: Arc<dyn Models>,
+    router: Arc<Router>,
     context: ContextManager,
     executor: ToolExecutor,
 }
@@ -133,7 +134,7 @@ impl AgentRuntime {
         store: &Arc<S>,
         signals: Arc<dyn Signals>,
         model: Arc<dyn LanguageModel>,
-        models: Arc<dyn Models>,
+        router: Arc<Router>,
         workspace: Arc<dyn Workspace>,
         tools: Arc<ToolRegistry>,
         rules: Arc<Rulebooks>,
@@ -168,7 +169,7 @@ impl AgentRuntime {
                 recall: None,
             },
             model,
-            models,
+            router,
         }
     }
 
@@ -202,47 +203,81 @@ impl AgentRuntime {
     }
 
     async fn answer(&self, work: &Work<'_>) -> Result<RunStatus, AgentError> {
-        let mut earlier = None;
+        let (mut earlier, mut answering) = (None, None);
+        let (mut failed, mut failure) = (Vec::new(), None);
         loop {
             if let Some(status) = work.stopped()? {
                 return Ok(status);
             }
-            let scene = self.scene(work.run.conversation_id).await?;
-            let effort = scene.conversation.effort;
-            let mut budget = scene.budget().or_as_learned_by(earlier.as_ref());
-            let progress = Progress::of(&scene.thread, work.run.id);
-            match progress.next(effort) {
-                Step::Ask if progress.steps >= effort.max_steps() => {
-                    return Err(AgentError::TooManySteps(effort.max_steps()));
+            let scene = match self.scene(work.run.conversation_id, Some((work.run.id, &failed))).await {
+                // Nobody is left to try. What went wrong first says the most.
+                Err(AgentError::Model(ModelError::NoneInstalled)) if let Some(error) = failure.take() => {
+                    return Err(error);
                 }
-                Step::Ask => self.ask(work, &scene, &mut budget).await?,
-                Step::Conclude => self.conclude(work, scene, &mut budget).await?,
-                Step::Act => {
-                    let halt = self.act(work, &scene, progress, &budget).await?;
-                    if halt && work.stopped()?.is_none() {
-                        return Ok(RunStatus::Completed);
-                    }
-                }
-                Step::Review => self.review(work, &scene, &progress.unreviewed, &budget).await?,
-                Step::Confirm if self.only_promised(work, &scene, &budget).await => {
-                    let scene = Scene { aside: Some(promise::REMINDER), ..scene };
-                    self.ask(work, &scene, &mut budget).await?;
-                }
-                Step::Confirm | Step::Finish => return Ok(RunStatus::Completed),
+                scene => scene?,
+            };
+            let (is_automatic, model) = (scene.conversation.is_automatic(), scene.model.id.clone());
+            if is_automatic && answering.as_ref() != Some(&model) {
+                work.emit(RunEvent::ModelChosen { model: model.clone(), instead_of: scene.instead_of.clone() });
+                answering = Some(model.clone());
             }
-            earlier = Some(budget);
+            let mut budget = scene.budget().or_as_learned_by(earlier.as_ref());
+            match self.step(work, scene, &mut budget).await {
+                Ok(Some(status)) => return Ok(status),
+                Ok(None) => earlier = Some(budget),
+                Err(AgentError::Model(error)) if is_automatic && let Some(reason) = router::unfit(&error) => {
+                    tracing::warn!(model, %error, "somebody else has to answer");
+                    failed.push(Instead { model, reason });
+                    failure.get_or_insert(AgentError::Model(error));
+                    earlier = None;
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
 
-    async fn scene(&self, conversation: Uuid) -> Result<Scene, AgentError> {
+    /// Does what comes next in a run. Tells how it ended, once there is nothing left.
+    async fn step(&self, work: &Work<'_>, scene: Scene, budget: &mut Budget) -> Result<Option<RunStatus>, AgentError> {
+        let effort = scene.conversation.effort;
+        let progress = Progress::of(&scene.thread, work.run.id);
+        match progress.next(effort) {
+            Step::Ask if progress.steps >= effort.max_steps() => {
+                return Err(AgentError::TooManySteps(effort.max_steps()));
+            }
+            Step::Ask => self.ask(work, &scene, budget).await?,
+            Step::Conclude => self.conclude(work, scene, budget).await?,
+            Step::Act => {
+                let halt = self.act(work, &scene, progress, budget).await?;
+                if halt && work.stopped()?.is_none() {
+                    return Ok(Some(RunStatus::Completed));
+                }
+            }
+            Step::Review => self.review(work, &scene, &progress.unreviewed, budget).await?,
+            Step::Confirm if self.only_promised(work, &scene, budget).await => {
+                let scene = Scene { aside: Some(promise::REMINDER), ..scene };
+                self.ask(work, &scene, budget).await?;
+            }
+            Step::Confirm | Step::Finish => return Ok(Some(RunStatus::Completed)),
+        }
+        Ok(None)
+    }
+
+    /// What a step starts from. When it is part of an answer, with who has to give
+    /// it: `answer` is the run, and the models that have failed in it.
+    async fn scene(&self, conversation: Uuid, answer: Option<(Uuid, &[Instead])>) -> Result<Scene, AgentError> {
         let conversation = self.conversations.get(conversation).await?;
         let settings = self.settings.load().await?;
-        let model = settings.apply_to(self.models.find(&conversation.model).await?);
         let thread = match conversation.active_leaf_id {
             Some(leaf) => self.messages.thread(leaf).await?,
             None => Vec::new(),
         };
-        Ok(Scene { conversation, thread, model, settings, aside: None, functions: Functions::default() })
+        let asked = Asked { conversation: &conversation, thread: &thread, settings: &settings };
+        let Chosen { model, instead_of } = match answer {
+            Some((run, failed)) => self.router.choose(&asked, run, failed).await?,
+            None => Chosen { model: self.router.find(&asked).await?, instead_of: None },
+        };
+        let functions = Functions::default();
+        Ok(Scene { conversation, thread, model, instead_of, settings, aside: None, functions })
     }
 
     /// Does what the last message asked for, and saves the results as one
@@ -267,7 +302,7 @@ impl AgentRuntime {
 
     /// Summarizes because the user asked.
     async fn compact_now(&self, work: &Work<'_>) -> Result<RunStatus, AgentError> {
-        let scene = self.scene(work.run.conversation_id).await?;
+        let scene = self.scene(work.run.conversation_id, None).await?;
         let budget = scene.budget();
         let request = self.context.request(&scene, scene.compaction(), &budget);
         let done = self.context.compact(work, &scene, request, &budget, None).await?;
@@ -467,7 +502,7 @@ impl AgentRuntime {
     /// Loads the model and has it read the conversation ahead of time, so that
     /// the first answer of a spoken conversation starts sooner.
     pub async fn warm_up(&self, conversation: Uuid, stop: &Stop) -> Result<(), AgentError> {
-        let scene = self.scene(conversation).await?;
+        let scene = self.scene(conversation, None).await?;
         // The others are always ready, and charge for reading.
         if scene.model.is_remote {
             return Ok(());
@@ -483,7 +518,7 @@ impl AgentRuntime {
 
     /// Finds a better title after the first answer. Nobody waits for it.
     pub async fn suggest_title(&self, conversation: Uuid, stop: &Stop) -> Result<(), AgentError> {
-        let scene = self.scene(conversation).await?;
+        let scene = self.scene(conversation, None).await?;
         let requests = scene.thread.iter().filter(|message| message.is_request()).count();
         let was_declined = scene.thread.iter().any(|message| message.stop_reason == Some(StopReason::Refusal));
         if scene.conversation.titled_by_user || requests != 1 || was_declined {

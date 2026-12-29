@@ -8,6 +8,7 @@
 //! - [`recall`]: finding what was said in other conversations.
 //! - [`jobs`]: background work, and the worker that runs it.
 //! - [`gateway`]: one door to every model, whoever serves it.
+//! - [`router`]: who answers, when the user leaves the choice to Astor.
 //! - [`guarded`]: what is asked and answered goes through it, both ways.
 //! - [`sighted`]: has pictures seen, or told to the models that cannot see.
 //! - [`mod@line`]: who gets to use the graphics card next.
@@ -30,6 +31,7 @@ pub mod ports;
 pub mod recall;
 pub mod recorder;
 pub mod room;
+pub mod router;
 pub mod sighted;
 pub mod stop;
 #[cfg(any(test, feature = "testing"))]

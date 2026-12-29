@@ -1,0 +1,42 @@
+# 14. Each message goes to the model that does it best
+
+**Problem.** The best programmer that fits on a small computer takes 25 GB and a minute to load, which is a lot to wait
+for "good morning". The one that talks fast, and sees, programs poorly. Another one knows about security. Nobody wants
+to choose at each message, and the largest one does not always find the memory it needs.
+
+**Decision.** A conversation can have `auto` in the place of a model, as new ones do. Then Astor chooses for each
+message, in this order:
+
+1. Whoever began an answer ends it.
+2. A conversation where the last answer came from a model that programs, or from the one for security, goes on with it.
+3. A file with a program in it, some code, or a folder ask for the one that programs. Words such as "pentest" or a CVE
+   ask for the one that knows about security.
+4. For any other message, [Qwen3-Embedding-0.6B][embedding] says what it is about. It compares the message with 56
+   examples in English, and the 3 closest ones of each kind decide. A picture goes to a model that sees.
+
+The settings say who does each kind of work, in `roles`. Then comes whether they can: a model needs 85% of the size of
+its file, counting the memory that is free and all of the graphics card, and a context where the conversation fits.
+When the first one cannot, or fails to load, the next one answers, and the page is told who should have done it and why.
+
+A model that the user chooses is never replaced, and nothing goes to a model that lives elsewhere unless it has one of
+the roles.
+
+**What it gives.** Of 125 messages in eleven languages, written for this, 121 went to the right model. The first message
+ever waits from 4 to 10 seconds for the examples to be read, once. After that it takes 60 to 180 ms, and up to 2 seconds
+when the small model has to load. The 85% was also measured: with a model of 26 GB and that much of it in memory, 16
+tokens a second still come out. With less, the disk is read for every word.
+
+**What was turned down.**
+
+- *Asking a large model where the message should go.* It would have to be loaded, and that is what takes long.
+- *Only words and patterns.* They know a file by its name, but "my page is ugly, make it better" has none, and there
+  would be lists to keep in every language.
+- *Choosing again at each message*, whatever came before. "Thanks!" would send away a model that takes a minute to come
+  back, and that has read the whole project.
+- *The average of the examples of each kind*, instead of the closest ones. It was right 117 times, because programming
+  is many different things.
+
+**What it costs.** Now and then the wrong model answers, and the user has to choose one by hand. A conversation that
+started with programming stays with the one that programs, even if it ends up being about something else.
+
+[embedding]: https://huggingface.co/Qwen/Qwen3-Embedding-0.6B

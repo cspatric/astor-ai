@@ -7,6 +7,7 @@ This follows [Keep a Changelog](https://keepachangelog.com) and [Semantic Versio
 The first version of the backend:
 
 - Conversations with branches, search, and export, for the Qwen3 models in Ollama that are a mixture of experts: Coder, Coder Next, and the ones that are not only for code. GLM-4.7-Flash, Qwen3.5, and Qwen3.8 work too, and the last two see.
+- A choice of model for each message, by what it asks for: to program, to talk, to look at a picture, or about security. When there is no memory for the best one, the next one answers. The user can always choose.
 - Models that think before they answer and show what they think, for as long as the effort of the conversation lets them.
 - Pictures in a conversation, for the models that see. The others are told what is in them.
 - An agent with twelve tools, which asks before it changes anything, shows the difference, and can undo its edits.

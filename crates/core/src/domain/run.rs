@@ -56,6 +56,25 @@ words! {
     }
 }
 
+words! {
+    /// Why a model cannot answer for now.
+    pub enum Unfit {
+        /// There is not enough of it free.
+        Memory = "memory",
+        /// The conversation is longer than what it can read.
+        Context = "context",
+        /// It is gone, or whoever serves it does not answer.
+        Unavailable = "unavailable",
+    }
+}
+
+/// Who should have answered, and could not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Instead {
+    pub model: String,
+    pub reason: Unfit,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Run {
     pub id: Uuid,
@@ -75,6 +94,11 @@ pub struct Run {
 pub enum RunEvent {
     Status {
         phase: Phase,
+    },
+    /// Who answers, when the choice was left to Astor.
+    ModelChosen {
+        model: String,
+        instead_of: Option<Instead>,
     },
     MessageStart {
         model: String,

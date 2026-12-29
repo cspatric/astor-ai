@@ -27,6 +27,8 @@ written in Rust.
   checked from the outside, so a model without any limits gets the same ones. You choose which apply.
 - **A voice.** You can talk to it and interrupt it. On a computer with an NVIDIA card, it breathes and changes its tone
   as a person does; on any other, a lighter voice takes its place.
+- **The right model for each message.** One programs, another talks and sees, and another knows about security. Astor
+  chooses, says who answered, and falls back on another one when the memory is not enough. Or you choose.
 - **Pictures.** With that card, it also paints what you describe, and changes the pictures in your folder.
 - **The shape of the Claude API.** Content blocks, events, tools, stop reasons, and errors follow the Messages API, so
   its SDKs work with your local models, and Claude fits behind the same door as they do.

@@ -9,7 +9,7 @@ use crate::{
         Kind, Problem,
         budget::Budget,
         change::Change,
-        conversation::{Conversation, ConversationPatch, Effort, Mode, NewConversation},
+        conversation::{AUTO, Conversation, ConversationPatch, Effort, Mode, NewConversation},
         memory::own_words,
         message::{Block, Message, NewMessage},
         notes::{self, Notes},
@@ -21,8 +21,8 @@ use crate::{
     jobs,
     memory::MemoryEngine,
     ports::{
-        Calls, Changes, Conversations, Jobs, Messages, Models, NewJob, NewRun, Runs, SettingsStore, Start, StoreError,
-        Workspace,
+        Calls, Changes, Conversations, Jobs, Messages, ModelError, Models, NewJob, NewRun, Runs, SettingsStore, Start,
+        StoreError, Workspace,
     },
 };
 
@@ -100,18 +100,16 @@ impl ConversationService {
 
     pub async fn create(&self, choices: Choices) -> Result<Conversation, Problem> {
         let settings = self.settings.load().await?;
-        let model = if let Some(id) = choices.model.or(settings.default_model) {
-            self.models.find(&id).await?
-        } else {
-            self.models.installed().await?.into_iter().next().ok_or_else(|| {
-                Problem::new(Kind::NotFound, "no_model", "There is no model that can work with code and tools.")
-            })?
+        let model = match choices.model.or(settings.default_model) {
+            Some(id) if id != AUTO => self.models.find(&id).await?.id,
+            _ if self.models.installed().await?.is_empty() => return Err(ModelError::NoneInstalled.into()),
+            _ => AUTO.to_owned(),
         };
         // Asking for the listing both checks the folder and resolves its path.
         let workspace = self.workspace.folders(&choices.workspace.unwrap_or_default()).await?;
         let new = NewConversation {
             title: title::UNTITLED.to_owned(),
-            model: model.id,
+            model,
             workspace: workspace.path,
             mode: choices.mode.unwrap_or(settings.default_mode),
             effort: choices.effort.unwrap_or(settings.default_effort),
@@ -126,7 +124,7 @@ impl ConversationService {
                 return Err(Problem::invalid("title_empty", "The title cannot be empty."));
             }
         }
-        if let Some(model) = &mut patch.model {
+        if let Some(model) = patch.model.as_mut().filter(|model| *model != AUTO) {
             *model = self.models.find(model).await?.id;
         }
         if let Some(workspace) = &mut patch.workspace {
@@ -284,7 +282,14 @@ impl ConversationService {
 
     async fn check_size(&self, conversation: &Conversation, content: &[Block]) -> Result<(), Problem> {
         let settings = self.settings.load().await?;
-        let model = settings.apply_to(self.models.find(&conversation.model).await?);
+        let model = if conversation.is_automatic() {
+            // Whoever is chosen has to read it, and is not chosen yet.
+            let near = self.models.installed().await?.into_iter().filter(|model| !model.is_remote);
+            let widest = near.map(|model| settings.apply_to(model)).max_by_key(|model| model.context_window);
+            widest.ok_or(ModelError::NoneInstalled)?
+        } else {
+            settings.apply_to(self.models.find(&conversation.model).await?)
+        };
         let budget = Budget::new(&model, settings.summarize_at, conversation.effort);
         let chars = content.iter().map(|block| match block {
             Block::Text { text } | Block::Attachment { text, .. } => text.len(),

@@ -13,7 +13,7 @@ use crate::{
         model::Model,
         notes::{system_prompt, was_spoken},
         prompt::{self, plain_text},
-        run::{Phase, RunEvent},
+        run::{Instead, Phase, RunEvent},
         settings::Settings,
         thread::{NO_SUMMARY, SUMMARIZE, can_start_tail, cut_point, lengths, prompt},
         tools::ToolRegistry,
@@ -33,6 +33,8 @@ pub(super) struct Scene {
     /// From the first message to the end of the visible thread.
     pub thread: Vec<Message>,
     pub model: Model,
+    /// Who should have been there in its place.
+    pub instead_of: Option<Instead>,
     pub settings: Settings,
     /// Said to the model after the thread, for one step only, and never kept.
     pub aside: Option<&'static str>,

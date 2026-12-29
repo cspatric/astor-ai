@@ -83,6 +83,22 @@ an address in the environment. A model is asked for by its id, and what comes be
 Providers never stand in for each other. A remote one reads what the conversation reads, files included, so using it is
 always a choice of the user, and what nobody asked for, such as learning about them, stays at home.
 
+### Choosing who answers
+
+One model programs better than the others, another one answers in a second and sees pictures, and another knows about
+security. Unless the user picks one, the [`Router`](../crates/core/src/router.rs) does it for each message, by
+[rules](../crates/core/src/domain/routing.rs) that need no model to be tested.
+
+- **It goes by what is plain first**: who has already begun, what the conversation is about, a file named in the
+  message. Only for the rest does the small model of the [other conversations](#other-conversations) say what a message
+  is about.
+- **Then by who can.** A model without enough memory, or with a context that is too short, gives its place to the next
+  one, and so does one that fails to load. The event `model_chosen` says who answers, and in whose place.
+- **It changes models as little as it can.** Loading one takes up to a minute, and then it has everything to read.
+
+[Decision 14](decisions/0014-each-message-goes-to-the-model-that-does-it-best.md) has the order, and how often it is
+right.
+
 ## A message, from start to end
 
 ```mermaid

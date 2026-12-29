@@ -24,6 +24,8 @@ pub enum ModelError {
     Busy(String),
     #[error("The model {0} is not installed, or is not one that Astor can use.")]
     Missing(String),
+    #[error("There is no model that can work with code and tools.")]
+    NoneInstalled,
     #[error("The conversation no longer fits the context of the model.")]
     ContextOverflow,
     /// With the id of the model.
@@ -48,6 +50,7 @@ impl ModelError {
             Self::Unauthorized(_) => (Kind::Upstream, "model_unauthorized"),
             Self::Busy(_) => (Kind::Unavailable, "model_rate_limited"),
             Self::Missing(_) => (Kind::NotFound, "model_missing"),
+            Self::NoneInstalled => (Kind::NotFound, "no_model"),
             Self::ContextOverflow => (Kind::TooLarge, "context_overflow"),
             Self::NoMemory(_) => (Kind::Unavailable, "not_enough_memory"),
             Self::Incomplete => (Kind::Upstream, "answer_incomplete"),

@@ -115,6 +115,8 @@ pub struct Model {
     is_whole: Mutex<bool>,
     /// Whether the graphics card is too small for a whole model.
     pub is_tight: Mutex<bool>,
+    /// The models that there is no memory for.
+    pub too_large: Mutex<Vec<String>>,
     /// What it answers about the user, and what it was asked.
     opinions: Mutex<VecDeque<Value>>,
     questions: Mutex<Vec<String>>,
@@ -301,6 +303,10 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
         *model.unloads.lock().unwrap() += 1;
         model.loaded.lock().unwrap().retain(|loaded| *loaded != name);
         return Json(json!({ "done": true, "done_reason": "unload" })).into_response();
+    }
+    if model.too_large.lock().unwrap().contains(&name) {
+        let error = json!({ "error": "model requires more system memory (21.4 GiB) than is available (9.1 GiB)" });
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(error)).into_response();
     }
     if let Some(layers) = body["options"].get("num_gpu") {
         model.placed.lock().unwrap().push((name.clone(), layers.clone()));

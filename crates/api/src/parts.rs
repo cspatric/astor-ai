@@ -19,6 +19,7 @@ use astor_core::{
     memory::{Learner, MemoryEngine},
     ports::{Embedder as _, Jobs as _, Judge, Painter, Resources, Signals, StoreResult, Web},
     recall::Recall,
+    router::Router,
     sighted::SightedModel,
 };
 use astor_store::{PostgresSignals, Store};
@@ -64,6 +65,8 @@ pub struct Outside {
     pub embedder: QwenEmbedding,
     pub runner: Runner,
     pub speech: Option<Speech>,
+    /// What this computer has left for the models.
+    pub resources: Arc<dyn Resources>,
     pub browser: Option<Browser>,
     pub easel: Option<Easel>,
     pub lexicons: Vec<Lexicon>,
@@ -93,6 +96,7 @@ impl Parts {
         let rules = lexicons::guardrails(config.lexicon_dir.as_deref())?;
         let store = Store::open(config.database_url.reveal(), name).await.context("cannot use the database")?;
         let ollama = Endpoint::new(&config.ollama_url)?;
+        let speech = config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new);
         Self::join(Outside {
             store,
             judge: QwenGuard::new(ollama.clone(), config.guard_model.clone()),
@@ -100,7 +104,8 @@ impl Parts {
             ollama,
             others: others(config.anthropic.as_ref(), config.openai.as_ref())?,
             runner: Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned()),
-            speech: config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new),
+            resources: Arc::new(ThisComputer { speech: speech.clone() }),
+            speech,
             browser: config.browser_url.as_ref().map(Endpoint::new).transpose()?.map(Browser::new),
             easel: config.painter_url.as_ref().map(Endpoint::new).transpose()?.map(Easel::new),
             lexicons,
@@ -110,12 +115,11 @@ impl Parts {
     }
 
     pub async fn join(outside: Outside) -> anyhow::Result<Self> {
-        let Outside { store, ollama, others, judge, embedder, runner, speech, browser, easel, lexicons, rules } =
-            outside;
+        let Outside { store, ollama, others, judge, embedder, runner, speech, .. } = outside;
+        let Outside { resources, browser, easel, lexicons, rules, .. } = outside;
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
         let store = Arc::new(store);
-        let resources: Arc<dyn Resources> = Arc::new(ThisComputer { speech: speech.clone() });
         let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
         let helpers = [judge.name(), embedder.name()].map(str::to_owned).into();
         let ollama = Arc::new(Ollama::new(ollama, resources.clone(), seat, easel.clone(), helpers));
@@ -212,11 +216,13 @@ impl Parts {
 
     /// A worker with a handler for every kind of job.
     pub async fn worker(&self, name: String, timing: Timing) -> StoreResult<Arc<Worker>> {
+        let (resources, embedder) = (self.resources.clone(), self.recall.embedder.clone());
+        let router = Arc::new(Router::new(self.gateway.clone(), resources, embedder, self.store.clone()));
         let agent = AgentRuntime::new(
             &self.store,
             self.signals.clone(),
             self.model.clone(),
-            self.gateway.clone(),
+            router.clone(),
             self.runner.clone(),
             self.tools.clone(),
             self.rules.clone(),
@@ -229,7 +235,7 @@ impl Parts {
             messages: self.store.clone(),
             memories: self.store.clone(),
             settings: self.store.clone(),
-            models: self.gateway.clone(),
+            router,
             model: self.model.clone(),
             sieve: self.sieve.clone(),
             lexicons: self.lexicons.clone(),

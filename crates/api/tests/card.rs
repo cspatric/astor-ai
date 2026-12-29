@@ -144,7 +144,7 @@ async fn what_is_left_of_this_computer_can_be_seen() {
     let (app, _, chat) = start().await;
     talk(&app, &chat, false).await;
     let left = app.get("/v1/system/resources").await;
-    assert!(left["memory"]["total"].as_u64().unwrap() > left["memory"]["available"].as_u64().unwrap());
+    assert_eq!(left["memory"], json!({ "total": 64_000_000_000_u64, "available": 48_000_000_000_u64 }));
     assert_eq!((&left["card"]["name"], &left["card"]["load"]), (&json!("A card"), &json!(7)));
     assert_eq!((&left["loaded"][0]["name"], left["loaded"].as_array().unwrap().len()), (&json!(EYES), 1));
 

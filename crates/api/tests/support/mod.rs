@@ -15,16 +15,22 @@ use std::{
 };
 
 use astor_api::{
-    adapters::{Address, Browser, Easel, Endpoint, QwenEmbedding, QwenGuard, Runner, Speech},
+    adapters::{Address, Browser, Easel, Endpoint, QwenEmbedding, QwenGuard, Runner, Speech, ThisComputer},
     config::{Remote, Secret},
     http::{AllowedHosts, router},
     parts::{Outside, Parts, others},
 };
 use astor_core::{
-    domain::{guardrails::Rulebook, memory::Lexicon},
+    domain::{
+        computer::{Computer, Memory},
+        guardrails::Rulebook,
+        memory::Lexicon,
+    },
     jobs::Timing,
+    ports::Resources,
 };
 use astor_store::{Store, WORKER, testing::TestDatabase};
+use async_trait::async_trait;
 use axum::Router;
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, runtime::Runtime, sync::oneshot, task::JoinHandle, time::timeout};
@@ -52,6 +58,17 @@ struct Around {
     openai: Option<Remote>,
 }
 
+/// This one, if it had enough memory for the models of every test.
+struct LargeComputer(ThisComputer);
+
+#[async_trait]
+impl Resources for LargeComputer {
+    async fn look(&self) -> Computer {
+        let memory = Memory { total: 64_000_000_000, available: 48_000_000_000 };
+        Computer { memory: Some(memory), ..self.0.look().await }
+    }
+}
+
 fn remote(url: &str) -> Remote {
     Remote { url: Some(url.parse().unwrap()), key: Some(Secret::new("a key for tests")) }
 }
@@ -59,6 +76,7 @@ fn remote(url: &str) -> Remote {
 impl Around {
     async fn parts(&self, store: Store) -> Parts {
         let at = |address: &String| Endpoint::new(&address.parse::<Address>().unwrap()).unwrap();
+        let speech = self.speech.as_ref().map(at).map(Speech::new);
         let outside = Outside {
             store,
             ollama: at(&self.ollama),
@@ -66,7 +84,8 @@ impl Around {
             judge: QwenGuard::new(at(&self.ollama), model::JUDGE.into()),
             embedder: QwenEmbedding::new(at(&self.ollama), model::EMBEDDER.into()),
             runner: Runner::new(at(&self.runner), TOKEN.into()),
-            speech: self.speech.as_ref().map(at).map(Speech::new),
+            resources: Arc::new(LargeComputer(ThisComputer { speech: speech.clone() })),
+            speech,
             browser: self.browser.as_ref().map(at).map(Browser::new),
             easel: self.painter.as_ref().map(at).map(Easel::new),
             lexicons: vec![Lexicon::english()],
@@ -229,8 +248,10 @@ impl TestApp {
         format!("/v1/conversations/{}", body["id"].as_str().unwrap())
     }
 
+    /// With the first model, whoever else there is.
     pub async fn conversation(&self, mode: &str) -> String {
-        self.start(json!({ "mode": mode })).await
+        let models = self.get("/v1/models").await;
+        self.start(json!({ "mode": mode, "model": models["data"][0]["id"] })).await
     }
 
     /// Asks for something that starts a run, and gives the run.

@@ -16,9 +16,10 @@ use crate::{
         prompt::{Message, StopReason, plain_text},
     },
     ports::{
-        Conversations, Job, LanguageModel, Memories, Messages, ModelError, Models, Purpose, Request, SettingsStore,
-        StoreError, StoreResult, Urgency,
+        Conversations, Job, LanguageModel, Memories, Messages, ModelError, Purpose, Request, SettingsStore, StoreError,
+        StoreResult, Urgency,
     },
+    router::{Asked, Router},
     stop::Stop,
 };
 
@@ -48,7 +49,7 @@ pub struct Learner {
     pub messages: Arc<dyn Messages>,
     pub memories: Arc<dyn Memories>,
     pub settings: Arc<dyn SettingsStore>,
-    pub models: Arc<dyn Models>,
+    pub router: Arc<Router>,
     pub model: Arc<dyn LanguageModel>,
     pub sieve: Arc<Sieve>,
     /// Each one brings examples in its language.
@@ -95,7 +96,12 @@ impl Learner {
             return Ok(());
         }
         // Exactly the one that is in memory, or it would have to be loaded again.
-        let model = settings.apply_to(self.models.find(&conversation.model).await?);
+        let thread = match conversation.active_leaf_id {
+            Some(leaf) => self.messages.thread(leaf).await?,
+            None => Vec::new(),
+        };
+        let asked = Asked { conversation: &conversation, thread: &thread, settings: &settings };
+        let model = self.router.find(&asked).await?;
         for id in &lesson.told {
             self.settle(&model, *id, stop).await?;
         }
