@@ -39,7 +39,7 @@ const SHOW: &str = "cat tac nl less more head tail bat batcat cut sort uniq past
 const SHOW_WHAT_MATCHES: &str = "grep egrep fgrep rg ag ack sed awk gawk mawk jq yq";
 /// Programs that say nothing about what is inside.
 const ONLY_NAME: &str = "ls tree stat test [ [[ find fd echo printf basename dirname realpath readlink file du wc which \
-                         chmod export for";
+                         chmod export";
 
 pub fn without_keys(text: &str) -> Cow<'_, str> {
     KEY.replace_all(text, "[…]")

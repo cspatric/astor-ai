@@ -348,6 +348,7 @@ mod tests {
                 "python3 - <<EOF\nprint(open('.env').read())\nEOF",
                 "git add .env",
                 "scp -i key.pem a.txt ana@example.com:/tmp",
+                "for f in .env .env.local; do cat \"$f\"; done",
             ],
         );
         all_are(WritesASecret, &["echo A=1 >> .env", "cp .env.example .env", "sed -i s/a/b/ .env", "mv .env .env.old"]);
