@@ -53,6 +53,9 @@ pub struct Ollama {
     /// Shares the graphics card. A model takes all the room it finds there, so
     /// the voice has to go in first. The room is then kept, even if it leaves.
     voice: Option<Seat>,
+    /// Served by the same program, but it is not one of the models: it takes no
+    /// room on the graphics card, and nobody but the guardrails uses it.
+    judge: String,
 }
 
 #[derive(Debug, Clone)]
@@ -137,8 +140,8 @@ struct Details {
 }
 
 impl Ollama {
-    pub fn new(endpoint: Endpoint, voice: Option<Seat>) -> Self {
-        Self { endpoint, known: Mutex::default(), voice }
+    pub fn new(endpoint: Endpoint, voice: Option<Seat>, judge: String) -> Self {
+        Self { endpoint, known: Mutex::default(), voice, judge }
     }
 
     /// Installed models whose tool-call format this project speaks.
@@ -171,9 +174,8 @@ impl Ollama {
     }
 
     async fn lookup(&self, id: &str) -> Result<Described, ModelError> {
-        let same = |name: &str| name == id || name.strip_suffix(":latest") == Some(id);
         let mut found = self.described().await?.into_iter();
-        found.find(|described| same(&described.model.id)).ok_or_else(|| ModelError::Missing(id.to_owned()))
+        found.find(|described| is_called(&described.model.id, id)).ok_or_else(|| ModelError::Missing(id.to_owned()))
     }
 
     async fn ask<T: serde::de::DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, ModelError> {
@@ -260,6 +262,11 @@ impl Ollama {
     }
 }
 
+/// Whether a model answers to this, since the latest version needs no name.
+fn is_called(model: &str, name: &str) -> bool {
+    model == name || model.strip_suffix(":latest") == Some(name)
+}
+
 /// What has been written so far.
 struct Answer {
     assembler: Assembler,
@@ -329,7 +336,8 @@ impl Models for Ollama {
     }
 
     async fn loaded(&self) -> Result<Vec<LoadedModel>, ModelError> {
-        let running: Running = self.ask(self.endpoint.get("/api/ps")).await?;
+        let mut running: Running = self.ask(self.endpoint.get("/api/ps")).await?;
+        running.models.retain(|model| !is_called(&model.name, &self.judge));
         Ok(running.models)
     }
 

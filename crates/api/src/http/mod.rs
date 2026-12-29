@@ -24,7 +24,8 @@ use astor_core::{
     gateway::ModelGateway,
     memory::MemoryEngine,
     ports::{
-        Changes, Conversations, Health, Jobs, Memories, Messages, RunLog, Runs, SettingsStore, Signals, Workspace,
+        Changes, Conversations, Health, Jobs, LanguageModel, Memories, Messages, RunLog, Runs, SettingsStore, Signals,
+        Workspace,
     },
 };
 use axum::{
@@ -66,6 +67,9 @@ pub struct App {
     pub jobs: Arc<dyn Jobs>,
     pub health: Arc<dyn Health>,
     pub signals: Arc<dyn Signals>,
+    /// Answers, behind the guardrails.
+    pub model: Arc<dyn LanguageModel>,
+    /// Tells which models there are.
     pub gateway: Arc<ModelGateway>,
     pub tools: Arc<ToolRegistry>,
     pub workspace: Arc<dyn Workspace>,

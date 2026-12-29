@@ -13,10 +13,10 @@ use std::{
 };
 
 use astor_api::{
-    adapters::{Address, Endpoint, Runner, Speech},
+    adapters::{Address, Endpoint, QwenGuard, Runner, Speech},
     config::{Remote, Secret},
     http::{AllowedHosts, router},
-    parts::{Parts, others},
+    parts::{Outside, Parts, others},
 };
 use astor_core::{
     domain::{guardrails::Rulebook, memory::Lexicon},
@@ -55,11 +55,17 @@ fn remote(url: &str) -> Remote {
 impl Around {
     async fn parts(&self, store: Store) -> Parts {
         let at = |address: &String| Endpoint::new(&address.parse::<Address>().unwrap()).unwrap();
-        let (runner, speech) = (Runner::new(at(&self.runner), TOKEN.into()), self.speech.as_ref().map(at));
-        let (lexicons, rules) = (vec![Lexicon::english()], vec![Rulebook::english()].into());
-        let others = others(self.anthropic.as_ref(), self.openai.as_ref()).unwrap();
-        let speech = speech.map(Speech::new);
-        Parts::join(store, at(&self.ollama), others, runner, speech, lexicons, rules).await.unwrap()
+        let outside = Outside {
+            store,
+            ollama: at(&self.ollama),
+            others: others(self.anthropic.as_ref(), self.openai.as_ref()).unwrap(),
+            judge: QwenGuard::new(at(&self.ollama), model::JUDGE.into()),
+            runner: Runner::new(at(&self.runner), TOKEN.into()),
+            speech: self.speech.as_ref().map(at).map(Speech::new),
+            lexicons: vec![Lexicon::english()],
+            rules: vec![Rulebook::english()].into(),
+        };
+        Parts::join(outside).await.unwrap()
     }
 }
 

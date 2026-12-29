@@ -13,16 +13,17 @@ use astor_core::{
         tools::ToolRegistry,
     },
     gateway::{ModelGateway, Provider},
+    guarded::GuardedModel,
     jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::TurnQueue,
     memory::{Learner, MemoryEngine},
-    ports::{Jobs as _, Signals, StoreResult},
+    ports::{Jobs as _, Judge as _, Signals, StoreResult},
 };
 use astor_store::{PostgresSignals, Store};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    adapters::{Anthropic, Endpoint, Ollama, OpenAi, Runner, Seat, Speech},
+    adapters::{Anthropic, Endpoint, Ollama, OpenAi, QwenGuard, Runner, Seat, Speech},
     config::{Config, Remote},
     http::App,
     lexicons,
@@ -32,6 +33,8 @@ pub struct Parts {
     store: Arc<Store>,
     signals: Arc<dyn Signals>,
     gateway: Arc<ModelGateway>,
+    /// The same models, behind the guardrails. It is the only way to them.
+    model: Arc<GuardedModel>,
     runner: Arc<Runner>,
     tools: Arc<ToolRegistry>,
     lexicons: Arc<[Lexicon]>,
@@ -39,6 +42,18 @@ pub struct Parts {
     rules: Arc<Rulebooks>,
     speech: Option<Speech>,
     hanging_up: CancellationToken,
+}
+
+/// Everything around this process that it works with.
+pub struct Outside {
+    pub store: Store,
+    pub ollama: Endpoint,
+    pub others: Vec<Provider>,
+    pub judge: QwenGuard,
+    pub runner: Runner,
+    pub speech: Option<Speech>,
+    pub lexicons: Vec<Lexicon>,
+    pub rules: Rulebooks,
 }
 
 /// Whoever else the user has asked for.
@@ -63,27 +78,27 @@ impl Parts {
         let lexicons = lexicons::memory(config.lexicon_dir.as_deref())?;
         let rules = lexicons::guardrails(config.lexicon_dir.as_deref())?;
         let store = Store::open(config.database_url.reveal(), name).await.context("cannot use the database")?;
-        let speech = config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new);
         let ollama = Endpoint::new(&config.ollama_url)?;
-        let runner = Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned());
-        let others = others(config.anthropic.as_ref(), config.openai.as_ref())?;
-        Self::join(store, ollama, others, runner, speech, lexicons, rules).await
+        Self::join(Outside {
+            store,
+            judge: QwenGuard::new(ollama.clone(), config.guard_model.clone()),
+            ollama,
+            others: others(config.anthropic.as_ref(), config.openai.as_ref())?,
+            runner: Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned()),
+            speech: config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new),
+            lexicons,
+            rules,
+        })
+        .await
     }
 
-    pub async fn join(
-        store: Store,
-        ollama: Endpoint,
-        others: Vec<Provider>,
-        runner: Runner,
-        speech: Option<Speech>,
-        lexicons: Vec<Lexicon>,
-        rules: Rulebooks,
-    ) -> anyhow::Result<Self> {
+    pub async fn join(outside: Outside) -> anyhow::Result<Self> {
+        let Outside { store, ollama, others, judge, runner, speech, lexicons, rules } = outside;
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
         let store = Arc::new(store);
         let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
-        let ollama = Arc::new(Ollama::new(ollama, seat));
+        let ollama = Arc::new(Ollama::new(ollama, seat, judge.name().to_owned()));
         let home = Provider {
             id: "ollama",
             name: "Ollama",
@@ -92,15 +107,24 @@ impl Parts {
             model: Arc::new(TurnQueue::new(ollama.clone(), ollama.clone())),
             models: ollama,
         };
+        let (gateway, rules) = (Arc::new(ModelGateway::new(home, others)), Arc::new(rules));
+        let model = Arc::new(GuardedModel {
+            model: gateway.clone(),
+            judge: Arc::new(judge),
+            rules: rules.clone(),
+            settings: store.clone(),
+            log: store.clone(),
+        });
         Ok(Self {
             store,
             signals: Arc::new(signals),
-            gateway: Arc::new(ModelGateway::new(home, others)),
+            gateway,
+            model,
             runner: Arc::new(runner),
             tools: Arc::new(ToolRegistry::builtin()),
             sieve: Arc::new(Sieve::new(&lexicons)),
             lexicons: lexicons.into(),
-            rules: Arc::new(rules),
+            rules,
             speech,
             hanging_up,
         })
@@ -122,6 +146,7 @@ impl Parts {
             jobs: self.store.clone(),
             health: self.store.clone(),
             signals: self.signals.clone(),
+            model: self.model.clone(),
             gateway: self.gateway.clone(),
             tools: self.tools.clone(),
             workspace: self.runner.clone(),
@@ -135,7 +160,7 @@ impl Parts {
         let agent = Arc::new(AgentRuntime::new(
             &self.store,
             self.signals.clone(),
-            self.gateway.clone(),
+            self.model.clone(),
             self.gateway.clone(),
             self.runner.clone(),
             self.tools.clone(),
@@ -147,7 +172,7 @@ impl Parts {
             memories: self.store.clone(),
             settings: self.store.clone(),
             models: self.gateway.clone(),
-            model: self.gateway.clone(),
+            model: self.model.clone(),
             sieve: self.sieve.clone(),
             lexicons: self.lexicons.clone(),
         };

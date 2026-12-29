@@ -16,6 +16,9 @@ pub struct Config {
     /// Whoever speaks the Chat Completions API: llama.cpp, vLLM, LM Studio, and
     /// `OpenAI` itself.
     pub openai: Option<Remote>,
+    /// The model of Ollama that judges what is said. Without it, the guardrails
+    /// only look after what the agent does.
+    pub guard_model: String,
     pub runner_url: Address,
     pub runner_token: Secret,
     /// Without it, Astor neither listens nor speaks.
@@ -125,6 +128,7 @@ impl Config {
                 ollama_url,
                 anthropic,
                 openai,
+                guard_model: get("GUARD_MODEL").unwrap_or_else(|| "qwen3guard-gen:0.6b".to_owned()),
                 runner_url,
                 runner_token,
                 speech_url,
@@ -163,6 +167,7 @@ mod tests {
         assert_eq!(config.runner_url, Address::Http("http://127.0.0.1:8790".to_owned()));
         assert_eq!(config.allowed_hosts.len(), 3);
         assert_eq!((config.anthropic, config.openai), (None, None));
+        assert_eq!(config.guard_model, "qwen3guard-gen:0.6b");
     }
 
     #[test]

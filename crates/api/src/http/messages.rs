@@ -11,7 +11,7 @@ use astor_core::{
         model::Model,
         prompt::{Block, Message, Role, StopReason, Tool},
     },
-    ports::{Completion, LanguageModel as _, ModelError, Models as _, Request, Written},
+    ports::{Completion, ModelError, Models as _, Request, Written},
 };
 use axum::{
     Extension, Json as Answer,
@@ -222,7 +222,7 @@ pub async fn create(
     // A long answer must not hold the shutdown.
     let cancel = app.closing.child_token();
     if !body.stream {
-        let done = whole(app.gateway.complete(request, &cancel, &mut |_| {}).await?)?;
+        let done = whole(app.model.complete(request, &cancel, &mut |_| {}).await?)?;
         return Ok(Answer(envelope(&id, &model.id, Some(&done))).into_response());
     }
 
@@ -240,7 +240,7 @@ pub async fn create(
             guard.cancel();
         });
         let result = app
-            .gateway
+            .model
             .complete(request, &cancel, &mut |written| {
                 if let Some((kind, data)) = encode(written) {
                     send(kind, data);

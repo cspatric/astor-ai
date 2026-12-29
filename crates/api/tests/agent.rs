@@ -439,7 +439,7 @@ async fn what_was_done_before_a_failure_is_not_forgotten() {
 
     // This time what fails is not the model but the folder, which goes away.
     std::fs::create_dir(app.path("project")).unwrap();
-    let command = Reply::call("run_command", &[("command", "rm -r ../project; echo gone")]);
+    let command = Reply::call("run_command", &[("command", "rmdir ../project; echo gone")]);
     app.model.will_reply([command.and(&write_flower())]);
     let chat = app.start(json!({ "workspace": "project", "mode": "auto" })).await;
     assert_eq!(problem(&app.exchange(&chat, "clean up").await), "workspace_gone");

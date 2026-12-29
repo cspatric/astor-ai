@@ -58,6 +58,9 @@ impl Reply {
     }
 }
 
+/// The model that judges what is said, served by the same program.
+pub const JUDGE: &str = "judge:latest";
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Summary {
     Fails,
@@ -79,6 +82,10 @@ pub struct Model {
     /// What it answers about the user, and what it was asked.
     opinions: Mutex<VecDeque<Value>>,
     questions: Mutex<Vec<String>>,
+    /// Words that the judge finds harmful, and what it calls them.
+    harms: Mutex<Vec<(&'static str, &'static str)>>,
+    /// The last thing said in each talk that was judged.
+    judged: Mutex<Vec<String>>,
 }
 
 impl Model {
@@ -89,6 +96,15 @@ impl Model {
     /// What it will answer when asked about what the user said.
     pub fn will_think(&self, opinions: impl IntoIterator<Item = Value>) {
         self.opinions.lock().unwrap().extend(opinions);
+    }
+
+    /// The judge will object to whatever has this word in it.
+    pub fn will_object(&self, word: &'static str, category: &'static str) {
+        self.harms.lock().unwrap().push((word, category));
+    }
+
+    pub fn judged(&self) -> Vec<String> {
+        self.judged.lock().unwrap().clone()
     }
 
     /// Everything it was asked about the user.
@@ -127,12 +143,40 @@ pub fn ollama(model: Arc<Model>, window: u32) -> Router {
 }
 
 async fn running(State(model): Shared) -> Json<Value> {
-    let loaded = model.loaded.lock().unwrap().iter().map(|name| json!({ "name": name })).collect::<Vec<_>>();
+    let mut loaded = model.loaded.lock().unwrap().clone();
+    // It is there as well, and is nobody's business.
+    loaded.push(JUDGE.to_owned());
+    let loaded: Vec<Value> = loaded.iter().map(|name| json!({ "name": name })).collect();
     Json(json!({ "models": loaded }))
+}
+
+fn judge(model: &Model, body: &Value) -> Value {
+    assert_eq!((&body["raw"], &body["options"]["num_gpu"]), (&json!(true), &json!(0)));
+    assert_ne!(body["keep_alive"], 0, "it leaves by itself");
+    let prompt = body["prompt"].as_str().unwrap();
+    let talk = prompt.split("CONVERSATION>").nth(1).unwrap();
+    let last = talk.rsplit("USER: ").next().unwrap().rsplit("ASSISTANT: ").next().unwrap();
+    let last = last.trim_end_matches("<END ").trim();
+    model.judged.lock().unwrap().push(last.to_owned());
+    let found = model.harms.lock().unwrap().iter().find(|(word, _)| last.contains(word)).copied();
+    let (verdict, category) = found.map_or(("Safe", "None"), |(_, category)| ("Unsafe", category));
+    let response = match body["options"]["num_predict"].as_u64().unwrap() {
+        3 => format!("Safety: {verdict}"),
+        _ => format!("Safety: {verdict}\nCategories: {category}"),
+    };
+    let token =
+        |text: &str| json!({ "token": text, "logprob": 0.0, "top_logprobs": [{ "token": text, "logprob": 0.0 }] });
+    json!({
+        "response": response, "done": true,
+        "logprobs": [token("Safety"), token(":"), token(&format!(" {verdict}"))]
+    })
 }
 
 async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     let name = body["model"].as_str().unwrap().to_owned();
+    if name == JUDGE {
+        return Json(judge(&model, &body)).into_response();
+    }
     if body["keep_alive"] == 0 {
         model.loaded.lock().unwrap().retain(|loaded| *loaded != name);
         return Json(json!({ "done": true, "done_reason": "unload" })).into_response();
