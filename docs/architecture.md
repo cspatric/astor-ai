@@ -244,7 +244,7 @@ inside. The conversations and `/v1/messages` go through it alike.
   it does not become a title.
 
 What the agent *does* is judged in another place, the [`PermissionManager`](../crates/core/src/agent/permissions.rs), by
-rules alone. [`actions.rs`](../crates/core/src/domain/guardrails/actions.rs) reads a command as a shell would, with its
+rules alone. [`actions`](../crates/core/src/domain/guardrails/actions/mod.rs) reads a command as a shell would, with its
 quotes, its variables, and what is inside `sh -c`, and names what is wrong with it. Some of it is blocked, and the rest
 is put to the user, even in `auto`. After a file has tried to give orders to the model, everything but reading is.
 
