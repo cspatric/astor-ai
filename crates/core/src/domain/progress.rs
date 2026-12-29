@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::domain::{
     conversation::Effort,
     message::{Block, Call, DeadEnd, Message, visible_text},
-    promise,
+    picture, promise,
     prompt::{Role, StopReason},
 };
 
@@ -41,6 +41,17 @@ pub enum Step {
     Finish,
 }
 
+/// What the last message of a run is.
+#[derive(Debug, Default, PartialEq)]
+enum Last {
+    /// Something for the model to answer.
+    #[default]
+    Question,
+    /// A picture, which came with all there was to say about it.
+    Picture,
+    Answer,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Progress {
     /// Answers the model has given in this run.
@@ -53,10 +64,9 @@ pub struct Progress {
     pub pending: Vec<Call>,
     /// Calls that led nowhere, since the last one that did lead somewhere.
     dead_ends: usize,
+    last: Last,
     /// The model wrote last, and said all it had to say.
     settled: bool,
-    /// The model wrote last.
-    answered: bool,
     /// What it wrote may only say what it is going to do.
     may_be_a_promise: bool,
     repeats: HashMap<String, usize>,
@@ -67,26 +77,33 @@ impl Progress {
         let mut progress = Self::default();
         // Being told to keep a promise leaves two answers in a row.
         let mut reminded = false;
+        let mut called: Vec<Call> = Vec::new();
         for message in thread.iter().filter(|message| message.run_id == Some(run)) {
-            let had_answered = progress.answered;
-            progress.answered = message.role == Role::Assistant;
-            if progress.answered {
-                reminded |= had_answered;
+            if message.role == Role::Assistant {
+                reminded |= progress.last == Last::Answer;
+                progress.last = Last::Answer;
                 progress.steps += 1;
                 progress.settled = message.stop_reason == Some(StopReason::EndTurn);
                 progress.may_be_a_promise = !reminded && promise::is_possible(&visible_text(&message.content));
                 progress.pending = message.calls().collect();
+                called.clone_from(&progress.pending);
                 continue;
             }
             progress.pending.clear();
+            let went_wrong = |block: &Block| matches!(block, Block::ToolResult { is_error: true, .. });
+            let is_done = called.last().is_some_and(picture::is_last_step) && !message.content.iter().any(went_wrong);
+            progress.last = if is_done { Last::Picture } else { Last::Question };
             for block in &message.content {
                 match block {
                     Block::Review { .. } => {
                         progress.reviews += 1;
                         progress.unreviewed.clear();
                     }
-                    Block::ToolResult { details, .. } => {
-                        progress.unreviewed.extend(details.change.as_ref().map(|change| change.id));
+                    Block::ToolResult { tool_use_id, details, .. } => {
+                        // There is nothing to read in a picture.
+                        let is_picture = |call: &Call| call.id == *tool_use_id && picture::is_painted(&call.name);
+                        let change = details.change.as_ref().filter(|_| !called.iter().any(is_picture));
+                        progress.unreviewed.extend(change.map(|change| change.id));
                         progress.dead_ends = match details.dead_end {
                             None => 0,
                             Some(DeadEnd::Enough) => NOWHERE,
@@ -103,18 +120,16 @@ impl Progress {
 
     pub fn next(&self, effort: Effort) -> Step {
         let is_nowhere = self.dead_ends >= NOWHERE;
-        if !self.answered {
-            if is_nowhere { Step::Conclude } else { Step::Ask }
-        } else if !self.pending.is_empty() {
-            Step::Act
-        } else if is_nowhere {
-            Step::Finish
-        } else if self.settled && !self.unreviewed.is_empty() && self.reviews < effort.reviews() {
-            Step::Review
-        } else if self.settled && self.may_be_a_promise {
-            Step::Confirm
-        } else {
-            Step::Finish
+        let has_to_review = !self.unreviewed.is_empty() && self.reviews < effort.reviews();
+        match self.last {
+            Last::Question if is_nowhere => Step::Conclude,
+            Last::Question => Step::Ask,
+            Last::Picture if has_to_review => Step::Ask,
+            Last::Answer if !self.pending.is_empty() => Step::Act,
+            Last::Answer if is_nowhere => Step::Finish,
+            Last::Answer if self.settled && has_to_review => Step::Review,
+            Last::Answer if self.settled && self.may_be_a_promise => Step::Confirm,
+            Last::Picture | Last::Answer => Step::Finish,
         }
     }
 
@@ -159,6 +174,7 @@ fn key(call: &Call) -> String {
 #[cfg(test)]
 mod tests {
     use astor_protocol::ChangeKind;
+    use serde_json::json;
 
     use super::*;
     use crate::domain::{
@@ -232,6 +248,32 @@ mod tests {
         for results in [&[None, None, None][..], &[engine], &[again, None, again]] {
             assert_eq!(next(results), (Step::Ask, Step::Confirm), "{results:?}");
         }
+    }
+
+    #[test]
+    fn a_picture_ends_the_run_when_nothing_is_left_to_do_after_it() {
+        let (run, page) = (Uuid::now_v7(), changed("0", Uuid::now_v7()));
+        let paints = |id: &str, last_step: bool| {
+            let input = json!({ "last_step": last_step });
+            Block::ToolUse { id: id.into(), name: "create_image".into(), input, defect: None }
+        };
+        let made = |id: &str| changed(id, Uuid::now_v7());
+        let next = |calls: &[Block], results: &[Block], effort| {
+            let thread = [of_run(run, Role::Assistant, calls.to_vec()), of_run(run, Role::User, results.to_vec())];
+            Progress::of(&thread, run).next(effort)
+        };
+        assert_eq!(next(&[paints("1", true)], &[made("1")], Effort::Max), Step::Finish, "nobody reviews a picture");
+        assert_eq!(next(&[paints("1", false)], &[made("1")], Effort::Low), Step::Ask);
+        assert_eq!(next(&[paints("1", true), call("2")], &[made("1"), result("2")], Effort::Low), Step::Ask);
+        let mut failed = result("1");
+        if let Block::ToolResult { is_error, .. } = &mut failed {
+            *is_error = true;
+        }
+        assert_eq!(next(&[paints("1", true)], &[failed], Effort::Low), Step::Ask, "somebody has to say it");
+        // The page that came first has to be reviewed, and that is when the model says so.
+        let both = [page, made("1")];
+        assert_eq!(next(&[call("0"), paints("1", true)], &both, Effort::Low), Step::Finish);
+        assert_eq!(next(&[call("0"), paints("1", true)], &both, Effort::Max), Step::Ask);
     }
 
     #[test]
