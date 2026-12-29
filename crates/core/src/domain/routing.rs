@@ -5,7 +5,7 @@
 //! small model compares what they mean with examples. None of the large ones is
 //! asked, since that would take longer than many answers.
 
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use regex::Regex;
 
@@ -156,10 +156,11 @@ static SECURITY: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A file with a program in it, some of the program itself, or a folder that the
 /// user chose in the page.
-static CODE: LazyLock<Regex> = LazyLock::new(|| {
-    let kinds = "bat|c|cc|cpp|cs|css|dart|env|go|h|hpp|html|ini|ipynb|java|jsx?|json|kts?|lua|mjs|php|ps1|py|rb|rs|sass|scala|scss|sh|sql|svelte|swift|toml|tsx?|vue|xml|ya?ml|zig";
-    Regex::new(&format!(r"```|[\w-]{{2,}}\.(?:{kinds})\b|(?:^|\s)@[\w.-]+/")).expect("valid pattern")
-});
+static CODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"```|[\w-]{{2,}}\.(?:{KINDS})\b|(?:^|\s)@[\w.-]+/")).expect("valid pattern"));
+static NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"@?[\w./-]*[\w-]{{2,}}\.(?:{KINDS})\b")).expect("valid pattern"));
+const KINDS: &str = "bat|c|cc|cpp|cs|css|dart|env|go|h|hpp|html|ini|ipynb|java|jsx?|json|kts?|lua|mjs|php|ps1|py|rb|rs|sass|scala|scss|sh|sql|svelte|swift|toml|tsx?|vue|xml|ya?ml|zig";
 
 /// They have dots and slashes too, and say nothing about programming: addresses,
 /// and what is called like a file without being one, as in "when did Node.js come out?".
@@ -218,6 +219,12 @@ pub fn shown(content: &[Block], ongoing: Option<Skill>) -> Option<Skill> {
     } else {
         None
     }
+}
+
+/// Without what the programs are called, which can sound like anything else: there
+/// is nothing about security in `insurance.py`.
+pub fn unnamed(text: &str) -> Cow<'_, str> {
+    NAME.replace_all(text, "file")
 }
 
 /// What a message is about, going by the examples that are closest to it.
@@ -297,6 +304,12 @@ mod tests {
         }
         assert_eq!(shown(&[file("app.ts"), text("e isso?")], None), Some(Skill::Code));
         assert_eq!(shown(&[file("receita.txt"), text("e isso?")], None), None);
+    }
+
+    #[test]
+    fn what_a_program_is_called_says_nothing_about_it() {
+        assert_eq!(unnamed("corrige o src/auth/seguro.py e o @loja/index.html!"), "corrige o file e o file!");
+        assert_eq!(unnamed("oi, tudo bem?"), "oi, tudo bem?");
     }
 
     #[test]

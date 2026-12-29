@@ -55,6 +55,16 @@ pub struct Chosen {
     pub instead_of: Option<Instead>,
 }
 
+/// What a message says, without what was pasted in it unless there is nothing else.
+fn asks(question: &Message) -> String {
+    let texts = question.content.iter().filter_map(|block| match block {
+        Block::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    let own = own_words(texts, &question.pasted);
+    if own.trim().is_empty() { visible_text(&question.content) } else { own }
+}
+
 /// Why somebody else should try what this model could not do, if it makes sense.
 pub fn unfit(error: &ModelError) -> Option<Unfit> {
     match error {
@@ -156,27 +166,27 @@ impl Router {
             return (Skill::Talk, false);
         };
         let shown = routing::shown(&question.content, ongoing);
-        let skill = if let Some(skill) = shown {
+        // What is asked about a program may be whether it is safe.
+        let may_be_security = ongoing.is_none() && asked.settings.roles.security.is_some();
+        let plain = shown.filter(|skill| *skill != Skill::Code || !may_be_security);
+        let skill = if let Some(skill) = plain {
             skill
         } else {
             let was_answered = asked.thread.iter().any(|message| message.role == Role::Assistant);
-            self.meaning(question, was_answered, asked.settings.linger()).await
+            let text = asks(question);
+            let text = if shown.is_some() { routing::unnamed(&text) } else { text.into() };
+            let meaning = self.meaning(&text, was_answered, asked.settings.linger()).await;
+            shown.filter(|_| meaning != Skill::Security).unwrap_or(meaning)
         };
         let has_pictures =
             asked.thread.iter().flat_map(|message| &message.content).any(|block| matches!(block, Block::Image { .. }));
         let skill = if skill == Skill::Talk && has_pictures { Skill::Sight } else { skill };
-        (skill, shown.is_none())
+        (skill, plain.is_none())
     }
 
     /// What a message is about, going by what it means. When nobody can tell, it is
     /// taken for talk, which everybody is good at.
-    async fn meaning(&self, question: &Message, was_answered: bool, linger: Duration) -> Skill {
-        let texts = question.content.iter().filter_map(|block| match block {
-            Block::Text { text } => Some(text.as_str()),
-            _ => None,
-        });
-        let own = own_words(texts, &question.pasted);
-        let text = if own.trim().is_empty() { visible_text(&question.content) } else { own };
+    async fn meaning(&self, text: &str, was_answered: bool, linger: Duration) -> Skill {
         if text.trim().is_empty() {
             return Skill::Talk;
         }
@@ -499,14 +509,18 @@ mod tests {
             (Talk::new().answered("light", 900).say("Agora faz um site disso"), "large"),
             (Talk::new().answered("light", 900).say("Certo, obrigado"), "light"),
             (Talk::new().say("Certo, obrigado"), "large"),
+            (Talk::new().say("Arruma o invadiram.py"), "large"),
+            (Talk::new().say("Será que invadiram pelo login.php?"), "guard"),
         ] {
             assert_eq!(talk.choose(&router, &[]).await, (expected.into(), None));
         }
         let read = around.read.lock().unwrap().len();
         let examples = EXAMPLES.iter().map(|(_, texts)| texts.len()).sum::<usize>() + REPLIES.len();
-        assert_eq!(read, examples + 7, "each example only once");
-        assert_eq!(Talk::new().say("arruma o main.py").choose(&router, &[]).await.0, "large");
-        assert_eq!(around.read.lock().unwrap().len(), read, "that one was plain");
+        assert_eq!(read, examples + 9, "each example only once");
+        let mut plain = Talk::new().say("arruma o main.py");
+        plain.settings.roles.security = None;
+        assert_eq!(plain.choose(&router, &[]).await.0, "large");
+        assert_eq!(around.read.lock().unwrap().len(), read, "nobody else could want that one");
         assert_eq!(around.loaded.lock().unwrap().first().unwrap(), "not small", "all the memory is for the large one");
 
         // After a restart, only the message is left to read.

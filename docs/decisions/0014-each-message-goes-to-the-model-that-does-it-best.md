@@ -10,7 +10,8 @@ message, in this order:
 1. Whoever began an answer ends it.
 2. A conversation where the last answer came from a model that programs, or from the one for security, goes on with it.
 3. A file with a program in it, some code, or a folder ask for the one that programs. Words such as "pentest" or a CVE
-   ask for the one that knows about security.
+   ask for the one that knows about security. So does a question about a file, if it is whether the file is safe. The
+   next step tells, without the name of the file: there is nothing about security in `insurance.py`.
 4. For any other message, [Qwen3-Embedding-0.6B][embedding] says what it is about. It compares the message with 78
    examples in English, and the 3 closest ones of each kind decide. A picture goes to a model that sees. A diagram goes
    to the one that talks: they all draw it well, and that one has it sooner. So does a request to paint, because it is
@@ -25,10 +26,11 @@ A model that the user chooses is never replaced, and nothing goes to a model tha
 the roles.
 
 **What it gives.** Of 276 messages in eleven languages, written for this, 262 went to the right model. The hardest to
-tell from programming are questions about programs, such as who made Linux, and requests for a picture. The first
-message ever waits from 4 to 10 seconds for the examples to be read, once. After that it takes 60 to 180 ms, and up to 2
-seconds when the small model has to load. The 85% was also measured: with a model of 26 GB and that much of it in
-memory, 16 tokens a second still come out. With less, the disk is read for every word.
+tell from programming are questions about programs, such as who made Linux, and requests for a picture. Of 77 about a
+file, 26 of the 27 on security went to the right one, and 48 of the 50 on anything else. The first message ever waits
+from 4 to 10 seconds for the examples to be read, once. After that it takes 60 to 180 ms, and up to 2 seconds when the
+small model has to load. The 85% was also measured: with a model of 26 GB and that much of it in memory, 16 tokens a
+second still come out. With less, the disk is read for every word.
 
 **What was turned down.**
 
