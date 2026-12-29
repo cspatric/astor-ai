@@ -8,38 +8,10 @@ use support::{
     Setup, TestApp,
     cloud::Cloud,
     model::{EYES, Reply, SEEN},
-    of_kind, status,
+    of_kind,
+    sent::{KITE, picture, show, shown, upload},
+    status,
 };
-
-/// As much of a picture as Astor looks at.
-const KITE: &[u8] = b"\x89PNG\r\n\x1a\na kite";
-
-async fn upload(app: &TestApp, field: &str, name: &str, data: &[u8]) -> (u16, Value) {
-    let head = format!("--part\r\ncontent-disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\n\r\n");
-    let body = [head.as_bytes(), data, b"\r\n--part--"].concat();
-    let sent = app.http.post(format!("{}/v1/files", app.url));
-    let sent = sent.header("content-type", "multipart/form-data; boundary=part").body(body).send().await.unwrap();
-    (sent.status().as_u16(), sent.json().await.unwrap())
-}
-
-async fn picture(app: &TestApp) -> Value {
-    let (code, file) = upload(app, "file", "kite.png", KITE).await;
-    assert_eq!(code, 201, "{file}");
-    file["id"].clone()
-}
-
-/// Shows a picture and says something about it, or nothing at all.
-async fn show(app: &TestApp, chat: &str, file: &Value, words: &str) -> (u16, Value) {
-    let source = json!({ "type": "file", "file_id": file });
-    let content = json!([{ "type": "image", "source": source }, { "type": "text", "text": words }]);
-    app.send("POST", &format!("{chat}/messages"), json!({ "content": content })).await
-}
-
-async fn shown(app: &TestApp, chat: &str, file: &Value, words: &str) -> Vec<Value> {
-    let (code, started) = show(app, chat, file, words).await;
-    assert_eq!(code, 202, "{started}");
-    app.follow(started["run_id"].as_str().unwrap(), 0).rest().await
-}
 
 fn phases(events: &[Value]) -> Vec<&str> {
     of_kind(events, "status").iter().map(|event| event["phase"].as_str().unwrap()).collect()

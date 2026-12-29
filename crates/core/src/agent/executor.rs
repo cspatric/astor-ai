@@ -20,7 +20,7 @@ use crate::{
         diagram, diff,
         guardrails::{Category, Warning},
         message::{Block, Call, ChangeSummary, DeadEnd, Defect, Mention, Message, ResultDetails},
-        output,
+        output, picture,
         progress::Progress,
         recall::describe,
         run::{Phase, RunEvent},
@@ -113,6 +113,9 @@ impl ToolExecutor {
             hide_secrets: scene.settings.guardrails.covers(Category::Secrets),
             made: None,
         };
+        if let Err(mistake) = picture::point_at(&mut request.input, &scene.thread) {
+            return Ok(Some(refused(call, &mistake)));
+        }
         match self.permissions.review(work, scene, &conversation, call, access, &mut request).await? {
             Verdict::Granted => {}
             Verdict::Refused(reason) => return Ok(Some(refused(call, &reason))),

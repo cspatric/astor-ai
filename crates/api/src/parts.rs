@@ -227,7 +227,7 @@ impl Parts {
             self.tools.clone(),
             self.rules.clone(),
         );
-        let studio = self.painter.clone().map(|painter| Studio { painter, sent: None });
+        let studio = self.painter.clone().map(|painter| Studio { painter, files: self.store.clone() });
         let agent = agent.with_web(self.web.clone()).with_studio(studio).with_recall(self.recall.clone());
         let agent = Arc::new(agent);
         let learner = Learner {

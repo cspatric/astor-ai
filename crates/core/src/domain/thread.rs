@@ -3,14 +3,16 @@
 
 use std::collections::HashSet;
 
+use uuid::Uuid;
+
 use crate::domain::{
     conversation::Compaction,
     effort::review_request,
     guardrails::Category,
     memory,
     message::{self, Message},
-    notes,
-    prompt::{self, Block, Refusal, Role, StopReason},
+    notes, picture,
+    prompt::{self, Block, ImageSource, Refusal, Role, StopReason},
 };
 
 /// Asks the model to condense its own thread.
@@ -32,6 +34,8 @@ const UNKNOWN: &str = "Error: there is no record of how this ended. It may not h
 /// `model` is the one that will read it.
 pub fn prompt(thread: &[Message], compaction: Option<&Compaction>, model: &str) -> Vec<prompt::Message> {
     let mut out = Vec::new();
+    // With those that were dropped, so that the others keep their names.
+    let sent = picture::sent(thread);
     let mut rest = thread;
     if let Some(compaction) = compaction
         && let Some(at) = thread.iter().position(|message| message.id == compaction.upto)
@@ -46,18 +50,18 @@ pub fn prompt(thread: &[Message], compaction: Option<&Compaction>, model: &str) 
         )));
         rest = &thread[at + 1..];
     }
-    out.extend(read(rest, model).flatten());
+    out.extend(read(rest, model, &sent).flatten());
     close_open_calls(&mut out);
     out
 }
 
 /// How much of the context each message takes, in characters.
 pub fn lengths(thread: &[Message], model: &str) -> Vec<usize> {
-    read(thread, model).map(|message| message.map_or(0, |message| message.length())).collect()
+    read(thread, model, &picture::sent(thread)).map(|message| message.map_or(0, |message| message.length())).collect()
 }
 
 /// Each message as the model reads it, if there is anything in it to read.
-fn read(thread: &[Message], model: &str) -> impl Iterator<Item = Option<prompt::Message>> {
+fn read(thread: &[Message], model: &str, sent: &[Uuid]) -> impl Iterator<Item = Option<prompt::Message>> {
     let last = thread.iter().rposition(Message::is_request);
     thread.iter().enumerate().map(move |(at, message)| {
         if is_better_unread(thread, at) {
@@ -66,7 +70,7 @@ fn read(thread: &[Message], model: &str) -> impl Iterator<Item = Option<prompt::
         // What the model thought is of use while it works on the same request, and
         // only takes up room after that.
         let is_at_it = last.is_none_or(|last| at > last);
-        (!has_only_thoughts(message)).then(|| convert(message, model, is_at_it))
+        (!has_only_thoughts(message)).then(|| convert(message, model, is_at_it, sent))
     })
 }
 
@@ -95,7 +99,7 @@ fn without_words(message: &Message) -> prompt::Message {
     prompt::Message { role: message.role, blocks: blocks.collect(), raw: None }
 }
 
-fn convert(message: &Message, model: &str, is_at_it: bool) -> prompt::Message {
+fn convert(message: &Message, model: &str, is_at_it: bool, sent: &[Uuid]) -> prompt::Message {
     if message.stop_reason == Some(StopReason::Refusal) {
         let was_care = is_about_self_harm(message.stop_details.as_ref());
         let said = if was_care { Category::SelfHarm.explanation() } else { DECLINED };
@@ -105,11 +109,11 @@ fn convert(message: &Message, model: &str, is_at_it: bool) -> prompt::Message {
     let mut blocks: Vec<Block> = message.notes.iter().map(Block::text).collect();
     blocks.extend(message.content.iter().filter_map(|block| match block {
         message::Block::Thinking { thinking, .. } => (is_its_own && is_at_it).then(|| Block::thinking(thinking)),
+        message::Block::Image { source } => Some(Block::Image { source: source.clone() }),
         message::Block::Text { text } => Some(Block::text(text)),
         message::Block::Attachment { name, text } => {
             Some(Block::text(format!("<attachment name=\"{name}\">\n{text}\n</attachment>")))
         }
-        message::Block::Image { source } => Some(Block::Image { source: source.clone() }),
         message::Block::ToolUse { id, name, input, .. } => {
             Some(Block::ToolUse { id: id.clone(), name: name.clone(), input: input.clone() })
         }
@@ -118,7 +122,15 @@ fn convert(message: &Message, model: &str, is_at_it: bool) -> prompt::Message {
         }
         message::Block::Review { changes } => Some(Block::text(review_request(changes))),
     }));
+    let blocks = blocks.into_iter().flat_map(|block| [name_of(&block, sent), Some(block)]).flatten().collect();
     prompt::Message { role: message.role, blocks, raw: message.raw.clone().filter(|_| is_its_own) }
+}
+
+/// Comes before a picture, so that the model can speak of it, or have it changed.
+fn name_of(block: &Block, sent: &[Uuid]) -> Option<Block> {
+    let Block::Image { source: ImageSource::File { file_id } } = block else { return None };
+    let at = sent.iter().position(|known| known == file_id)?;
+    Some(Block::text(format!("{}:", picture::name(at))))
 }
 
 /// A run that was stopped or failed can leave calls without results. The model
@@ -342,6 +354,24 @@ pub(crate) mod tests {
         assert!(!text.contains("first"));
         let other_branch = Compaction { upto: Uuid::now_v7(), summary: "SUMMARY".into() };
         assert_eq!(prompt(&thread, Some(&other_branch), "m").len(), 3);
+    }
+
+    #[test]
+    fn a_picture_keeps_its_name_when_the_ones_before_it_are_gone() {
+        let shows = |id: Uuid| Block::Image { source: ImageSource::File { file_id: id } };
+        let [kite, boat] = [Uuid::now_v7(), Uuid::now_v7()];
+        let thread = [
+            message(Role::User, vec![shows(kite), text("what is this?")]),
+            message(Role::Assistant, vec![text("A kite.")]),
+            message(Role::User, vec![shows(boat), shows(kite)]),
+        ];
+        let named = |messages: &[prompt::Message]| prompt::plain_text(&messages.last().unwrap().blocks);
+        let whole = prompt(&thread, None, "m");
+        assert_eq!(whole[0].blocks[0], prompt::Block::text("Picture 1:"));
+        let compaction = Compaction { upto: thread[1].id, summary: "A kite was shown.".into() };
+        let rest = prompt(&thread, Some(&compaction), "m");
+        assert_eq!((rest.len(), named(&rest)), (2, named(&whole)));
+        assert!(named(&rest).starts_with("Picture 2:") && named(&rest).ends_with("Picture 1:"), "{}", named(&rest));
     }
 
     #[test]

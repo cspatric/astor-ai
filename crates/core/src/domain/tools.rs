@@ -154,7 +154,7 @@ fn pictures() -> [(Tool, Access); 2] {
             tool::EDIT_IMAGE,
             "Change a photo or another picture that is already there: a color, some words, the background, something to add or to take away. It takes minutes, and the original stays as it is. An .svg is changed with edit_file.",
             json!({
-                "picture": {"type": "string", "description": "The picture to change: its path, or its id if the user sent it."},
+                "picture": {"type": "string", "description": "The picture to change: its path, or its name if the user sent it, such as Picture 1."},
                 "path": {"type": "string", "description": "Where to save the new one, such as beach-pink.png."},
                 "prompt": {"type": "string", "description": "What to change, as an order in English that names each thing: Make the sky pink. Keep everything else as it is. Words to be written in the picture go in double quotes."},
                 "caption": caption,

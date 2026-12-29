@@ -6,6 +6,7 @@ pub mod browser;
 pub mod cloud;
 pub mod model;
 pub mod painter;
+pub mod sent;
 
 use std::{
     path::{Path, PathBuf},

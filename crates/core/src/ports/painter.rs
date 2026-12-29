@@ -1,9 +1,7 @@
 use astor_protocol::painting::PaintRequest;
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
-use super::StoreResult;
 use crate::domain::run::Phase;
 
 /// The words are for the model, which has to tell the user.
@@ -44,11 +42,4 @@ pub trait Painter: Send + Sync {
         cancel: &CancellationToken,
         on_painted: OnPainted<'_>,
     ) -> Result<Option<Vec<u8>>, PainterError>;
-}
-
-/// The pictures that the user sent along with a message, which are in no folder.
-#[async_trait]
-pub trait SentPictures: Send + Sync {
-    /// As it is in its file, or `None` if there is none with this id.
-    async fn picture(&self, id: Uuid) -> StoreResult<Option<Vec<u8>>>;
 }

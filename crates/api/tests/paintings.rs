@@ -13,6 +13,7 @@ use support::{
     model::Reply,
     of_kind,
     painter::{PICTURE, Painter, Will},
+    sent::{KITE, picture, show},
     status,
 };
 
@@ -101,6 +102,29 @@ async fn a_picture_of_the_folder_is_changed_in_another_file() {
     assert_eq!(painter.asked()[0].canvas, Canvas::Picture(b"\xff\xd8\xffphoto".to_vec()));
     assert_eq!(std::fs::read(app.path("pink.png")).unwrap(), PICTURE);
     assert_eq!(std::fs::read(app.path("beach.jpg")).unwrap(), b"\xff\xd8\xffphoto");
+}
+
+#[tokio::test]
+async fn a_picture_that_the_user_sent_is_changed_too() {
+    let (app, painter) = studio().await;
+    let change = |picture: &str| {
+        let caption = "A pipa ficou vermelha.";
+        let input = json!({ "picture": picture, "path": "kite.png", "prompt": "Make the kite red", "caption": caption, "last_step": true });
+        Reply::json_call("edit_image", &input)
+    };
+    // Nobody is asked about one that was not sent.
+    app.model.will_reply([change("Picture 2"), change("Picture 1")]);
+    let chat = app.conversation("ask").await;
+    let (_, started) = show(&app, &chat, &picture(&app).await, "Make the kite red").await;
+    let run = started["run_id"].as_str().unwrap();
+    let mut events = app.follow(run, 0);
+    let (_, address) = app.asked(run, &mut events).await;
+    let read = app.model.turns();
+    assert!(read[0].contains("Picture 1:") && read[1].contains("There is Picture 1."), "{}", read[1]);
+    app.send("POST", &address, json!({ "decision": "allow" })).await;
+    assert_eq!(status(&events.rest().await), "completed");
+    assert_eq!(painter.asked()[0].canvas, Canvas::Picture(KITE.to_vec()));
+    assert_eq!(std::fs::read(app.path("kite.png")).unwrap(), PICTURE);
 }
 
 #[tokio::test]

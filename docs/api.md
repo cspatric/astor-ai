@@ -118,10 +118,11 @@ said to one of them does not go out to another. These four change nothing, so ev
 
 Where there is a painter, it also has `create_image` and `edit_image`. Both take a `prompt`, the `path` where the
 picture goes, and a `caption`, which the user reads under it. The first one also takes a `shape`: `square`, `wide`, or
-`tall`. The second one takes the `picture` that it starts from, by its path. What they leave is always a PNG in a file
-of its own: with a `cat.png` already there, it is `cat-2.png`, and the `path` in `change` says so. When the model has
-nothing else to do, it says so in `last_step`, and the answer ends with the result of that call. Loading the model again
-can take a minute, and all that it would say is that the picture is there.
+`tall`. The second one takes the `picture` that it starts from: the path of a file, or `Picture 1` for the first one
+that the user [sent](#pictures), `Picture 2` for the second, and so on. What they leave is always a PNG in a file of its
+own: with a `cat.png` already there, it is `cat-2.png`, and the `path` in `change` says so. When the model has nothing
+else to do, it says so in `last_step`, and the answer ends with the result of that call. Loading the model again can
+take a minute, and all that it would say is that the picture is there.
 
 ## Messages and answers
 
@@ -163,7 +164,8 @@ conversation that shows it, goes away with that one, and cannot be shown in anot
 after a day.
 
 A model that [`sees`](#models-folders-and-settings) gets the picture. For any other, one that does says once what is in
-it, the text in it word for word, and that is what the model reads. Its phase is `looking`.
+it, the text in it word for word, and that is what the model reads. Its phase is `looking`. To all of them it is
+`Picture 1`, or whichever number it has in the conversation, so that they can speak of it, or have it changed.
 
 ## Following an answer
 

@@ -14,15 +14,15 @@ use uuid::Uuid;
 use super::{AgentError, Work};
 use crate::{
     domain::{message::Call, picture::SHOWN, run::RunEvent},
-    ports::{Painted, Painter, SentPictures, StoreError, Workspace},
+    ports::{Files, Painted, Painter, StoreError, Workspace},
 };
 
 /// What it takes to paint.
 #[derive(Clone)]
 pub struct Studio {
     pub painter: Arc<dyn Painter>,
-    /// Without it, only the pictures that are in the folder can be changed.
-    pub sent: Option<Arc<dyn SentPictures>>,
+    /// The pictures that the user sent, which are in no folder.
+    pub files: Arc<dyn Files>,
 }
 
 impl Studio {
@@ -36,7 +36,7 @@ impl Studio {
     ) -> Result<Option<ToolOutcome>, AgentError> {
         let text = |name: &str| call.input.get(name).and_then(Value::as_str).unwrap_or_default();
         let canvas = if call.name == tool::EDIT_IMAGE {
-            match self.original(workspace, &request.workspace, text("picture")).await? {
+            match self.original(workspace, request).await? {
                 Ok(picture) => Canvas::Picture(picture),
                 Err(reason) => return Ok(Some(failed(reason))),
             }
@@ -65,17 +65,19 @@ impl Studio {
     async fn original(
         &self,
         workspace: &dyn Workspace,
-        folder: &str,
-        picture: &str,
+        request: &ToolRequest,
     ) -> Result<Result<Vec<u8>, String>, StoreError> {
+        let picture = request.input.get("picture").and_then(Value::as_str).unwrap_or_default();
         let Ok(id) = Uuid::parse_str(picture) else {
-            return Ok(workspace.file(folder, picture).await.map_err(|error| error.to_string()));
+            return Ok(workspace.file(&request.workspace, picture).await.map_err(|error| error.to_string()));
         };
-        let sent = match &self.sent {
-            Some(sent) => sent.picture(id).await?,
-            None => None,
-        };
-        Ok(sent.ok_or_else(|| "the user sent no picture with this id. Name a file instead.".to_owned()))
+        match self.files.contents(id).await {
+            Ok(sent) => Ok(Ok(sent.data)),
+            Err(StoreError::NotFound(_)) => {
+                Ok(Err("this picture is no longer kept. Ask the user to send it again.".to_owned()))
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
