@@ -26,6 +26,9 @@ pub enum ModelError {
     Missing(String),
     #[error("The conversation no longer fits the context of the model.")]
     ContextOverflow,
+    /// With the id of the model.
+    #[error("There is not enough free memory for {0}. Close large programs, or use a smaller model.")]
+    NoMemory(String),
     #[error("The model stopped before the end of the answer.")]
     Incomplete,
     /// Somebody is waiting for an answer, and this could wait.
@@ -46,6 +49,7 @@ impl ModelError {
             Self::Busy(_) => (Kind::Unavailable, "model_rate_limited"),
             Self::Missing(_) => (Kind::NotFound, "model_missing"),
             Self::ContextOverflow => (Kind::TooLarge, "context_overflow"),
+            Self::NoMemory(_) => (Kind::Unavailable, "not_enough_memory"),
             Self::Incomplete => (Kind::Upstream, "answer_incomplete"),
             Self::Preempted | Self::NotLoaded => (Kind::Unavailable, "model_busy"),
             Self::Upstream(_) => (Kind::Upstream, "model_failed"),
@@ -55,7 +59,7 @@ impl ModelError {
             Self::Unreachable(provider) | Self::Unauthorized(provider) | Self::Busy(provider) => {
                 problem.with("provider", provider.as_str())
             }
-            Self::Missing(model) => problem.with("model", model.as_str()),
+            Self::Missing(model) | Self::NoMemory(model) => problem.with("model", model.as_str()),
             Self::Upstream(reason) => problem.with("reason", reason.as_str()),
             _ => problem,
         }

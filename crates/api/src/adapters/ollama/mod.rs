@@ -47,6 +47,8 @@ use super::{
 
 const NAME: &str = "Ollama";
 const QUICK: Duration = Duration::from_secs(10);
+/// How Ollama, and what it runs, say that something does not fit in memory.
+const NO_MEMORY: [&str; 3] = ["out of memory", "requires more system memory", "unable to allocate"];
 
 pub struct Ollama {
     endpoint: Endpoint,
@@ -372,6 +374,33 @@ async fn refused(response: Response, model: &str) -> ModelError {
     match status {
         StatusCode::BAD_REQUEST if message.contains("context length") => ModelError::ContextOverflow,
         StatusCode::NOT_FOUND => ModelError::Missing(model.to_owned()),
+        _ if NO_MEMORY.iter().any(|sign| message.contains(sign)) => {
+            tracing::info!(model, message, "there is not enough memory");
+            ModelError::NoMemory(model.to_owned())
+        }
         _ => ModelError::Upstream(message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_lack_of_memory_is_told_apart_from_other_failures() {
+        let said = async |status: u16, error: &str| {
+            let body = serde_json::json!({ "error": error }).to_string();
+            let response = axum::http::Response::builder().status(status).body(body).unwrap();
+            refused(response.into(), "coder").await.problem().code
+        };
+        let needs_more = "model requires more system memory (21.4 GiB) than is available (9.1 GiB)";
+        assert_eq!(said(500, needs_more).await, "not_enough_memory");
+        assert_eq!(
+            said(500, "llama-server startup failed: cudaMalloc failed: out of memory").await,
+            "not_enough_memory"
+        );
+        assert_eq!(said(500, "unexpected EOF").await, "model_failed");
+        assert_eq!(said(404, "model 'coder' not found").await, "model_missing");
+        assert_eq!(said(400, "the prompt exceeds the context length").await, "context_overflow");
     }
 }

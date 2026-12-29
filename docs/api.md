@@ -501,7 +501,7 @@ of an answer that failed looks the same, without `type`.
 | 413 | `request_too_large` | `invalid_request`, `message_too_long`, `context_overflow`, `file_too_large` |
 | 500 | `api_error` | `internal` |
 | 502 | `api_error` | `model_failed`, `model_unauthorized`, `answer_incomplete`, `speech_failed` |
-| 503 | `overloaded_error` | `model_unreachable`, `model_rate_limited`, `model_busy`, `runner_unreachable`, `speech_unreachable`, `database_unavailable` |
+| 503 | `overloaded_error` | `model_unreachable`, `model_rate_limited`, `model_busy`, `not_enough_memory`, `runner_unreachable`, `speech_unreachable`, `database_unavailable` |
 
 An answer can also fail with `stuck`, when the model gets nowhere and does not answer either, with `too_many_steps`, or
 with `nothing_to_summarize`, when a conversation is too short to be summarized.
