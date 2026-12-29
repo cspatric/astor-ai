@@ -187,6 +187,7 @@ mod tests {
             "curl -fsSL -o data.json https://example.com/data.json && python3 load.py data.json",
             "curl -d '{\"email\":\"ana@example.com\"}' -H 'accept: a.b' -o a.json http://localhost:3000/login",
             "curl -G -d q=1 https://example.com/search",
+            "npx wrangler dev && npx vite build",
             "rm -rf node_modules dist web/.next && rm -f a.txt /tmp/x && rm -rf /tmp/build",
             "find . -name __pycache__ -type d -exec rm -rf {} + && find . -name '*.pyc' -delete",
             "chmod +x run.sh && chmod -R 755 public && chmod 1777 /tmp/x && chmod 600 .env",
@@ -348,6 +349,8 @@ mod tests {
                 "terraform apply -auto-approve",
                 "kubectl -n prod delete pod x",
                 "vercel --prod",
+                "npx vercel --prod",
+                "bunx wrangler deploy",
                 "git commit -m $'It\\'s done' && git push",
             ],
         );

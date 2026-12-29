@@ -29,8 +29,9 @@ const INTERPRETERS: [(&str, &str); 8] = [
 
 /// Programs that start another one: the options of theirs that take a value, and
 /// how many words come before the other program.
-const LAUNCHERS: [(&str, &[&str], usize); 21] = [
+const LAUNCHERS: [(&str, &[&str], usize); 23] = [
     ("builtin", &[], 0),
+    ("bunx", &["-p", "--package"], 0),
     ("busybox", &[], 0),
     ("command", &[], 0),
     ("doas", &["-u", "-C"], 0),
@@ -40,6 +41,7 @@ const LAUNCHERS: [(&str, &[&str], usize); 21] = [
     ("ionice", &["-c", "-n", "-p"], 0),
     ("nice", &["-n"], 0),
     ("nohup", &[], 0),
+    ("npx", &["-p", "--package"], 0),
     ("pkexec", &["--user"], 0),
     ("run0", &[], 0),
     ("setsid", &[], 0),
@@ -630,6 +632,7 @@ mod tests {
         assert_eq!(plain("find . -type f -exec wc -l {} +")[1..], ["wc -l {}"]);
         assert_eq!(plain("find . -name .env | xargs -n 1 cat").last().unwrap(), "cat .env");
         assert_eq!(plain("git ls-files | xargs wc").last().unwrap(), "wc");
+        assert_eq!(plain("npx -p a b c")[1..], ["b c"]);
     }
 
     #[test]
