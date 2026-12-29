@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::{
     Problem,
     conversation::{Effort, Mode},
+    guardrails::GuardrailSettings,
     model::Model,
 };
 
@@ -34,6 +35,9 @@ pub struct Settings {
     pub release_after: u32,
     /// Keep what the user tells about themselves, for the next conversations.
     pub learn_about_me: bool,
+    /// Let the agent search the web and read pages.
+    pub web_access: bool,
+    pub guardrails: GuardrailSettings,
 }
 
 impl Default for Settings {
@@ -50,6 +54,8 @@ impl Default for Settings {
             voices: BTreeMap::new(),
             release_after: 1,
             learn_about_me: true,
+            web_access: true,
+            guardrails: GuardrailSettings::default(),
         }
     }
 }
@@ -98,7 +104,7 @@ impl Settings {
             let message = format!("The context needs at least {} tokens.", Model::SMALLEST_CONTEXT);
             return Err(Problem::invalid("context_too_small", message).with("min", Model::SMALLEST_CONTEXT));
         }
-        Ok(())
+        self.guardrails.check()
     }
 }
 

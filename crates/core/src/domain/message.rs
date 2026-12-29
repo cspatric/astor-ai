@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::domain::{
     diff::DiffStat,
+    guardrails::Warning,
     prompt::{Refusal, Role, StopReason, Usage},
 };
 
@@ -95,7 +96,19 @@ pub struct ResultDetails {
     pub timed_out: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub denied: bool,
+    /// A guardrail did not let it run, and nobody was asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<Warning>,
+    /// The pages that it found or read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
     pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    pub url: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

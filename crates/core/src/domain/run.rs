@@ -7,6 +7,7 @@ use crate::domain::{
     Problem,
     conversation::{Compaction, Mode},
     diff::Diff,
+    guardrails::Warning,
     message::{self, Message},
     prompt::{self, Refusal, StopReason, Usage},
 };
@@ -100,6 +101,8 @@ pub enum RunEvent {
         /// when that one is a link.
         path: Option<String>,
         preview: Option<Diff>,
+        /// Why it is asking, when a guardrail made it ask.
+        warning: Option<Warning>,
     },
     ApprovalResolved {
         tool_use_id: String,

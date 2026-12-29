@@ -96,6 +96,7 @@ impl PermissionManager {
             tool_use_id: call.id.clone(),
             path: planned.map(|change| change.path.clone()),
             preview: planned.map(|change| diff::between(change.before.as_deref(), change.after.as_deref())),
+            warning: None,
         });
         while decision.is_none() && work.stop.reason().is_none() {
             tokio::select! {
