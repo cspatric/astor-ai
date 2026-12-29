@@ -2,6 +2,7 @@
 //! small, so that whoever implements or replaces one has little to promise.
 
 mod embedder;
+mod examples;
 mod jobs;
 mod judge;
 mod model;
@@ -15,6 +16,7 @@ mod web;
 mod workspace;
 
 pub use embedder::*;
+pub use examples::*;
 pub use jobs::*;
 pub use judge::*;
 pub use model::*;
