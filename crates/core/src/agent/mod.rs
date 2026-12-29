@@ -9,6 +9,7 @@ mod context;
 mod executor;
 mod internet;
 mod permissions;
+mod studio;
 
 use std::{
     sync::Arc,
@@ -21,6 +22,7 @@ use uuid::Uuid;
 pub use context::ContextManager;
 pub use executor::ToolExecutor;
 pub use permissions::PermissionManager;
+pub use studio::Studio;
 
 use context::{Functions, Scene, length};
 
@@ -161,6 +163,7 @@ impl AgentRuntime {
                 changes: store.clone(),
                 workspace,
                 web: None,
+                studio: None,
             },
             model,
             models,
@@ -171,6 +174,13 @@ impl AgentRuntime {
     #[must_use]
     pub fn with_web(mut self, web: Option<Arc<dyn Web>>) -> Self {
         self.executor.web = web;
+        self
+    }
+
+    /// Lets it have pictures painted, if there is somebody who paints.
+    #[must_use]
+    pub fn with_studio(mut self, studio: Option<Studio>) -> Self {
+        self.executor.studio = studio;
         self
     }
 

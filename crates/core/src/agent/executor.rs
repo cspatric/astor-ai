@@ -10,6 +10,7 @@ use super::{
     context::Scene,
     internet,
     permissions::{PermissionManager, Verdict},
+    studio::Studio,
 };
 use crate::{
     domain::{
@@ -40,6 +41,8 @@ pub struct ToolExecutor {
     pub workspace: Arc<dyn Workspace>,
     /// Without it, the tools of the internet are not in the registry either.
     pub web: Option<Arc<dyn Web>>,
+    /// Nor those that paint, without this.
+    pub studio: Option<Studio>,
 }
 
 struct Executed {
@@ -176,10 +179,16 @@ impl ToolExecutor {
         self.calls.start(work.ticket, &call.id).await?;
         work.phase(Phase::RunningTool);
         work.emit(RunEvent::ToolStart { tool_use_id: call.id.clone() });
-        let (outcome, mut details) = match (call.name.as_str(), &self.web) {
-            (tool::RUN_COMMAND, _) => self.run_command(work, call, request, budget).await?,
-            (tool::DRAW_DIAGRAM, _) => (show_diagram(call), ResultDetails::default()),
-            (tool::WEB_SEARCH | tool::WEB_FETCH, Some(web)) => {
+        let (outcome, mut details) = match (call.name.as_str(), &self.web, &self.studio) {
+            (tool::RUN_COMMAND, ..) => self.run_command(work, call, request, budget).await?,
+            (tool::DRAW_DIAGRAM, ..) => (show_diagram(call), ResultDetails::default()),
+            (tool::CREATE_IMAGE | tool::EDIT_IMAGE, _, Some(studio)) => {
+                match studio.paint(work, &*self.workspace, call, request).await? {
+                    Some(outcome) => (outcome, ResultDetails::default()),
+                    None => return Ok(None),
+                }
+            }
+            (tool::WEB_SEARCH | tool::WEB_FETCH, Some(web), _) => {
                 let appetite =
                     internet::Appetite { effort: conversation.effort, max_bytes: budget.tool_output_bytes() };
                 match internet::look_up(web.as_ref(), call, thread, appetite, work.stop.token()).await {

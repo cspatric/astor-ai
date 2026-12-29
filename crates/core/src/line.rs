@@ -7,13 +7,17 @@
 
 use std::sync::Arc;
 
+use astor_protocol::painting::PaintRequest;
 use async_trait::async_trait;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     domain::run::Phase,
-    ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Request, Urgency, Written},
+    ports::{
+        Completion, LanguageModel, ModelError, Models, OnPainted, OnWritten, Painted, Painter, PainterError, Request,
+        Urgency, Written,
+    },
 };
 
 pub struct TurnQueue {
@@ -29,22 +33,30 @@ impl TurnQueue {
         Self { model, models, turn: Semaphore::new(1), people: watch::Sender::new(0) }
     }
 
+    /// The turn of somebody who is waiting, or `None` if they give up. They are
+    /// told when there are others before them.
+    async fn turn(&self, cancel: &CancellationToken, on_wait: impl FnOnce()) -> Option<Turn<'_>> {
+        let somebody = Somebody::arrives(&self.people);
+        let permit = if let Ok(permit) = self.turn.try_acquire() {
+            permit
+        } else {
+            on_wait();
+            tokio::select! {
+                () = cancel.cancelled() => return None,
+                permit = self.turn.acquire() => permit.expect("the line never closes"),
+            }
+        };
+        Some(Turn { _permit: permit, _somebody: somebody })
+    }
+
     async fn for_somebody(
         &self,
         request: Request,
         cancel: &CancellationToken,
         on_written: OnWritten<'_>,
     ) -> Result<Completion, ModelError> {
-        let _somebody = Somebody::arrives(&self.people);
-        let _turn = if let Ok(turn) = self.turn.try_acquire() {
-            turn
-        } else {
-            on_written(Written::Phase(Phase::Queued));
-            tokio::select! {
-                () = cancel.cancelled() => return Ok(Completion::cancelled()),
-                turn = self.turn.acquire() => turn.expect("the line never closes"),
-            }
-        };
+        let turn = self.turn(cancel, || on_written(Written::Phase(Phase::Queued))).await;
+        let Some(_turn) = turn else { return Ok(Completion::cancelled()) };
         self.model.complete(request, cancel, on_written).await
     }
 
@@ -95,6 +107,38 @@ impl LanguageModel for TurnQueue {
     }
 }
 
+/// Somebody who paints, in the same line: a picture takes the whole card, and
+/// whoever asked for it is waiting.
+pub struct PainterInLine {
+    pub painter: Arc<dyn Painter>,
+    pub line: Arc<TurnQueue>,
+}
+
+#[async_trait]
+impl Painter for PainterInLine {
+    async fn is_answering(&self) -> bool {
+        self.painter.is_answering().await
+    }
+
+    async fn paint(
+        &self,
+        request: &PaintRequest,
+        cancel: &CancellationToken,
+        on_painted: OnPainted<'_>,
+    ) -> Result<Option<Vec<u8>>, PainterError> {
+        let turn = self.line.turn(cancel, || on_painted(Painted::Phase(Phase::Queued))).await;
+        let Some(_turn) = turn else { return Ok(None) };
+        on_painted(Painted::Phase(Phase::RunningTool));
+        self.painter.paint(request, cancel, on_painted).await
+    }
+}
+
+/// Lasts for as long as it is kept.
+struct Turn<'a> {
+    _permit: SemaphorePermit<'a>,
+    _somebody: Somebody<'a>,
+}
+
 struct Somebody<'a>(&'a watch::Sender<usize>);
 
 impl<'a> Somebody<'a> {
@@ -113,6 +157,8 @@ impl Drop for Somebody<'_> {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use astor_protocol::painting::{Canvas, Shape};
 
     use super::*;
     use crate::domain::{
@@ -162,6 +208,24 @@ mod tests {
         }
     }
 
+    #[async_trait]
+    impl Painter for Slow {
+        async fn is_answering(&self) -> bool {
+            true
+        }
+
+        async fn paint(
+            &self,
+            _: &PaintRequest,
+            _: &CancellationToken,
+            on_painted: OnPainted<'_>,
+        ) -> Result<Option<Vec<u8>>, PainterError> {
+            on_painted(Painted::Step { step: 0, steps: 4 });
+            tokio::time::sleep(Duration::from_secs(100)).await;
+            Ok(Some(b"PNG".to_vec()))
+        }
+    }
+
     fn request(urgency: Urgency) -> Request {
         Request { model: "loaded".into(), urgency, ..Request::default() }
     }
@@ -207,5 +271,45 @@ mod tests {
         assert_eq!((done.unwrap(), phases), (StopReason::EndTurn, vec![Written::Phase(Phase::Queued)]));
         assert_eq!(second.await.unwrap().0.unwrap(), StopReason::EndTurn);
         assert_eq!(ask(Urgency::Background).await.0.unwrap(), StopReason::EndTurn);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_paints_while_somebody_is_answered_nor_the_other_way_round() {
+        let line = Arc::new(TurnQueue::new(Arc::new(Slow), Arc::new(Slow)));
+        let painter = Arc::new(PainterInLine { painter: Arc::new(Slow), line: line.clone() });
+        let start = tokio::time::Instant::now();
+        let answer = |urgency| {
+            let line = line.clone();
+            tokio::spawn(async move {
+                let done = line.complete(request(urgency), &CancellationToken::new(), &mut |_| {}).await;
+                (done.map(|completion| completion.stop_reason), start.elapsed().as_secs())
+            })
+        };
+        let paint = |cancel: CancellationToken| {
+            let painter = painter.clone();
+            tokio::spawn(async move {
+                let (mut seen, painting) =
+                    (Vec::new(), PaintRequest { prompt: "A cat".into(), canvas: Canvas::Blank(Shape::Wide) });
+                let picture = painter.paint(&painting, &cancel, &mut |painted| seen.push(painted)).await.unwrap();
+                (picture, seen, start.elapsed().as_secs())
+            })
+        };
+        let wait = || tokio::time::sleep(Duration::from_secs(1));
+
+        let first = answer(Urgency::Interactive);
+        wait().await;
+        let (cancel, picture) = (CancellationToken::new(), paint(CancellationToken::new()));
+        wait().await;
+        let unwanted = paint(cancel.clone());
+        let last = answer(Urgency::Interactive);
+        wait().await;
+        cancel.cancel();
+
+        assert_eq!(unwanted.await.unwrap(), (None, vec![Painted::Phase(Phase::Queued)], 3));
+        assert_eq!(first.await.unwrap().1, 10);
+        let steps = [Phase::Queued, Phase::RunningTool].map(Painted::Phase).into_iter();
+        let steps = steps.chain([Painted::Step { step: 0, steps: 4 }]).collect();
+        assert_eq!(picture.await.unwrap(), (Some(b"PNG".to_vec()), steps, 110));
+        assert_eq!(last.await.unwrap().1, 120);
     }
 }

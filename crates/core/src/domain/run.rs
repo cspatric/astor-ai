@@ -118,6 +118,12 @@ pub enum RunEvent {
         tool_use_id: String,
         data: String,
     },
+    /// How many of its steps a call has done, when it is one that takes minutes.
+    ToolProgress {
+        tool_use_id: String,
+        step: u32,
+        steps: u32,
+    },
     ToolResult {
         result: Box<message::Block>,
     },

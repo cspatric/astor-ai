@@ -4,6 +4,7 @@
 mod jobs;
 mod judge;
 mod model;
+mod painter;
 mod runs;
 mod signals;
 mod store;
@@ -13,6 +14,7 @@ mod workspace;
 pub use jobs::*;
 pub use judge::*;
 pub use model::*;
+pub use painter::*;
 pub use runs::*;
 pub use signals::*;
 pub use store::*;

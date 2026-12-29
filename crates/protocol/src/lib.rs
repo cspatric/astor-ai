@@ -1,9 +1,11 @@
 //! What Astor says over HTTP to the parts of it that touch the outside: the
-//! runner, which works with files, and the browser, which reaches the internet.
+//! runner, which works with files, the browser, which reaches the internet, and
+//! the painter, which takes the whole graphics card.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod painting;
 pub mod secrets;
 pub mod web;
 
@@ -155,6 +157,19 @@ pub struct WorkspaceInstructions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub error: String,
+}
+
+mod base64_text {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        STANDARD.decode(String::deserialize(d)?).map_err(D::Error::custom)
+    }
 }
 
 mod opt_base64 {
