@@ -1,7 +1,10 @@
-//! What Astor and the runner say to each other over HTTP.
+//! What Astor says over HTTP to the parts of it that touch the outside: the
+//! runner, which works with files, and the browser, which reaches the internet.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub mod web;
 
 pub mod tool {
     pub const LIST_DIRECTORY: &str = "list_directory";
@@ -12,6 +15,9 @@ pub mod tool {
     pub const SEARCH_FILES: &str = "search_files";
     pub const FIND_FILES: &str = "find_files";
     pub const RUN_COMMAND: &str = "run_command";
+    /// As Anthropic calls its own, which do the same.
+    pub const WEB_SEARCH: &str = "web_search";
+    pub const WEB_FETCH: &str = "web_fetch";
 }
 
 /// The longest time that a command may take, whatever was asked for.
