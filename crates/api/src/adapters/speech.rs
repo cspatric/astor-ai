@@ -7,7 +7,7 @@ use std::{
 };
 
 use astor_core::{
-    domain::{Kind, Problem},
+    domain::{Kind, Problem, computer::Card},
     ports::SettingsStore,
 };
 use bytes::Bytes;
@@ -92,6 +92,12 @@ impl Speech {
         let request =
             self.0.post("/place").query(&chosen(voices)).query(&lasting(linger)).timeout(Duration::from_secs(20));
         succeeded(request.send().await.map_err(lost)?).await.map(drop)
+    }
+
+    /// What is left on the graphics card, if there is one.
+    pub async fn card(&self) -> Option<Card> {
+        let asked = self.0.get("/card").timeout(Duration::from_secs(5)).send().await;
+        asked.ok()?.error_for_status().ok()?.json().await.ok()
     }
 
     /// Gives back the memory of what is not being used.

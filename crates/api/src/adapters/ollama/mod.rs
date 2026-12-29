@@ -324,6 +324,16 @@ impl Models for Ollama {
     async fn loaded(&self) -> Result<Vec<LoadedModel>, ModelError> {
         let mut running: Running = self.ask(self.endpoint.get("/api/ps")).await?;
         running.models.retain(|model| !self.helpers.iter().any(|helper| is_called(&model.name, helper)));
+        if running.models.is_empty() {
+            return Ok(running.models);
+        }
+        // Ollama leaves out what is read from the file as needed, which is most of a
+        // large model.
+        let tags: Tags = self.ask(self.endpoint.get("/api/tags")).await?;
+        for model in &mut running.models {
+            let file = tags.models.iter().find(|tag| tag.name == model.name).map_or(0, |tag| tag.size);
+            model.size = model.size.max(file);
+        }
         Ok(running.models)
     }
 

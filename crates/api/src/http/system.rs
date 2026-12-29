@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use astor_core::{
-    domain::{model::LoadedModel, settings::Settings},
+    domain::{computer::Computer, model::LoadedModel, settings::Settings},
     ports::Models as _,
 };
 use astor_protocol::FolderListing;
@@ -16,7 +16,7 @@ use super::{
     error::ApiResult,
     extract::{Json, Query},
 };
-use crate::adapters::Speech;
+use crate::adapters::{Speech, computer};
 
 type Shared = State<Arc<App>>;
 
@@ -42,14 +42,14 @@ pub async fn status(State(app): Shared) -> Answer<Status> {
     let speech = OptionFuture::from(app.speech.as_ref().map(Speech::healthy));
     let browser = OptionFuture::from(app.web.as_ref().map(|web| web.is_answering()));
     let painter = OptionFuture::from(app.painter.as_ref().map(|painter| painter.is_answering()));
-    let (loaded, runner, worker, speech, browser, painter, memory_available) = tokio::join!(
+    let (loaded, runner, worker, speech, browser, painter, memory) = tokio::join!(
         app.gateway.loaded(),
         app.workspace.healthy(),
         app.jobs.has_worker(None),
         speech,
         browser,
         painter,
-        memory_available()
+        computer::memory()
     );
     Answer(Status {
         ollama: loaded.is_ok(),
@@ -60,15 +60,22 @@ pub async fn status(State(app): Shared) -> Answer<Status> {
         painter,
         worker: worker.unwrap_or(false),
         loaded: loaded.unwrap_or_default(),
-        memory_available,
+        memory_available: memory.map(|memory| memory.available),
     })
 }
 
-/// Containers see the memory of the whole computer here, which is what we want.
-async fn memory_available() -> Option<u64> {
-    let info = tokio::fs::read_to_string("/proc/meminfo").await.ok()?;
-    let line = info.lines().find_map(|line| line.strip_prefix("MemAvailable:"))?;
-    line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok().map(|kb| kb * 1024)
+#[derive(Serialize)]
+pub struct Room {
+    #[serde(flatten)]
+    computer: Computer,
+    loaded: Vec<LoadedModel>,
+}
+
+/// What this computer has left, and who has the rest. Looking at the graphics
+/// card keeps it awake, so nobody should ask for this without showing it.
+pub async fn resources(State(app): Shared) -> Answer<Room> {
+    let (computer, loaded) = tokio::join!(app.resources.look(), app.gateway.loaded());
+    Answer(Room { computer, loaded: loaded.unwrap_or_default() })
 }
 
 #[derive(Default, Deserialize)]

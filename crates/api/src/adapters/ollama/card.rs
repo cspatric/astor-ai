@@ -16,7 +16,7 @@ pub struct Tag {
     pub name: String,
     pub digest: String,
     #[serde(default)]
-    size: u64,
+    pub size: u64,
 }
 
 #[derive(Default, Deserialize)]

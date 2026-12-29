@@ -53,6 +53,7 @@ impl Model {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadedModel {
     pub name: String,
+    /// All of it, in bytes, and what of it is on the graphics card.
     #[serde(default)]
     pub size: u64,
     #[serde(default)]

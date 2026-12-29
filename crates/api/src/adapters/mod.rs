@@ -2,6 +2,7 @@
 
 mod anthropic;
 mod browser;
+pub mod computer;
 mod draft;
 mod endpoint;
 mod helper;
@@ -17,6 +18,7 @@ pub mod speech;
 
 pub use anthropic::Anthropic;
 pub use browser::Browser;
+pub use computer::ThisComputer;
 pub use endpoint::{Address, Endpoint};
 pub use ollama::Ollama;
 pub use openai::OpenAi;

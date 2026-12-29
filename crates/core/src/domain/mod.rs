@@ -8,6 +8,7 @@ mod words;
 pub mod addresses;
 pub mod budget;
 pub mod change;
+pub mod computer;
 pub mod conversation;
 pub mod diagram;
 pub mod diff;

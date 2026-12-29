@@ -27,7 +27,7 @@ use astor_core::{
     memory::MemoryEngine,
     ports::{
         Changes, Conversations, Files, GuardrailLog, Health, Jobs, Judge, LanguageModel, Memories, Messages, Painter,
-        RunLog, Runs, SettingsStore, Signals, Web, Workspace,
+        Resources, RunLog, Runs, SettingsStore, Signals, Web, Workspace,
     },
     recall::Recall,
 };
@@ -80,6 +80,7 @@ pub struct App {
     pub gateway: Arc<ModelGateway>,
     pub tools: Arc<ToolRegistry>,
     pub workspace: Arc<dyn Workspace>,
+    pub resources: Arc<dyn Resources>,
     /// Listens and speaks. Everything else works without it.
     pub speech: Option<Speech>,
     /// The internet, if there is a way to it.
@@ -133,6 +134,7 @@ pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
         .route("/v1/audio/listen", get(audio::listen))
         .route("/v1/events", get(events::feed))
         .route("/v1/status", get(system::status))
+        .route("/v1/system/resources", get(system::resources))
         .layer(middleware::from_fn(guard::same_origin));
     let router = api
         .route("/preview/stage", get(preview::stage))

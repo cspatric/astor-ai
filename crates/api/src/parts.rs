@@ -17,7 +17,7 @@ use astor_core::{
     jobs::{self, Clean, DoRun, Index, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::{PainterInLine, TurnQueue},
     memory::{Learner, MemoryEngine},
-    ports::{Embedder as _, Jobs as _, Judge, Painter, Signals, StoreResult, Web},
+    ports::{Embedder as _, Jobs as _, Judge, Painter, Resources, Signals, StoreResult, Web},
     recall::Recall,
     sighted::SightedModel,
 };
@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     adapters::{
         Anthropic, Browser, Easel, Endpoint, LonePainter, Ollama, OpenAi, QwenEmbedding, QwenGuard, Runner, Seat,
-        Speech,
+        Speech, ThisComputer,
     },
     config::{Config, Remote},
     http::App,
@@ -41,6 +41,7 @@ pub struct Parts {
     /// The same models, behind the guardrails. It is the only way to them.
     model: Arc<SightedModel>,
     judge: Arc<dyn Judge>,
+    resources: Arc<dyn Resources>,
     runner: Arc<Runner>,
     tools: Arc<ToolRegistry>,
     lexicons: Arc<[Lexicon]>,
@@ -114,6 +115,7 @@ impl Parts {
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
         let store = Arc::new(store);
+        let resources: Arc<dyn Resources> = Arc::new(ThisComputer { speech: speech.clone() });
         let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
         let helpers = [judge.name(), embedder.name()].map(str::to_owned).into();
         let ollama = Arc::new(Ollama::new(ollama, seat, easel.clone(), helpers));
@@ -160,6 +162,7 @@ impl Parts {
             gateway,
             model,
             judge,
+            resources,
             runner: Arc::new(runner),
             tools: Arc::new(tools),
             sieve: Arc::new(Sieve::new(&lexicons)),
@@ -199,6 +202,7 @@ impl Parts {
             gateway: self.gateway.clone(),
             tools: self.tools.clone(),
             workspace: self.runner.clone(),
+            resources: self.resources.clone(),
             speech: self.speech.clone(),
             web: self.web.clone(),
             painter: self.painter.clone(),

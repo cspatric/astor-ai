@@ -468,6 +468,7 @@ model it is.
 | | |
 |---|---|
 | `GET /v1/status` | Whether each part works (`ollama`, `runner`, `database`, `speech`, `worker`, and `browser` and `painter`, which are `null` when there is none), the models that are `loaded`, and the `memory_available` in this computer, in bytes |
+| `GET /v1/system/resources` | The `memory` of this computer (`total`, `available`), its graphics `card` (`name`, `total`, `free`, how busy it is as `load` out of 100, and whether the `voice` is there), and the models that are `loaded`, with their `size` and how much of it is on the card, `size_vram`. All in bytes, and `null` for what cannot be seen. Looking at the card keeps it awake: ask only while somebody is watching |
 | `GET /health/live` | `200` while the process works |
 | `GET /health/ready` | `200` when it can answer requests, and `503` when it cannot reach the database |
 | `GET /metrics` | The queue, for Prometheus: `astor_jobs` by `state`, and `astor_oldest_job_seconds` |
