@@ -5,14 +5,15 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use super::{Handler, Outcome, RUN, RUN_KEY, id, title};
+use super::{Handler, Outcome, RUN, RUN_KEY, id, index, title};
 use crate::{
     agent::{AgentError, AgentRuntime, Work},
     domain::{
         Problem,
         run::{Run, RunKind, RunStatus},
+        settings::Settings,
     },
-    ports::{End, Job, NewJob, RunLog, Runs, Signal, Signals, StoreError, StoreResult, Ticket},
+    ports::{End, Job, NewJob, RunLog, Runs, SettingsStore, Signal, Signals, StoreError, StoreResult, Ticket},
     recorder,
     stop::{Reason, Stop},
 };
@@ -26,6 +27,7 @@ pub struct DoRun {
     pub runs: Arc<dyn Runs>,
     pub log: Arc<dyn RunLog>,
     pub signals: Arc<dyn Signals>,
+    pub settings: Arc<dyn SettingsStore>,
 }
 
 #[async_trait]
@@ -95,7 +97,7 @@ impl DoRun {
                 End { status: RunStatus::Failed, problem: Some(error.problem()) }
             }
         };
-        let then = what_follows(&run, &end);
+        let then = what_follows(&run, &end, &self.settings.load().await?);
         self.runs.finish(ticket, &end, position, then).await
     }
 
@@ -114,10 +116,10 @@ impl DoRun {
     }
 }
 
-fn what_follows(run: &Run, end: &End) -> Vec<NewJob> {
-    if run.kind == RunKind::Answer && end.status == RunStatus::Completed {
-        vec![title(run.conversation_id)]
-    } else {
-        Vec::new()
+fn what_follows(run: &Run, end: &End, settings: &Settings) -> Vec<NewJob> {
+    if run.kind != RunKind::Answer {
+        return Vec::new();
     }
+    let title = (end.status == RunStatus::Completed).then(|| title(run.conversation_id));
+    title.into_iter().chain([index(settings.linger())]).collect()
 }

@@ -4,11 +4,13 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 
-use super::{CLEAN, CONVERSATION_KEY, Handler, LEARN, Outcome, TITLE, WARM_UP, clean, id};
+use super::{CLEAN, CONVERSATION_KEY, Handler, INDEX, LEARN, Outcome, TITLE, WARM_UP, clean, id};
 use crate::{
     agent::{AgentError, AgentRuntime},
+    line::TurnQueue,
     memory::{Learner, Lesson},
     ports::{Cleaning, Job, Jobs, ModelError, StoreError},
+    recall::Recall,
     stop::{Reason, Stop},
 };
 
@@ -78,6 +80,31 @@ impl Handler for WarmUp {
                 Err(error) => Outcome::Failed(error.to_string()),
             },
             Err(error) => Outcome::Hopeless(error.to_string()),
+        }
+    }
+}
+
+pub struct Index {
+    pub recall: Arc<Recall>,
+    pub line: Arc<TurnQueue>,
+}
+
+#[async_trait]
+impl Handler for Index {
+    fn kind(&self) -> &'static str {
+        INDEX
+    }
+
+    async fn handle(&self, _: &Job, stop: &Stop) -> Outcome {
+        let work = stop.token().run_until_cancelled(self.recall.catch_up());
+        match self.line.aside(work).await.flatten().unwrap_or(Ok(())) {
+            // Neither this nor giving way is worth another try before the next answer,
+            // which brings this back.
+            Err(AgentError::Model(error)) => {
+                tracing::debug!(%error, "nothing was read");
+                Outcome::Done
+            }
+            done => outcome(done, stop),
         }
     }
 }

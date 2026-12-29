@@ -49,6 +49,19 @@ impl TurnQueue {
         Some(Turn { _permit: permit, _somebody: somebody })
     }
 
+    /// For work that nobody waits for and that does not need the model, but would
+    /// keep it from having the computer for itself. `None` when somebody arrived,
+    /// and it was dropped.
+    pub async fn aside<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let mut people = self.people.subscribe();
+        let somebody_arrives = async { drop(people.wait_for(|people| *people > 0).await) };
+        tokio::select! {
+            biased;
+            () = somebody_arrives => None,
+            done = work => Some(done),
+        }
+    }
+
     async fn for_somebody(
         &self,
         request: Request,
@@ -267,10 +280,14 @@ mod tests {
         let second = tokio::spawn(ask(Urgency::Interactive));
         assert!(matches!(background.await.unwrap().0, Err(ModelError::Preempted)));
 
+        // What does not need the model does not even begin.
+        assert_eq!(line.aside(async { panic!("somebody is waiting") }).await, None::<()>);
+
         let (done, phases) = first.await.unwrap();
         assert_eq!((done.unwrap(), phases), (StopReason::EndTurn, vec![Written::Phase(Phase::Queued)]));
         assert_eq!(second.await.unwrap().0.unwrap(), StopReason::EndTurn);
         assert_eq!(ask(Urgency::Background).await.0.unwrap(), StopReason::EndTurn);
+        assert_eq!(line.aside(async { 1 }).await, Some(1));
     }
 
     #[tokio::test(start_paused = true)]

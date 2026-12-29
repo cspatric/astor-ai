@@ -5,6 +5,7 @@
 //! - [`agent`]: the loop that lets a model act.
 //! - [`conversations`]: what a person can ask of a conversation.
 //! - [`memory`]: getting to know the user, and telling new conversations.
+//! - [`recall`]: finding what was said in other conversations.
 //! - [`jobs`]: background work, and the worker that runs it.
 //! - [`gateway`]: one door to every model, whoever serves it.
 //! - [`guarded`]: what is asked and answered goes through it, both ways.
@@ -25,6 +26,7 @@ pub mod jobs;
 pub mod line;
 pub mod memory;
 pub mod ports;
+pub mod recall;
 pub mod recorder;
 pub mod sighted;
 pub mod stop;

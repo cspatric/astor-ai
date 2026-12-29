@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use serde_json::json;
 use uuid::Uuid;
 
-pub use chores::{Clean, Learn, SuggestTitle, WarmUp};
+pub use chores::{Clean, Index, Learn, SuggestTitle, WarmUp};
 pub use run::DoRun;
 pub use worker::{Timing, Worker};
 
@@ -66,6 +66,7 @@ pub const LEARN: &str = "learn";
 const RUN: &str = "run";
 const TITLE: &str = "title";
 const WARM_UP: &str = "warm_up";
+const INDEX: &str = "index";
 const CLEAN: &str = "clean";
 
 /// Answers a message, or does whatever else the run is for.
@@ -103,6 +104,20 @@ pub fn learn(lesson: &Lesson) -> NewJob {
 /// Gets the model ready to answer.
 pub fn warm_up(conversation: Uuid) -> NewJob {
     NewJob { max_failures: 1, ..of_conversation(WARM_UP, Lane::Interactive, conversation, Duration::ZERO) }
+}
+
+/// Gets what was said ready to be found by what it means. The model that answers may
+/// have left no room for a small one next to it, so this waits until it is gone:
+/// `linger` after the last thing that it does, which may be to learn something.
+pub fn index(linger: Duration) -> NewJob {
+    NewJob {
+        kind: INDEX,
+        lane: Lane::Background,
+        payload: json!({}),
+        delay: linger + Duration::from_secs(30),
+        max_failures: 3,
+        unique_key: Some(INDEX.to_owned()),
+    }
 }
 
 /// Throws away what has served its purpose.

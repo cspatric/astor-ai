@@ -14,10 +14,11 @@ use astor_core::{
     },
     gateway::{ModelGateway, Provider},
     guarded::GuardedModel,
-    jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
+    jobs::{self, Clean, DoRun, Index, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::{PainterInLine, TurnQueue},
     memory::{Learner, MemoryEngine},
     ports::{Embedder as _, Jobs as _, Judge, Painter, Signals, StoreResult, Web},
+    recall::Recall,
     sighted::SightedModel,
 };
 use astor_store::{PostgresSignals, Store};
@@ -46,6 +47,8 @@ pub struct Parts {
     sieve: Arc<Sieve>,
     rules: Arc<Rulebooks>,
     speech: Option<Speech>,
+    recall: Arc<Recall>,
+    line: Arc<TurnQueue>,
     web: Option<Arc<dyn Web>>,
     painter: Option<Arc<dyn Painter>>,
     hanging_up: CancellationToken,
@@ -120,7 +123,7 @@ impl Parts {
             let painter = Arc::new(LonePainter { easel, models: ollama.clone(), speech: speech.clone() });
             Arc::new(PainterInLine { painter, line: line.clone() }) as _
         });
-        let home = Provider { id: "ollama", name: "Ollama", is_remote: false, model: line, models: ollama };
+        let home = Provider { id: "ollama", name: "Ollama", is_remote: false, model: line.clone(), models: ollama };
         let (gateway, rules) = (Arc::new(ModelGateway::new(home, others)), Arc::new(rules));
         let judge: Arc<dyn Judge> = Arc::new(judge);
         let guarded = GuardedModel {
@@ -136,6 +139,14 @@ impl Parts {
             files: store.clone(),
             settings: store.clone(),
         });
+        let recall = Recall {
+            passages: store.clone(),
+            memories: store.clone(),
+            messages: store.clone(),
+            runs: store.clone(),
+            settings: store.clone(),
+            embedder: Arc::new(embedder),
+        };
         let mut tools = ToolRegistry::builtin();
         if painter.is_some() {
             tools = tools.with_pictures();
@@ -155,6 +166,8 @@ impl Parts {
             lexicons: lexicons.into(),
             rules,
             speech,
+            recall: Arc::new(recall),
+            line,
             web: browser.map(|browser| Arc::new(browser) as _),
             painter,
             hanging_up,
@@ -214,12 +227,13 @@ impl Parts {
             sieve: self.sieve.clone(),
             lexicons: self.lexicons.clone(),
         };
-        let (runs, log) = (self.store.clone(), self.store.clone());
+        let (runs, log, settings) = (self.store.clone(), self.store.clone(), self.store.clone());
         let worker = Worker::new(name, self.store.clone(), self.signals.clone(), timing)
-            .with(DoRun { agent: agent.clone(), runs, log, signals: self.signals.clone() })
+            .with(DoRun { agent: agent.clone(), runs, log, signals: self.signals.clone(), settings })
             .with(SuggestTitle(agent.clone()))
             .with(Learn(learner))
             .with(WarmUp(agent))
+            .with(Index { recall: self.recall.clone(), line: self.line.clone() })
             .with(Clean { cleaning: self.store.clone(), jobs: self.store.clone() });
         // From here on it puts itself back in the queue.
         self.store.enqueue(jobs::clean(std::time::Duration::ZERO)).await?;
