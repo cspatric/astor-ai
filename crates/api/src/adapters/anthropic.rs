@@ -138,6 +138,7 @@ fn describe(info: &ModelInfo) -> Known {
         default_context_window: context_window,
         max_context_window,
         max_output_tokens: number(info.max_tokens).unwrap_or(LONGEST_ANSWER).min(LONGEST_ANSWER),
+        sees: capabilities.is_some_and(|can| can.image_input.supported),
         ..Model::default()
     };
     Known {

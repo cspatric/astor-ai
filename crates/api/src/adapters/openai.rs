@@ -158,6 +158,8 @@ impl OpenAi {
         let usual = if self.is_theirs { THEIR_CONTEXT } else { USUAL_CONTEXT };
         let context_window = told.or(meta.n_ctx_train.map(|most| most.min(usual))).unwrap_or(usual);
         Model {
+            // The others do not say. Those are told what is in a picture, and never fail.
+            sees: self.is_theirs && !is_blind(&listed.id),
             // Servers that load a file call the model by its path.
             label: listed.id.rsplit('/').next().unwrap_or_default().trim_end_matches(".gguf").to_owned(),
             id: listed.id,
@@ -232,6 +234,12 @@ fn can_chat(id: &str) -> bool {
     let rest = ["audio", "image", "instruct", "live", "realtime", "search", "transcribe", "tts"];
     let is_numbered = id.strip_prefix('o').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
     (id.starts_with("gpt-") || is_numbered) && !rest.iter().any(|other| id.contains(other))
+}
+
+/// All of theirs see, except for the oldest and a few small ones.
+fn is_blind(id: &str) -> bool {
+    let blind = ["gpt-3.5", "gpt-4-0", "gpt-4-1", "o1-mini", "o1-preview", "o3-mini"];
+    id == "gpt-4" || blind.iter().any(|name| id.starts_with(name))
 }
 
 /// One message of the Messages API may be several here: each result goes alone,
