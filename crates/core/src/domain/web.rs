@@ -42,6 +42,9 @@ pub struct Moment {
     pub today: Date,
     /// So much was looked up for this answer that it is time to write it.
     pub is_plenty: bool,
+    /// The user writes in English, which a model has to be told: after a page in
+    /// another language, it goes on in that one.
+    pub in_english: bool,
 }
 
 impl Moment {
@@ -53,6 +56,10 @@ impl Moment {
                  announces for an earlier day has already happened.",
             self.today
         )
+    }
+
+    fn language(self) -> &'static str {
+        if self.in_english { " Write in English." } else { "" }
     }
 
     fn describe(self, date: &str) -> String {
@@ -95,7 +102,8 @@ pub fn describe_results(found: &SearchResults, max: usize, moment: Moment) -> Re
         format!("Nobody has written those exact words. This is for: {}\n", in_one_line(words, LONGEST_EXCERPT))
     });
     let list = list.trim_end();
-    let text = format!("{instead}<web_results>\n{list}\n</web_results>\n{} {next}", moment.caution());
+    let (caution, language) = (moment.caution(), moment.language());
+    let text = format!("{instead}<web_results>\n{list}\n</web_results>\n{caution} {next}{language}");
     (text, sources)
 }
 
@@ -145,6 +153,7 @@ pub fn describe_page(page: &Page, opened: &Url, offset: usize, max: usize, momen
         ),
         None => write!(text, "This is the end of the page. {}", if moment.is_plenty { PLENTY } else { NEXT }),
     };
+    text.push_str(moment.language());
     let url = String::from(url);
     (text, vec![Source { title: title.unwrap_or_else(|| url.clone()), url }])
 }
@@ -184,7 +193,7 @@ mod tests {
     }
 
     fn on(today: &str) -> Moment {
-        Moment { today: today.parse().unwrap(), is_plenty: false }
+        Moment { today: today.parse().unwrap(), is_plenty: false, in_english: false }
     }
 
     fn describe(page: &Page, opened: &str, max: usize) -> String {
@@ -270,12 +279,17 @@ mod tests {
         };
         let results = [found("Doom", "https://films.example/doom", "A film.", None)];
         for text in [
-            describe_results(&all(results), 5000, plenty).0,
+            describe_results(&all(results.clone()), 5000, plenty).0,
             describe_results(&all([]), 5000, plenty).0,
             describe_failure("This site does not answer.", plenty),
             read(None, 0, plenty),
         ] {
             assert!(text.ends_with(PLENTY), "{text}");
+        }
+        // Whatever the language of the page.
+        let in_english = Moment { in_english: true, ..plenty };
+        for text in [describe_results(&all(results), 5000, in_english).0, read(None, 0, in_english)] {
+            assert!(text.ends_with(&format!("{PLENTY} Write in English.")), "{text}");
         }
         // The second part of a page is plenty of it.
         for text in [read(Some(900), 0, plenty), read(Some(900), 450, on("2026-12-29"))] {

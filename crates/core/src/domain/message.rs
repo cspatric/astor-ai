@@ -219,6 +219,11 @@ impl Message {
     }
 }
 
+/// What the user has just written.
+pub fn last_asked(thread: &[Message]) -> String {
+    thread.iter().rfind(|message| message.is_request()).map_or_default(|message| visible_text(&message.content))
+}
+
 /// The text of a message, without thinking, attachments, or tools.
 pub fn visible_text(blocks: &[Block]) -> String {
     let texts: Vec<&str> = blocks

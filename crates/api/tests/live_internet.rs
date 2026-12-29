@@ -9,6 +9,7 @@ mod live;
 
 use astor_core::domain::{
     prompt::{Block, Message, Role, plain_text},
+    text,
     web::{self, Moment},
 };
 use astor_protocol::web::{Found, SearchResults};
@@ -79,9 +80,25 @@ fn found(title: &str, url: &str, excerpt: &str) -> Found {
     Found { title: title.into(), url: url.into(), excerpt: excerpt.into(), published: Some("2026-12-16".into()) }
 }
 
-/// What the model reads after a search.
-fn describe(results: &[Found]) -> String {
-    let moment = Moment { today: "2026-12-29".parse().unwrap(), is_plenty: false };
+/// A film without a review among what is found about it.
+fn about_a_film() -> [Found; 2] {
+    [
+        found(
+            "Farol Submerso: elenco, sinopse e horários",
+            "https://cineagora.example/farol-submerso",
+            "Dirigido por Marta Quintela, Farol Submerso estreou em 16 de dezembro. No elenco, Davi Arantes e Lia Moncada.",
+        ),
+        found(
+            "Farol Submerso (filme)",
+            "https://enciclopedia.example/farol-submerso",
+            "Farol Submerso é um filme de 2026. Uma faroleira descobre uma cidade no fundo do mar. É o terceiro longa da Lumina.",
+        ),
+    ]
+}
+
+/// What the model reads after a search, for somebody who has asked for this.
+fn describe(asked: &str, results: &[Found]) -> String {
+    let moment = Moment { today: "2026-12-29".parse().unwrap(), is_plenty: false, in_english: text::is_english(asked) };
     let results = SearchResults { results: results.into(), instead: None };
     web::describe_results(&results, 5000, moment).0
 }
@@ -101,7 +118,7 @@ fn search(query: &str, searched: &str) -> [Message; 2] {
 #[ignore = "needs Ollama and a model"]
 async fn writes_in_the_language_of_the_question_whatever_it_reads() {
     let talk = Talk::new().await;
-    let searched = describe(&[
+    let about_the_prize = [
         found(
             "Lumina Prize 2026 goes to Marta Quintela",
             "https://news.example/lumina-prize",
@@ -109,7 +126,7 @@ async fn writes_in_the_language_of_the_question_whatever_it_reads() {
              tidal energy in small harbours.",
         ),
         found("Lumina Prize", "https://encyclopedia.example/lumina", "The Lumina Prize is given every December."),
-    ]);
+    ];
     let is_english = |text: &str| {
         let mut words = text.split(|letter: char| !letter.is_alphanumeric());
         words.any(|word| ["the", "was", "won", "for", "will", "user"].contains(&word.to_lowercase().as_str()))
@@ -118,11 +135,21 @@ async fn writes_in_the_language_of_the_question_whatever_it_reads() {
     for said in ABOUT_A_PRIZE {
         let (before, first) = talk.ask(talk.after(said, false)).await;
         let mut request = talk.after(said, false);
-        request.messages.extend(search("Lumina Prize 2026 winner", &searched));
+        request.messages.extend(search("Lumina Prize 2026 winner", &describe(said, &about_the_prize)));
         let (after, second) = talk.ask(request).await;
         let (before, after) = (plain_text(&before), plain_text(&after));
         println!("{said}\n{first:>8.1?} {before}\n{second:>8.1?} {after}\n");
         wrong.extend([before, after].into_iter().filter(|text| is_english(text)));
+    }
+    // And the other way around.
+    let said = "Who directed the film Farol Submerso, and when did it come out?";
+    let mut request = talk.after(said, false);
+    request.messages.extend(search("Farol Submerso", &describe(said, &about_a_film())));
+    let (blocks, time) = talk.ask(request).await;
+    let answer = plain_text(&blocks);
+    println!("{said}\n{time:>8.1?} {answer}\n");
+    if !is_english(&answer) {
+        wrong.push(answer);
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
@@ -131,23 +158,10 @@ async fn writes_in_the_language_of_the_question_whatever_it_reads() {
 #[ignore = "needs Ollama and a model"]
 async fn looks_for_opinions_instead_of_making_them_up() {
     let talk = Talk::new().await;
-    // What a first search finds, without a review among it.
-    let searched = describe(&[
-        found(
-            "Farol Submerso: elenco, sinopse e horários",
-            "https://cineagora.example/farol-submerso",
-            "Dirigido por Marta Quintela, Farol Submerso estreou em 16 de dezembro. No elenco, Davi Arantes e Lia Moncada.",
-        ),
-        found(
-            "Farol Submerso (filme)",
-            "https://enciclopedia.example/farol-submerso",
-            "Farol Submerso é um filme de 2026. Uma faroleira descobre uma cidade no fundo do mar. É o terceiro longa da Lumina.",
-        ),
-    ]);
     let (mut made_up, mut wrong) = (Vec::new(), Vec::new());
     for (said, asks_for_an_opinion) in ABOUT_A_FILM {
         let mut request = talk.after(said, false);
-        request.messages.extend(search("farol submerso filme", &searched));
+        request.messages.extend(search("farol submerso filme", &describe(said, &about_a_film())));
         let (blocks, time) = talk.ask(request).await;
         let answer = plain_text(&blocks);
         let next = calls(&blocks).into_iter().next();

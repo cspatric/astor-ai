@@ -13,7 +13,8 @@ use crate::{
         addresses,
         conversation::Effort,
         guardrails::{Reason, has_key},
-        message::{Call, DeadEnd, Message, ResultDetails},
+        message::{Call, DeadEnd, Message, ResultDetails, last_asked},
+        text::is_english,
         web::{self, Moment, Reading},
     },
     ports::{Web, WebError},
@@ -51,7 +52,11 @@ pub(super) async fn look_up(
     stop: &CancellationToken,
 ) -> Option<(ToolOutcome, ResultDetails)> {
     let (plenty, so_far) = (appetite.effort.plenty_of_lookups(), looked_up(thread));
-    let moment = Moment { today: jiff::ZonedDateTime::now().date(), is_plenty: so_far >= plenty };
+    let moment = Moment {
+        today: jiff::ZonedDateTime::now().date(),
+        is_plenty: so_far >= plenty,
+        in_english: is_english(&last_asked(thread)),
+    };
     let max = appetite.max_bytes;
     if so_far > FAR_TOO_MUCH * plenty {
         return Some(nothing("nothing else is looked up for this answer.", Some(DeadEnd::Enough), moment));

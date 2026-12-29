@@ -19,7 +19,7 @@ use crate::{
         conversation::{Conversation, ConversationSummary},
         diagram, diff,
         guardrails::{Category, Warning},
-        message::{Block, Call, ChangeSummary, DeadEnd, Defect, Mention, Message, ResultDetails, visible_text},
+        message::{Block, Call, ChangeSummary, DeadEnd, Defect, Mention, Message, ResultDetails, last_asked},
         output, picture,
         progress::Progress,
         recall::describe,
@@ -277,9 +277,7 @@ async fn search_conversations(
 ) -> StoreResult<(ToolOutcome, ResultDetails)> {
     let query = call.input.get("query").and_then(Value::as_str).unwrap_or_default();
     let found = recall.find(query, reader).await?;
-    let asked = thread.iter().rfind(|message| message.is_request());
-    let asked = asked.map_or_default(|message| visible_text(&message.content));
-    let content = describe(&asked, &found, max, &jiff::ZonedDateTime::now());
+    let content = describe(&last_asked(thread), &found, max, &jiff::ZonedDateTime::now());
     let mut conversations: Vec<Mention> = Vec::new();
     for ConversationSummary { id, title, .. } in found.into_iter().map(|found| found.conversation) {
         if conversations.iter().all(|known| known.id != id) {
