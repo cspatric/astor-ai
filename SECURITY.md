@@ -33,6 +33,9 @@ If it is not there, open an issue that only asks for a way to talk. Fixes go to 
   `networks: [outside]` with `network_mode: none` in the runner, in `compose.yaml`.
 - **What you allow for good is allowed as it is written.** `npm test` runs whatever `package.json` says today.
 - **A container is not a virtual machine.** It keeps mistakes in, but a hole in the kernel can let somebody out.
+- **A model that somebody else serves reads what the conversation reads**, your files included. There is none unless you
+  put a key in `.env`, and Astor never goes to one by itself. With `compose.cloud.yaml`, the worker reaches the
+  internet, which it does not otherwise.
 - **Conversations are not encrypted.** They are in the Docker volume `astor_db-data`, along with the contents of the
   files that were read and changed.
 - **Forgetting a memory does not rewrite the past.** The message where you said it stays until you delete the

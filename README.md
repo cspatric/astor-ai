@@ -7,7 +7,7 @@
 
 Astor is a coding assistant that runs entirely on your own computer. It chats, edits files, runs commands, listens,
 speaks, and gets to know you, with open models served by [Ollama](https://ollama.com). Nothing you say, write, or show
-it leaves the machine.
+it leaves the machine, unless you [add a model that lives elsewhere](#other-models).
 
 This repository is the backend: an HTTP API, the worker that does the job behind it, and the services around them,
 written in Rust.
@@ -20,6 +20,8 @@ written in Rust.
   You can see all of it and correct it, and what you make it forget stays forgotten.
 - **A voice.** You can talk to it and interrupt it. On a computer with an NVIDIA card, it breathes and changes its tone
   as a person does; on any other, a lighter voice takes its place.
+- **The shape of the Claude API.** Content blocks, events, tools, stop reasons, and errors follow the Messages API, so
+  its SDKs work with your local models, and Claude fits behind the same door as they do.
 - **Made for small computers.** It was built on a laptop with a 6 GB graphics card, which the model and the voice share.
 
 ## Getting started
@@ -71,6 +73,19 @@ print(astor.messages.create(
 
 [docs/api.md](docs/api.md) describes every route, event, and error.
 
+### Other models
+
+Local models are always there. Next to them, Astor can use Claude, or any server of the Chat Completions API, such as
+llama.cpp, vLLM, or LM Studio. Put the key or the address in `.env` and use `just up-cloud` instead of `just up`:
+
+```bash
+ANTHROPIC_API_KEY=…                                       # models such as anthropic/claude-opus-5-6
+OPENAI_BASE_URL=http://host.docker.internal:8080/v1       # models such as openai/my-model
+```
+
+Each conversation uses the model that you choose for it, and Astor never goes from a local model to a remote one by
+itself. With a remote one, what the conversation reads, your files included, goes to whoever serves it.
+
 ### A lifelike voice
 
 With an NVIDIA card and its [container toolkit][toolkit]:
@@ -104,6 +119,7 @@ flowchart LR
     api --> speech
   end
   api & worker --> ollama([Ollama])
+  api & worker -.->|only if you add them| cloud([Claude, other servers])
   runner --> files([your folder])
 ```
 
@@ -121,7 +137,7 @@ The code is a workspace of six crates, whose dependencies only point inwards:
 crates/
   core/       the rules, the use cases, the agent, and the traits they need: no HTTP, no SQL
   store/      those traits on Postgres, and the queue; the only crate that knows SQL
-  api/        the program: HTTP on one side; Ollama, the runner, and the speech service on the other
+  api/        the program: HTTP on one side; the models, the runner, and the speech service on the other
   protocol/   what the worker and the runner say to each other
   runner/     the tools: read, write, edit, search, run
   speech/     ears and voices
@@ -153,8 +169,8 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 
 ## Limits worth knowing
 
-- It speaks the formats of Qwen3 Coder and Qwen3 Coder Next. Another family of models needs a new dialect, in
-  [`crates/api/src/adapters/ollama`](crates/api/src/adapters/ollama).
+- In Ollama, it speaks the formats of Qwen3 Coder and Qwen3 Coder Next. Another family of models needs a new dialect,
+  in [`crates/api/src/adapters/ollama`](crates/api/src/adapters/ollama), or a server of the Chat Completions API.
 - One answer is written at a time: there is one graphics card. Others wait in line, and nothing is lost.
 - It is for one person. There are no accounts.
 

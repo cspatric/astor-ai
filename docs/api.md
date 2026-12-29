@@ -19,7 +19,7 @@ unless you chose another port.
 ## Basics
 
 Requests and answers are JSON. Ids are UUIDs, and dates are in UTC, such as `2026-01-31T12:00:00Z`. A request can be up
-to 32 MB. Every answer has an `x-request-id`, which is also in the log.
+to 32 MB. Every answer has a `request-id`, which is also in the log and in the errors.
 
 There is no login, because the API only listens on your own computer. It has two other locks, against websites that you
 may have open: it only answers to the names in `ALLOWED_HOSTS`, and it refuses requests that come from the pages of any
@@ -80,6 +80,7 @@ a message is sending another one with the same `parent_id`, so the old one is st
   ],
   "model": "qwen3-coder:30b",
   "stop_reason": "tool_use",
+  "stop_details": null,
   "input_tokens": 5120,
   "cached_tokens": 4990,
   "output_tokens": 48,
@@ -147,6 +148,8 @@ hour that follows, since its messages have everything. When there is nothing lef
 | `content_block_start` | `index` and `content_block` |
 | `content_block_delta` | `index` and `delta`: a `text_delta` with `text`, or an `input_json_delta` with `partial_json` |
 | `content_block_stop` | `index` |
+| `message_delta` | `delta`, with the `stop_reason` and its `stop_details`, and `usage` |
+| `message_stop` | |
 | `message` | `message`, finished and saved. It takes the place of what was streamed for it |
 | `approval_requested` | `tool_use_id`, `path`, and `preview`. See [below](#giving-permission) |
 | `approval_resolved` | `tool_use_id`. Somebody answered, or nobody has to any more |
@@ -239,16 +242,26 @@ There is room for 200. Passwords and keys are refused.
 
 | | | |
 |---|---|---|
-| `GET` | `/v1/models` | The models in Ollama that can work with code and tools |
+| `GET` | `/v1/models` | The models that can work with code and tools, the ones on this computer first |
+| `GET` | `/v1/models/{id}` | One of them |
 | `POST` | `/v1/models/unload` | Takes the one in `model` out of memory, and the voice with it. Answers `204` |
+| `GET` | `/v1/providers` | Who serves them: `id`, `name`, `is_remote`, `is_answering`, and how many `models` |
+| `GET` | `/v1/tools` | What the agent can use: `name`, `description`, `input_schema`, and `access`, which is `read`, `edit`, or `run` |
 | `GET` | `/v1/workspaces` | The folders inside `path`, or inside the one that you allowed: `path`, `parent`, and `folders`, each with `name`, `path`, and `is_project` |
 | `GET` | `/v1/workspaces/files` | Up to 12 files of a `workspace` that match `query` |
 | `GET` | `/v1/settings` | |
 | `PUT` | `/v1/settings` | Replaces them all: what is left out goes back to its default |
 
-A model has `id`, `label`, `parameters`, `quantization`, `size_bytes`, and three sizes of its context: the one in use
-(`context_window`), its own (`default_context_window`), and the largest that it takes (`max_context_window`). Each token
-of context needs about `context_bytes_per_token` of memory.
+Models come as the Messages API has them, in the `data` of a page, with `id`, `display_name`, `max_input_tokens`, and
+`max_tokens`. Astor adds who serves them, in `provider`, and whether what they read leaves this computer, in
+`is_remote`. For the ones on it, there are also `parameters`, `quantization`, and `size_bytes`.
+
+The context has three sizes: the one in use (`context_window`), the one that the model starts with
+(`default_context_window`), and the largest that it takes (`max_context_window`). Each token of context needs about
+`context_bytes_per_token` of memory.
+
+The models of other providers have the name of the provider in their id, as in `anthropic/claude-opus-5-6`. They only
+appear when there is a key for them in the environment, with `just up-cloud`.
 
 | Setting | Default | |
 |---|---|---|
@@ -296,10 +309,17 @@ answers in JSON:
 `POST /v1/messages` speaks the format of [Anthropic's Messages API][messages], so that tools made for it can use your
 local models. It keeps nothing, and has nothing to do with the conversations above.
 
-It takes `model`, `messages`, `max_tokens`, `system`, `tools`, `temperature`, `top_p`, `stop_sequences`, and `stream`,
-with content blocks of `text`, `tool_use`, and `tool_result`. The last message has to be from the user. Images are
-refused, the other fields are ignored, and `stop_sequence` is always `null` in the answer. In `usage`,
-`cache_read_input_tokens` is how much of the prompt had already been read.
+| | |
+|---|---|
+| Taken into account | `model`, `messages`, `max_tokens`, `system`, `tools`, `stream`, `stop_sequences`, `temperature`, `top_p`, `output_config` with `format` and `effort`, and `tool_choice` with `auto` or `none` |
+| Refused | Images and documents, a `tool_choice` that forces a tool, and a last message that is not from the user |
+| Accepted, and of no effect | Everything else, such as `metadata`, `thinking`, and `cache_control` |
+
+In `usage`, `cache_read_input_tokens` is how much of the prompt had already been read, and `input_tokens` is the rest.
+Ollama does not say at which of the `stop_sequences` it stopped, so with its models the `stop_reason` is `end_turn`
+then. `effort` makes a difference to the models that think, such as Claude.
+
+`POST /v1/messages/count_tokens` takes the same prompt and gives its `input_tokens`. It is an estimate.
 
 [messages]: https://docs.anthropic.com/en/api/messages
 
@@ -330,7 +350,8 @@ refused, the other fields are ignored, and `stop_sequence` is always `null` in t
     "code": "message_too_long",
     "message": "The message has about 61200 tokens and this model takes up to 20100. Send less text, or ask to have the file read a part at a time.",
     "params": { "tokens": 61200, "max": 20100 }
-  }
+  },
+  "request_id": "req_01994c1e…"
 }
 ```
 
@@ -346,8 +367,8 @@ of an answer that failed looks the same, without `type`.
 | 409 | `conflict_error` | `conversation_busy`, `run_over`, `already_decided`, `already_reverted`, `file_changed_since`, `memory_known`, `too_many_memories` |
 | 413 | `request_too_large` | `invalid_request`, `message_too_long`, `context_overflow`, `file_too_large` |
 | 500 | `api_error` | `internal` |
-| 502 | `api_error` | `model_failed`, `answer_incomplete`, `speech_failed` |
-| 503 | `overloaded_error` | `model_unreachable`, `model_busy`, `runner_unreachable`, `speech_unreachable`, `database_unavailable` |
+| 502 | `api_error` | `model_failed`, `model_unauthorized`, `answer_incomplete`, `speech_failed` |
+| 503 | `overloaded_error` | `model_unreachable`, `model_rate_limited`, `model_busy`, `runner_unreachable`, `speech_unreachable`, `database_unavailable` |
 
 An answer can also fail with `stuck`, when the model keeps repeating itself, with `too_many_steps`, or with
 `nothing_to_summarize`, when a conversation is too short to be summarized.

@@ -11,3 +11,4 @@ so and the old one stays.
 6. [The voice takes its place first](0006-the-voice-takes-its-place-first.md)
 7. [Tools run in a container of their own](0007-tools-run-in-a-container-of-their-own.md)
 8. [Each language has its own voice](0008-each-language-has-its-own-voice.md)
+9. [One door to every model](0009-one-door-to-every-model.md)

@@ -45,6 +45,9 @@ turns what is written into what is said: numbers, symbols, code. Its most common
 from the others. The ears understand many languages already. The lighter voice only speaks English, and the lifelike ones
 speak with the accent of their recording: add one from the country, with its `locale`.
 
+**Somebody who serves models.** Implement `LanguageModel` and `Models` in `crates/api/src/adapters`, as `openai.rs`
+does, and add it to `others` in `crates/api/src/parts.rs`. `tests/providers.rs` has a server to test it with.
+
 **A family of models.** Write a dialect in `crates/api/src/adapters/ollama`: how it writes the calls to the tools, and
 how it reads them.
 

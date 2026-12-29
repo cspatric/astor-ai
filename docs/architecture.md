@@ -11,9 +11,18 @@ call a port, in [`crates/core/src/ports`](../crates/core/src/ports). The crates 
 ```mermaid
 flowchart TB
   subgraph api [api: the program]
-    http[http] ~~~ adapters[adapters: Ollama, runner, speech]
+    http[http: the API gateway] ~~~ adapters[adapters: Ollama, Claude, Chat Completions, runner, speech]
   end
-  core([core: domain, use cases, agent, ports])
+  subgraph core [core: the rules]
+    conversations[ConversationService] ~~~ runtime[AgentRuntime]
+    runtime --> context[ContextManager]
+    runtime --> executor[ToolExecutor]
+    executor --> permissions[PermissionManager]
+    executor --> registry[ToolRegistry]
+    context --> gateway[ModelGateway]
+    runtime --> gateway
+    memory[MemoryEngine] --> gateway
+  end
   api --> core
   store[store: Postgres] --> core
   api --> store
@@ -25,8 +34,9 @@ flowchart TB
 | Where | What is there |
 |---|---|
 | `core/domain` | Decisions as plain functions: what a call may do, when to summarize, what is worth remembering. No waiting, no clock, no database, so their tests are tables |
-| `core/chat.rs`, `core/memory` | What a person can ask for: send, answer again, undo, remember |
-| `core/agent` | The loop that asks the model, does what it calls for, and shows it the results |
+| `core/conversations.rs`, `core/memory` | What a person can ask for: send, answer again, undo, remember |
+| `core/agent` | The loop that asks the model, does what it calls for, and shows it the results. The `ContextManager` writes the prompt and summarizes, the `ToolExecutor` carries out the calls, and the `PermissionManager` decides which ones need a yes |
+| `core/gateway.rs` | One door to every model, whoever serves it |
 | `core/jobs` | The kinds of background work, and the worker that takes them from the queue |
 | `core/ports` | What all of that needs: `Conversations`, `Runs`, `Jobs`, `LanguageModel`, `Workspace`… |
 | `store` | Those ports on Postgres. A method is a fact about the business, such as "this message was sent", and all that makes it true is saved in one transaction |
@@ -36,6 +46,37 @@ flowchart TB
 Two rules keep it this way. `store` is the only crate that may depend on `sqlx`, and [`deny.toml`](../deny.toml)
 enforces it. `core` knows no database and no web framework, so nearly everything in it is tested in memory, in
 milliseconds.
+
+### If you know the Claude API
+
+Astor thinks in the terms of the [Messages API](https://docs.anthropic.com/en/api/messages), from the wire to the
+database, so most of it will look familiar:
+
+| There | Here |
+|---|---|
+| Content blocks: `text`, `tool_use`, `tool_result` | The same, saved as they are in `messages.content`, with `attachment` and `review` besides |
+| The agent loop: ask, run the tools while `stop_reason` is `tool_use`, send the results back | [`AgentRuntime`](../crates/core/src/agent/mod.rs), one saved step at a time |
+| `message_start`, `content_block_delta`, `message_delta`, `message_stop` | The same events in `POST /v1/messages` and in the log of a run, which adds its own for tools and permissions |
+| `stop_reason: "refusal"` with `stop_details` | Told to the page, and saved with the message |
+| Prompt caching: a prefix that never changes, and what does at the end | The same idea, which is what makes a local model bearable. See [the context window](#the-context-window) |
+| Compaction | A summary in place of the start, made with the prompt that was just read |
+| Thinking blocks go back unchanged | [`Message::raw`](../crates/core/src/domain/prompt.rs), replayed only to the model that wrote it |
+| Errors with a `type` and a `request_id` | The same envelope, with a `code` and `params` for whoever translates it |
+| The API is stateless | So is `POST /v1/messages`. Conversations are kept by the layer above it |
+
+### Reaching the models
+
+The [`ModelGateway`](../crates/core/src/gateway.rs) has one provider at home, Ollama, and any others that have a key or
+an address in the environment. A model is asked for by its id, and what comes before the slash says who serves it.
+
+| Provider | Adapter | What it takes care of |
+|---|---|---|
+| Ollama | [`ollama`](../crates/api/src/adapters/ollama) | Writes the prompt byte by byte, reads the calls out of the text, and shares the graphics card |
+| `anthropic/…` | [`anthropic.rs`](../crates/api/src/adapters/anthropic.rs), on the official SDK | Thinking, effort, the cache, refusals |
+| `openai/…` | [`openai.rs`](../crates/api/src/adapters/openai.rs) | Chat Completions, which llama.cpp, vLLM, and LM Studio speak too |
+
+Providers never stand in for each other. A remote one reads what the conversation reads, files included, so using it is
+always a choice of the user, and what nobody asked for, such as learning about them, stays at home.
 
 ## A message, from start to end
 
@@ -191,5 +232,9 @@ is loaded, the voice is asked to claim its room. Then both stay, and neither has
   background work. Between processes, it is Ollama that puts them in line. With more cards, the next step would be to
   choose which worker takes which model, which is a column in `jobs`.
 - **More than one person** would take accounts, and an owner on every row. It was left out on purpose.
+
+What comes next, in the order in which it would help most: tools from MCP servers, which fit in the `ToolRegistry`;
+finding memories by meaning, with embeddings, when 200 of them are not enough; and traces that follow a request through
+the queue, with OpenTelemetry.
 
 `/metrics` has the size of the queue and the age of its oldest job, which is the number to watch.
