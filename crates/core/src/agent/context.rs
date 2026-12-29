@@ -93,7 +93,7 @@ impl ContextManager {
                 prompt(std::slice::from_ref(message), None, &full.model).iter().map(prompt::Message::length).sum()
             };
             let sizes: Vec<u32> = open.iter().map(|message| budget.tokens(size(message))).collect();
-            let can_start: Vec<bool> = open.iter().map(can_start_tail).collect();
+            let can_start: Vec<bool> = (0..open.len()).map(|at| can_start_tail(open, at)).collect();
             cut_point(&sizes, &can_start, keep)
         } else {
             (open.len() > 1).then_some(open.len())

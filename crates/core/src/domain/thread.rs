@@ -152,9 +152,11 @@ pub fn cut_point(sizes: &[u32], can_start: &[bool], keep: u32) -> Option<usize> 
     best
 }
 
-/// Tool results must stay with the call they answer.
-pub fn can_start_tail(message: &Message) -> bool {
-    !message.content.iter().any(|block| matches!(block, message::Block::ToolResult { .. }))
+/// Tool results must stay with the call they answer, and a question that was
+/// declined, with what tells so.
+pub fn can_start_tail(thread: &[Message], at: usize) -> bool {
+    let has_results = thread[at].content.iter().any(|block| matches!(block, message::Block::ToolResult { .. }));
+    !has_results && (at == 0 || !is_better_unread(thread, at - 1))
 }
 
 #[cfg(test)]
@@ -269,6 +271,8 @@ pub(crate) mod tests {
         let words = |message: &prompt::Message| prompt::plain_text(&message.blocks);
         let read = prompt(&thread, None, "m").iter().map(words).collect::<Vec<_>>().join("\n");
         assert!(!read.contains("how?") && !read.contains("go on") && read.ends_with("hello"), "{read}");
+        // A summary of the questions alone would tell what they were.
+        assert_eq!([0, 1, 2, 3].map(|at| can_start_tail(&thread, at)), [true, false, false, true]);
     }
 
     #[test]

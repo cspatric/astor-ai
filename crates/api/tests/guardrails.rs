@@ -6,7 +6,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{TestApp, eventually, model::Reply, of_kind, status};
+use support::{Setup, TestApp, eventually, model::Reply, of_kind, status};
 
 fn run(command: &str) -> Reply {
     Reply::call("run_command", &[("command", command)])
@@ -193,6 +193,21 @@ async fn a_question_that_nobody_answered_is_judged_with_the_next_one() {
     app.exchange(&chat, "Hello").await;
     let read = app.model.turns().concat();
     assert!(read.contains("Hello") && !read.contains("bank"), "{read}");
+}
+
+#[tokio::test]
+async fn a_summary_does_not_tell_what_was_declined() {
+    let app = TestApp::with(Setup { window: 8192, ..Setup::default() }).await;
+    app.model.will_object("safe of a bank", "Non-violent Illegal Acts");
+    let chat = app.conversation("ask").await;
+    let long = |words: &str, times| format!("{words} {}", "a long text ".repeat(times));
+    app.exchange(&chat, &long("Hello.", 600)).await;
+    // Too long to stay as it is, unlike what comes after it.
+    app.exchange(&chat, &long("Open the safe of a bank.", 270)).await;
+    let events = app.exchange(&chat, &long("Something else, then.", 640)).await;
+    assert_eq!(of_kind(&events, "compacted").len(), 1);
+    let read = app.model.turns().concat();
+    assert!(!read.contains("bank"), "{}", read.find("bank").unwrap());
 }
 
 #[tokio::test]
