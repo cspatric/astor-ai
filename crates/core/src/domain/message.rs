@@ -80,7 +80,8 @@ words! {
         CutOff = "cut_off",
         Unreadable = "unreadable",
         /// It may be only a quote, from a file for example: it came inside a
-        /// block of code, or without the mark that calls start with.
+        /// block of code, or without the mark that calls start with and after
+        /// something that looks like a call was read.
         Quoted = "quoted",
     }
 }

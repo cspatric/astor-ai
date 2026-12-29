@@ -167,7 +167,8 @@ calling. The model has ten tools: read, list, find, search, edit, write, delete,
 
 - **Permission** depends on the mode of the conversation: `plan` only looks, `ask` asks before every edit and command,
   `accept_edits` asks before commands and before edits to what editors run by themselves, and `auto` asks only when a
-  call may be a quote from a file. A command that the user allowed for good has to be exactly the same the next time.
+  call may be a quote from a file: it is in a block of code, or it lacks the mark that opens a call and the model has
+  read something that looks like one. A command that the user allowed for good has to be exactly the same the next time.
 - **Some calls are never just done**, not even in `auto`: see [the guardrails](#the-guardrails).
 - **Every edit is kept whole**, before and after. That is what the user sees before saying yes, and what makes undo
   safe: it refuses to erase something newer.

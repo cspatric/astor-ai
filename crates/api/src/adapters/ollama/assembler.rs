@@ -35,6 +35,8 @@ pub struct Assembler {
     restorer: Restorer,
     /// The model slipped, and what it wrote is not worth showing to it again.
     slipped: bool,
+    /// It was shown something that looks like a call.
+    may_quote: bool,
 }
 
 struct Call {
@@ -55,7 +57,7 @@ struct Param {
 }
 
 impl Assembler {
-    pub fn new(tools: Arc<[Tool]>) -> Self {
+    pub fn new(tools: Arc<[Tool]>, may_quote: bool) -> Self {
         Self {
             parser: Parser::new(Names(tools.clone())),
             tools,
@@ -65,6 +67,7 @@ impl Assembler {
             in_text: false,
             restorer: Restorer::default(),
             slipped: false,
+            may_quote,
         }
     }
 
@@ -140,8 +143,11 @@ impl Assembler {
         self.slipped |= canonical.as_deref().is_some_and(|known| known != name);
         let name = canonical.unwrap_or_else(|| name.to_owned());
         let id = format!("toolu_{}", Uuid::now_v7().simple());
-        if !marked || leaves_code_open(&self.blocks) {
-            self.slipped = true;
+        let in_code = leaves_code_open(&self.blocks);
+        self.slipped |= !marked || in_code;
+        // The smaller models often forget the mark, and there is nothing wrong
+        // with such a call when it cannot have been copied from anywhere.
+        if in_code || (!marked && self.may_quote) {
             self.defects.insert(id.clone(), Defect::Quoted);
         }
         let block = Block::ToolUse { id: id.clone(), name: name.clone(), input: Value::Object(Map::new()) };
@@ -394,7 +400,11 @@ mod tests {
     /// Runs the text through in small slices and checks that the streamed JSON
     /// adds up to the same input as the finished block.
     fn assemble(text: &str) -> Assembled {
-        let mut assembler = Assembler::new(tools());
+        assemble_after(text, true)
+    }
+
+    fn assemble_after(text: &str, may_quote: bool) -> Assembled {
+        let mut assembler = Assembler::new(tools(), may_quote);
         let mut written = Vec::new();
         for slice in text.chars().collect::<Vec<_>>().chunks(3) {
             written.extend(assembler.push(&slice.iter().collect::<String>()));
@@ -511,20 +521,25 @@ mod tests {
     #[test]
     fn calls_that_may_be_quotes_are_marked() {
         let call = "<tool_call>\n<function=read_file>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call>";
-        let defects = |text: &str| {
-            let done = assemble(text);
+        let defects_after = |text: &str, may_quote| {
+            let done = assemble_after(text, may_quote);
             let of = |block: &Block| match block {
                 Block::ToolUse { id, .. } => Some(done.defects.get(id).copied()),
                 _ => None,
             };
             (done.blocks.iter().filter_map(of).collect::<Vec<_>>(), done.clean)
         };
+        let defects = |text: &str| defects_after(text, true);
         assert_eq!(defects(&format!("Look:\n```\nx\n```\n{call}")), (vec![None], true));
         assert_eq!(
             defects(&format!("It says:\n```\n{call}\n```\nNow for real.\n{call}")),
             (vec![Some(Defect::Quoted), None], false)
         );
-        assert_eq!(defects(&call.replace("<tool_call>\n", "")), (vec![Some(Defect::Quoted)], false));
+        let unmarked = call.replace("<tool_call>\n", "");
+        assert_eq!(defects(&unmarked), (vec![Some(Defect::Quoted)], false));
+        // With nothing to quote, it is only a slip. In a block of code, it may still be an example.
+        assert_eq!(defects_after(&format!("I will read it.\n\n{unmarked}"), false), (vec![None], false));
+        assert_eq!(defects_after(&format!("```\n{unmarked}\n```"), false), (vec![Some(Defect::Quoted)], false));
     }
 
     #[test]

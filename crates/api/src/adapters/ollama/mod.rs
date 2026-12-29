@@ -314,7 +314,8 @@ impl LanguageModel for Ollama {
         cancel: &CancellationToken,
         on_written: OnWritten<'_>,
     ) -> Result<Completion, ModelError> {
-        let assembler = Assembler::new(request.tools.clone());
+        let may_quote = prompt::shows_calls(request.system.as_deref(), &request.messages);
+        let assembler = Assembler::new(request.tools.clone(), may_quote);
         let mut answer = Answer { assembler, raw: String::new(), usage: Usage::default() };
         let stop = tokio::select! {
             biased;

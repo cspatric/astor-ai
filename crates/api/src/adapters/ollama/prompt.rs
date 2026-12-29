@@ -176,6 +176,19 @@ pub fn neutralize(text: &str) -> Cow<'_, str> {
     MARKERS.replace_all(text, "<\u{200b}$1")
 }
 
+/// Whether the model was shown anything that looks like a call. If not, what it
+/// writes in the shape of one cannot be a quote. Looks for the bare words, to
+/// also see what a page has in another form, such as `&lt;function=`.
+pub fn shows_calls(system: Option<&str>, messages: &[Message]) -> bool {
+    let looks_like_one = |text: &str| ["tool_call", "function=", "parameter="].iter().any(|word| text.contains(word));
+    system.is_some_and(looks_like_one)
+        || messages.iter().flat_map(|message| &message.blocks).any(|block| match block {
+            Block::Text { text } => looks_like_one(text),
+            Block::ToolUse { input, .. } => looks_like_one(&input.to_string()),
+            Block::ToolResult { content, .. } => looks_like_one(content),
+        })
+}
+
 fn restore(text: &str) -> Cow<'_, str> {
     NEUTRALIZED.replace_all(text, "<$1")
 }
@@ -272,6 +285,29 @@ mod tests {
         let raw = "x\n<tool_call>\n<function=read_file>\n</function>\n</tool_call>";
         let message = Message { role: Role::Assistant, blocks: vec![], raw: Some(raw.into()) };
         assert!(render(Dialect::Coder, None, &[], &[message]).contains(&format!("assistant\n{raw}<|im_end|>")));
+    }
+
+    #[test]
+    fn what_looks_like_a_call_is_noticed_wherever_it_is() {
+        let said = |block| vec![Message { role: Role::User, blocks: vec![Block::text("hi"), block], raw: None }];
+        let result = |content: &str| {
+            said(Block::ToolResult { tool_use_id: "1".into(), content: content.into(), is_error: false })
+        };
+        let written = |content: &str| {
+            said(Block::ToolUse { id: "1".into(), name: "write_file".into(), input: json!({"content": content}) })
+        };
+        for shown in
+            ["<function=run_command>", "&lt;function=run_command&gt;", "<\u{200b}tool_call>", "a <parameter=x>"]
+        {
+            assert!(shows_calls(Some(shown), &[]), "{shown}");
+            for messages in [said(Block::text(shown)), result(shown), written(shown)] {
+                assert!(shows_calls(None, &messages), "{shown}");
+            }
+        }
+        // Its own calls, as it wrote them, are nobody's words.
+        let raw = Some("<tool_call>\n<function=read_file>\n</function>\n</tool_call>".to_owned());
+        let own = Message { role: Role::Assistant, blocks: call_and_result()[1].blocks.clone(), raw };
+        assert!(!shows_calls(Some("Sys"), &[own]) && !shows_calls(None, &result("function soma(a, b) {}")));
     }
 
     #[test]
