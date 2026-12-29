@@ -29,6 +29,7 @@ pub mod progress;
 pub mod promise;
 pub mod prompt;
 pub mod recall;
+pub mod routing;
 pub mod run;
 pub mod settings;
 pub mod sorter;

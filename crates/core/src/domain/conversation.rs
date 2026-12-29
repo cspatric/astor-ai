@@ -4,6 +4,10 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// What a conversation has in the place of a model when Astor chooses for each
+/// message: see `routing.rs`.
+pub const AUTO: &str = "auto";
+
 words! {
     /// How much the agent may do without asking.
     #[derive(Default)]
@@ -44,6 +48,7 @@ pub struct Conversation {
     pub id: Uuid,
     pub title: String,
     pub titled_by_user: bool,
+    /// The id of one, or [`AUTO`].
     pub model: String,
     pub workspace: String,
     pub mode: Mode,
@@ -60,6 +65,12 @@ pub struct Conversation {
     pub updated_at: Timestamp,
     /// The run waiting or in progress, if any, so a reloaded page can rejoin it.
     pub run_id: Option<Uuid>,
+}
+
+impl Conversation {
+    pub fn is_automatic(&self) -> bool {
+        self.model == AUTO
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

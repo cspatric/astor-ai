@@ -59,6 +59,8 @@ pub struct Roles {
     pub talk: Option<String>,
     /// Looks at pictures, for itself and for the models that cannot.
     pub sight: Option<String>,
+    /// Knows how computers are attacked, and how they are kept safe.
+    pub security: Option<String>,
 }
 
 impl Default for Settings {

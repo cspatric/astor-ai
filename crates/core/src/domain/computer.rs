@@ -32,6 +32,17 @@ pub struct Card {
     pub voice: bool,
 }
 
+impl Computer {
+    /// Whether a model of this size, in bytes, can work here. It is read from the
+    /// file as needed, so a little may be missing. When more is, it goes back to the
+    /// disk for every word.
+    pub fn has_room_for(&self, size: u64) -> bool {
+        let Some(memory) = self.memory else { return true };
+        let card = self.card.as_ref().map_or(0, |card| card.total);
+        memory.available + card >= size / 100 * 85
+    }
+}
+
 impl Card {
     /// What a lifelike voice needs, with some room.
     const VOICE: u64 = 2_500_000_000;
@@ -67,6 +78,16 @@ mod tests {
         assert!(!card(GB, true).is_taken_by(&whole), "the voice is in");
         assert!(!card(3 * GB, false).is_taken_by(&whole), "there is room");
         assert!(!card(GB, false).is_taken_by(&split), "it left room when it came");
+    }
+
+    #[test]
+    fn a_model_has_room_when_little_of_it_is_missing() {
+        let with =
+            |available| Computer { memory: Some(Memory { total: 32 * GB, available }), card: Some(card(0, true)) };
+        assert_eq!([18, 16, 15].map(|free| with(free * GB).has_room_for(25 * GB)), [true, true, false]);
+        let without_a_card = Computer { card: None, ..with(18 * GB) };
+        assert!(!without_a_card.has_room_for(25 * GB));
+        assert!(Computer::default().has_room_for(25 * GB), "nobody knows");
     }
 
     #[test]
