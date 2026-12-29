@@ -12,3 +12,4 @@ so and the old one stays.
 7. [Tools run in a container of their own](0007-tools-run-in-a-container-of-their-own.md)
 8. [Each language has its own voice](0008-each-language-has-its-own-voice.md)
 9. [One door to every model](0009-one-door-to-every-model.md)
+11. [Guardrails stand outside of the models](0011-guardrails-stand-outside-of-the-models.md)

@@ -18,6 +18,8 @@ written in Rust.
   from where it was, without running a command twice.
 - **A memory of its own.** It picks up what you tell it about yourself, word for word, and never from a file it read.
   You can see all of it and correct it, and what you make it forget stays forgotten.
+- **Limits that do not depend on the model.** What is asked, what is answered, and what the agent is about to do are
+  checked from the outside, so a model without any limits gets the same ones. You choose which apply.
 - **A voice.** You can talk to it and interrupt it. On a computer with an NVIDIA card, it breathes and changes its tone
   as a person does; on any other, a lighter voice takes its place.
 - **The shape of the Claude API.** Content blocks, events, tools, stop reasons, and errors follow the Messages API, so
@@ -35,7 +37,7 @@ ollama pull qwen3-coder:30b
 
 git clone https://github.com/cspatric/astor-ai && cd astor-ai
 just setup ~/projects    # the folder where the agent may work; writes .env
-just models              # what it listens and speaks with, about 650 MB
+just models --guard      # the models that listen, speak, and judge what is said: 1.5 GB
 just up                  # builds everything the first time, then http://localhost:8780
 ```
 
@@ -176,8 +178,8 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 
 ## License
 
-[Apache 2.0](LICENSE). The models are downloaded separately, each under its own license: Cohere Transcribe, Phonon, and
-Qwen3-TTS under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD 2-Clause. The lifelike voices run on
-[qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
+[Apache 2.0](LICENSE). The models are downloaded separately, each under its own license: Cohere Transcribe, Phonon,
+Qwen3-TTS, and Qwen3Guard under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD 2-Clause. The lifelike voices
+run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
 [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use.

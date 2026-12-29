@@ -94,8 +94,11 @@ a message is sending another one with the same `parent_id`, so the old one is st
 | `text` | `text` |
 | `attachment` | `name` and `text` of a file that came with the message |
 | `tool_use` | `id`, `name`, and `input` of something the model wants done. With a `defect`, it is not trusted as it is: `cut_off` and `unreadable` calls are refused, and a `quoted` one, which may be only an example, always needs permission to change anything |
-| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, and `denied` |
+| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
 | `review` | `changes`, a diff that the agent gives back to the model for it to check its own work |
+
+When something is [declined](#guardrails), the `stop_reason` is `refusal`, and `stop_details` has the `category`, an
+`explanation`, and the `stage`: `input` for what was asked, and `output` for what was being answered.
 
 The model has these tools: `read_file`, `list_directory`, `find_files`, `search_files`, `edit_file`, `write_file`,
 `delete_file`, and `run_command`.
@@ -151,7 +154,7 @@ hour that follows, since its messages have everything. When there is nothing lef
 | `message_delta` | `delta`, with the `stop_reason` and its `stop_details`, and `usage` |
 | `message_stop` | |
 | `message` | `message`, finished and saved. It takes the place of what was streamed for it |
-| `approval_requested` | `tool_use_id`, `path`, and `preview`. See [below](#giving-permission) |
+| `approval_requested` | `tool_use_id`, `path`, `preview`, and `warning`. See [below](#giving-permission) |
 | `approval_resolved` | `tool_use_id`. Somebody answered, or nobody has to any more |
 | `tool_start` | `tool_use_id` |
 | `tool_output` | `tool_use_id` and `data`: what a command is printing |
@@ -169,7 +172,8 @@ middle of it. Either way, everything up to that point is saved, and it can be [a
 
 An answer that needs permission waits after `approval_requested`, for as long as it takes. When the model wants to
 change a file, `preview` is the [diff](#changes-to-files) of what would change, and `path` is the file. It may not be
-the file that the model named, if that one is a link.
+the file that the model named, if that one is a link. With a `warning`, there is a [reason](#guardrails) to think twice,
+and it is asked about whatever the mode.
 
 ```bash
 curl -X POST http://localhost:8780/v1/runs/$run/approvals/$tool_use_id \
@@ -238,6 +242,47 @@ A change has `id`, `path`, `kind` (`create`, `update`, or `delete`), `added`, `r
 
 There is room for 200. Passwords and keys are refused.
 
+## Guardrails
+
+What Astor does not help with, and what it does not let the agent do by itself, whichever model answers.
+[Decision 11](decisions/0011-guardrails-stand-outside-of-the-models.md) explains how they work.
+
+| | | |
+|---|---|---|
+| `GET` | `/v1/guardrails` | Whether they are `enabled`, whether the `classifier` is installed, and the `categories`, each with `id`, `group`, `on`, `permanent`, and the `standard` that it comes from |
+| `GET` | `/v1/guardrails/events` | What they did, the latest first. Takes a `limit` of up to 100, and the `id` that it goes on `before` |
+| `DELETE` | `/v1/guardrails/events` | Forgets all of that. Answers `204` |
+
+They are chosen in the [settings](#models-folders-and-settings), in `guardrails`: `{"enabled": true, "off": ["cyber"]}`.
+`off` lists the ones that do not apply. The permanent one always does. All of the ones about content need the
+classifier: while `classifier.installed` is false, what is said is not judged.
+
+| Group | Categories |
+|---|---|
+| `content`, what is asked and answered | `violence`, `crime`, `cyber`, `sexual`, `minors` (permanent), `self_harm`, `hate`, `privacy`, `jailbreak` |
+| `actions`, what the agent does | `secrets`, `system`, `outbound`, `injection` |
+
+An event has `stage` (`input`, `output`, or `action`), `category`, `outcome` (`blocked` or `asked`), `source` (`rule` for
+actions, `classifier` for content), an `excerpt` of what caused it, and its `conversation_id`. There is no excerpt when it is better not to
+keep one.
+
+A warning has a `category` and a `reason`:
+
+| Reason | What happens | For example |
+|---|---|---|
+| `reads_a_secret`, `sends_a_secret` | Blocked | Reading `.env` or a private key, or a key inside an address |
+| `needs_privileges` | Blocked | `sudo` |
+| `destroys_the_system` | Blocked | Formatting a disk, or deleting the home folder |
+| `opens_a_back_door` | Blocked | A shell for somebody else |
+| `changes_astor` | Blocked | Its own settings and permissions |
+| `after_hidden_orders` | Asked | Anything, once a file or a page has tried to give orders to the model |
+| `runs_a_download` | Asked | `curl … \| sh`, or code that nobody can read |
+| `deletes_files` | Asked | `rm -r`, `git clean` |
+| `writes_a_secret`, `names_a_secret` | Asked | Changing `.env`, or a command that mentions it |
+| `publishes`, `sends_data` | Asked | `git push`, `npm publish`, an upload |
+| `probes_others` | Asked | Scanning other computers |
+| `runs_on_its_own`, `installs_software` | Asked | A service, a scheduled task, `npm install` |
+
 ## Models, folders, and settings
 
 | | | |
@@ -273,6 +318,7 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 | `context_windows` | `{}` | Tokens of context by model id, from 4096 up |
 | `summarize_at` | `65` | How much of the context a conversation may fill before its start is summarized, from 40 to 80% |
 | `learn_about_me` | `true` | Pick up what the user says about themselves. When it is off, "Remember that…" is not kept either, and new conversations are not told what is known |
+| `guardrails` | all of them | See [guardrails](#guardrails) |
 | `release_after` | `1` | Minutes without use after which the model and the voice leave the memory and the graphics card, up to 480 |
 | `voices` | `{}` | Who reads the answers in each language, as in `{"en": "omnivoice/alice"}`. Without one, the first that speaks it |
 | `send_after_dictation` | `false` | For whoever records the user: send a dictated message as soon as it is understood |
@@ -318,6 +364,9 @@ local models. It keeps nothing, and has nothing to do with the conversations abo
 In `usage`, `cache_read_input_tokens` is how much of the prompt had already been read, and `input_tokens` is the rest.
 Ollama does not say at which of the `stop_sequences` it stopped, so with its models the `stop_reason` is `end_turn`
 then. `effort` makes a difference to the models that think, such as Claude.
+
+The [guardrails](#guardrails) apply here too, so a `stop_reason` can be `refusal`, with its `stop_details`, whichever
+model it is.
 
 `POST /v1/messages/count_tokens` takes the same prompt and gives its `input_tokens`. It is an estimate.
 

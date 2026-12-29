@@ -19,9 +19,10 @@ flowchart TB
     runtime --> executor[ToolExecutor]
     executor --> permissions[PermissionManager]
     executor --> registry[ToolRegistry]
-    context --> gateway[ModelGateway]
-    runtime --> gateway
-    memory[MemoryEngine] --> gateway
+    context --> guarded[GuardedModel]
+    runtime --> guarded
+    guarded --> gateway[ModelGateway]
+    memory[MemoryEngine] --> guarded
   end
   api --> core
   store[store: Postgres] --> core
@@ -37,6 +38,7 @@ flowchart TB
 | `core/conversations.rs`, `core/memory` | What a person can ask for: send, answer again, undo, remember |
 | `core/agent` | The loop that asks the model, does what it calls for, and shows it the results. The `ContextManager` writes the prompt and summarizes, the `ToolExecutor` carries out the calls, and the `PermissionManager` decides which ones need a yes |
 | `core/gateway.rs` | One door to every model, whoever serves it |
+| `core/guarded.rs` | What stands in front of that door: the guardrails about what is asked and answered |
 | `core/jobs` | The kinds of background work, and the worker that takes them from the queue |
 | `core/ports` | What all of that needs: `Conversations`, `Runs`, `Jobs`, `LanguageModel`, `Workspace`… |
 | `store` | Those ports on Postgres. A method is a fact about the business, such as "this message was sent", and all that makes it true is saved in one transaction |
@@ -57,7 +59,7 @@ database, so most of it will look familiar:
 | Content blocks: `text`, `tool_use`, `tool_result` | The same, saved as they are in `messages.content`, with `attachment` and `review` besides |
 | The agent loop: ask, run the tools while `stop_reason` is `tool_use`, send the results back | [`AgentRuntime`](../crates/core/src/agent/mod.rs), one saved step at a time |
 | `message_start`, `content_block_delta`, `message_delta`, `message_stop` | The same events in `POST /v1/messages` and in the log of a run, which adds its own for tools and permissions |
-| `stop_reason: "refusal"` with `stop_details` | Told to the page, and saved with the message |
+| `stop_reason: "refusal"` with `stop_details` | The same, from Claude or from [the guardrails](#the-guardrails), whichever model answers |
 | Prompt caching: a prefix that never changes, and what does at the end | The same idea, which is what makes a local model bearable. See [the context window](#the-context-window) |
 | Compaction | A summary in place of the start, made with the prompt that was just read |
 | Thinking blocks go back unchanged | [`Message::raw`](../crates/core/src/domain/prompt.rs), replayed only to the model that wrote it |
@@ -162,6 +164,7 @@ calling. The model has eight tools: read, list, find, search, edit, write, delet
 - **Permission** depends on the mode of the conversation: `plan` only looks, `ask` asks before every edit and command,
   `accept_edits` asks before commands and before edits to what editors run by themselves, and `auto` asks only when a
   call may be a quote from a file. A command that the user allowed for good has to be exactly the same the next time.
+- **Some calls are never just done**, not even in `auto`: see [the guardrails](#the-guardrails).
 - **Every edit is kept whole**, before and after. That is what the user sees before saying yes, and what makes undo
   safe: it refuses to erase something newer.
 - **Effort** buys real things, since these models have no hidden reasoning: more steps, a plan first, and one or two
@@ -180,6 +183,44 @@ starts with exactly the same bytes. Everything here protects that:
   about the user, travel with the message they belong to, and are saved with it.
 - When the thread fills most of the window, 65% unless the settings say otherwise, its start gives way to a summary. The
   request for that summary extends the prompt that was just read, so it is cheap too.
+
+## The guardrails
+
+```mermaid
+flowchart LR
+  question --> model[the model writes]
+  question --> judge{a classifier reads each sentence}
+  judge -- sure that it is harmful --> refusal
+  judge -- cleared --> show[the answer is shown]
+  model --> show
+  show --> again{the classifier reads each paragraph}
+  again -- sure that it is harmful --> refusal
+```
+
+A model that runs at home may help with anything, so none of this depends on it.
+[`GuardedModel`](../crates/core/src/guarded.rs) is a `LanguageModel` around the `LanguageModel`, and nobody has the one
+inside. The conversations and `/v1/messages` go through it alike.
+
+- **The classifier reads while the model works.** What is written meanwhile waits, for a quarter of a second per
+  sentence of the question, and is shown at once when it is cleared. If the classifier is missing, or takes too long,
+  the answer goes on without it.
+- **One passage at a time.** A small model misses what is surrounded by something else, so
+  [`passages.rs`](../crates/core/src/domain/guardrails/passages.rs) cuts a question into its sentences, and an answer
+  into its paragraphs, each with the code that comes after it.
+- **It has to be nearly certain.** There are no lists of forbidden words. A few ordinary ones tell more about what it
+  found, such as whether what somebody wants to kill is a process. They are data, one file per language, in
+  [`crates/core/lexicon/guardrails`](../crates/core/lexicon/guardrails). `just eval-guard` shows how often ordinary
+  messages are declined.
+- **An answer can turn.** It is judged as it grows, and stopped in the middle if it has to be.
+- **What was declined stays out.** Later questions do not show it to the model, the memory learns nothing from it, and
+  it does not become a title.
+
+What the agent *does* is judged in another place, the [`PermissionManager`](../crates/core/src/agent/permissions.rs), by
+rules alone. [`actions.rs`](../crates/core/src/domain/guardrails/actions.rs) reads a command as a shell would, with its
+quotes, its variables, and what is inside `sh -c`, and names what is wrong with it. Some of it is blocked, and the rest
+is put to the user, even in `auto`. After a file has tried to give orders to the model, everything but reading is.
+
+The runner keeps passwords and keys out of what it reads, because only there is it known where a link leads.
 
 ## The memory
 
@@ -217,8 +258,8 @@ detector, a transcriber, a judge of whether a sentence is over, and the rules th
 
 To speak, it first finds out the language of the sentence, by its words and by what was said before. That decides how
 the text is read, as `src/main.rs` or `3.2s` become words before they reach a voice, and who reads it: there is one
-voice for each language, so that nobody has to speak English with the accent of another country. The engines are tried in
-order: the one chosen, the other lifelike one, and the light one, which works without a graphics card.
+voice for each language, so that nobody has to speak English with the accent of another country. The engines are tried
+in order: the one chosen, the other lifelike one, and the light one, which works without a graphics card.
 
 The model and the voice share the graphics card. Ollama fits a model into whatever room it finds, so before a model
 is loaded, the voice is asked to claim its room. Then both stay, and neither has to leave when the other works.
