@@ -32,6 +32,17 @@ impl Effort {
         }
     }
 
+    /// How many searches and pages are plenty for one answer. Small models go on
+    /// looking long after they have found it, and somebody is waiting.
+    pub fn plenty_of_lookups(self) -> usize {
+        match self {
+            Self::Low => 2,
+            Self::Medium => 4,
+            Self::High => 8,
+            Self::Max => 16,
+        }
+    }
+
     /// How many times the model is asked to go over what it changed.
     pub fn reviews(self) -> usize {
         match self {

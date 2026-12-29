@@ -11,12 +11,16 @@ use url::Url;
 use crate::{
     domain::{
         addresses,
+        conversation::Effort,
         guardrails::{Reason, has_key},
         message::{Call, Message, ResultDetails},
-        web::{self, Reading},
+        web::{self, Moment, Reading},
     },
     ports::{Web, WebError},
 };
+
+/// Beyond this many times what is plenty, nothing else is looked up.
+const FAR_TOO_MUCH: usize = 3;
 
 /// What is wrong with an address that nobody gave: it may be there to tell
 /// something to whoever is behind it. One that was given tells them nothing new,
@@ -30,32 +34,57 @@ pub(super) fn objections(call: &Call, thread: &[Message]) -> Vec<Reason> {
     invented.map_or_default(reasons)
 }
 
+/// How much may be looked up, and how much of it fits in one result.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Appetite {
+    pub effort: Effort,
+    pub max_bytes: usize,
+}
+
 /// Carries out a call. `None` when it was told to stop, which leaves nothing
 /// half done.
 pub(super) async fn look_up(
     web: &dyn Web,
     call: &Call,
     thread: &[Message],
-    max: usize,
+    appetite: Appetite,
     stop: &CancellationToken,
 ) -> Option<(ToolOutcome, ResultDetails)> {
+    let (plenty, so_far) = (appetite.effort.plenty_of_lookups(), looked_up(thread));
+    let moment = Moment { today: jiff::ZonedDateTime::now().date(), is_plenty: so_far >= plenty };
+    let max = appetite.max_bytes;
     let looking = async {
-        if call.name == tool::WEB_SEARCH { search(web, call, max).await } else { read(web, call, thread, max).await }
+        if so_far > FAR_TOO_MUCH * plenty {
+            Err(WebError::Refused("nothing else is looked up for this answer.".to_owned()))
+        } else if call.name == tool::WEB_SEARCH {
+            search(web, call, max, moment).await
+        } else {
+            read(web, call, thread, max, moment).await
+        }
     };
     let ((content, sources), is_error) = match stop.run_until_cancelled(looking).await? {
         Ok(reading) => (reading, false),
-        Err(error) => ((error.to_string(), Vec::new()), true),
+        Err(error) => ((web::describe_failure(&error.to_string(), moment), Vec::new()), true),
     };
     Some((ToolOutcome { content, is_error, change: None }, ResultDetails { sources, ..ResultDetails::default() }))
 }
 
-async fn search(web: &dyn Web, call: &Call, max: usize) -> Result<Reading, WebError> {
-    let query = call.input.get("query").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let found = web.search(&SearchRequest { query, language: None, limit: web::MOST_RESULTS }).await?;
-    Ok(web::describe_results(&found.results, max))
+/// Searches and pages asked for since the user last wrote, up to this one.
+fn looked_up(thread: &[Message]) -> usize {
+    let answer = thread.iter().rev().take_while(|message| !message.is_request());
+    answer
+        .flat_map(Message::calls)
+        .filter(|call| [tool::WEB_SEARCH, tool::WEB_FETCH].contains(&call.name.as_str()))
+        .count()
 }
 
-async fn read(web: &dyn Web, call: &Call, thread: &[Message], max: usize) -> Result<Reading, WebError> {
+async fn search(web: &dyn Web, call: &Call, max: usize, moment: Moment) -> Result<Reading, WebError> {
+    let query = call.input.get("query").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let found = web.search(&SearchRequest { query, language: None, limit: web::MOST_RESULTS }).await?;
+    Ok(web::describe_results(&found.results, max, moment))
+}
+
+async fn read(web: &dyn Web, call: &Call, thread: &[Message], max: usize, moment: Moment) -> Result<Reading, WebError> {
     let asked = address(call).ok_or_else(|| {
         let reason = "that is not the address of a page. Copy a whole one from the user or from a search, such as \
                       https://example.com/page.";
@@ -63,15 +92,15 @@ async fn read(web: &dyn Web, call: &Call, thread: &[Message], max: usize) -> Res
     })?;
     let url = addresses::given(thread, &asked).unwrap_or(asked);
     let offset = call.input.get("offset").and_then(Value::as_u64).unwrap_or_default();
+    let offset = usize::try_from(offset).unwrap_or(usize::MAX);
     let max = web::longest_part(max);
-    let mut request =
-        ReadRequest { url: url.to_string(), offset: usize::try_from(offset).unwrap_or(usize::MAX), max_chars: max };
+    let mut request = ReadRequest { url: url.to_string(), offset, max_chars: max };
     let mut page = web.read(&request).await?;
     if let Some(fewer) = web::smaller_part(&page.text, max) {
         request.max_chars = fewer;
         page = web.read(&request).await?;
     }
-    Ok(web::describe_page(&page, &url, max))
+    Ok(web::describe_page(&page, &url, offset, max, moment))
 }
 
 fn address(call: &Call) -> Option<Url> {

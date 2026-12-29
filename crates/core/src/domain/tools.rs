@@ -121,7 +121,7 @@ fn web() -> [(Tool, Access); 2] {
         tool(
             Access::Web,
             tool::WEB_FETCH,
-            "Read a page of the internet. For when the excerpts of a search are not enough, or the user gives an address. Long pages come in parts: use offset to continue.",
+            "Read a page of the internet. For when the excerpts of a search are not enough, or the user gives an address. Long pages come in parts, and the first one is usually enough.",
             json!({
                 "url": {"type": "string", "description": "Address of the page, copied exactly from the user or from a search."},
                 "offset": {"type": "integer", "description": "Where to continue, as told at the end of the part before."}

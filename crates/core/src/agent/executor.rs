@@ -178,8 +178,9 @@ impl ToolExecutor {
         let (outcome, mut details) = match (call.name.as_str(), &self.web) {
             (tool::RUN_COMMAND, _) => self.run_command(work, call, conversation, budget).await?,
             (tool::WEB_SEARCH | tool::WEB_FETCH, Some(web)) => {
-                let max = budget.tool_output_bytes();
-                match internet::look_up(web.as_ref(), call, thread, max, work.stop.token()).await {
+                let appetite =
+                    internet::Appetite { effort: conversation.effort, max_bytes: budget.tool_output_bytes() };
+                match internet::look_up(web.as_ref(), call, thread, appetite, work.stop.token()).await {
                     Some(found) => found,
                     None => return Ok(None),
                 }

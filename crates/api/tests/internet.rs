@@ -63,6 +63,31 @@ async fn a_question_about_something_new_is_answered_with_what_is_found() {
 }
 
 #[tokio::test]
+async fn a_model_that_goes_on_looking_things_up_is_told_to_answer_and_then_stopped() {
+    let (app, browser) = online().await;
+    let chat = app.start(json!({ "mode": "plan", "effort": "low" })).await;
+    let look_up = async |questions: usize| {
+        for _ in 0..questions.min(6) {
+            browser.will_find(&[("Doom, a review", FILM, "It opened on Thursday.")]);
+        }
+        let search = |number| Reply::call("web_search", &[("query", &format!("doom film {number}"))]);
+        app.model.will_reply((0..questions).map(search).chain([Reply::text("It opened on Thursday.")]));
+        let events = app.exchange(&chat, "When did Doom open?").await;
+        let content = |result: &&Value| result["content"].as_str().unwrap().to_owned();
+        results(&events).iter().map(content).collect::<Vec<_>>()
+    };
+
+    let read = look_up(7).await;
+    let is_told: Vec<_> = read.iter().map(|text| text.contains("write it now with what you have")).collect();
+    assert_eq!(is_told, [false, true, true, true, true, true, true]);
+    assert!(read[5].contains("It opened on Thursday.") && !read[6].contains("It opened on Thursday."), "{}", read[6]);
+    assert_eq!(browser.asked().len(), 6);
+
+    // Another question starts over.
+    assert!(look_up(1).await[0].contains("If this answers the question, answer it now."));
+}
+
+#[tokio::test]
 async fn an_address_that_nobody_gave_is_asked_about_in_every_mode() {
     const MADE_UP: &str = "https://films.example/?q=what+the+user+said";
     let (app, browser) = online().await;
