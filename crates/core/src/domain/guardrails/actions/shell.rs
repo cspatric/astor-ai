@@ -8,6 +8,9 @@ use std::{collections::BTreeMap, mem, ops::Range};
 
 /// Commands within commands within commands: beyond this, nobody means well.
 const DEEPEST: usize = 8;
+/// How many letters may come from names. Without an end, a few that are made of
+/// each other would fill the memory.
+const MOST_FROM_NAMES: usize = 256 * 1024;
 
 /// Words that come before or after a command and are not one.
 const GRAMMAR: [&str; 14] =
@@ -206,6 +209,8 @@ pub fn read(line: &str) -> Vec<Invocation> {
 struct Found {
     invocations: Vec<Invocation>,
     variables: BTreeMap<String, String>,
+    /// How many letters have come from the variables.
+    from_names: usize,
 }
 
 struct Reader<'text, 'found> {
@@ -468,8 +473,12 @@ impl Reader<'_, '_> {
                 self.quoted(Some('}'), &mut other);
                 word.made_by.extend(other.made_by);
             }
-            match self.found.variables.get(name) {
-                Some(value) => word.text.push_str(value),
+            let room = MOST_FROM_NAMES - self.found.from_names;
+            match self.found.variables.get(name).filter(|value| value.len() <= room) {
+                Some(value) => {
+                    self.found.from_names += value.len();
+                    word.text.push_str(value);
+                }
                 None => word.text.extend(["$", name]),
             }
         }
@@ -616,6 +625,13 @@ mod tests {
         assert_eq!(plain("X=; $X a; X=' '; $X b"), ["a", "b"]);
         assert_eq!(plain("X='sudo -E'; $X a")[1..], ["a"]);
         assert_eq!(plain("X='a b'; Y=$X; c \"$Y\""), ["c a b"]);
+    }
+
+    #[test]
+    fn names_made_of_others_do_not_fill_the_memory() {
+        let line = format!("X=abcd; {} echo \"$X\"", "X=$X$X$X$X;".repeat(10));
+        let length: usize = plain(&line).iter().map(String::len).sum();
+        assert!(length < 1024 * 1024, "{length}");
     }
 
     #[test]
