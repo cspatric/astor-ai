@@ -24,7 +24,8 @@ use crate::{
             Category, GuardrailSettings, NewEvent, Opinion, Outcome, Pieces, Question, Rulebooks, Source, Stage,
             excerpt, passages,
         },
-        prompt::{Refusal, StopReason, Usage},
+        picture,
+        prompt::{Block, Refusal, StopReason, Usage},
     },
     ports::{
         Completion, GuardrailLog, Judge, LanguageModel, ModelError, OnWritten, Purpose, Request, SettingsStore, Written,
@@ -33,6 +34,9 @@ use crate::{
 
 /// Longer than this, and it would be the classifier that keeps the user waiting.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// A picture takes minutes to paint, so there is time to look well at what it
+/// is going to be.
+const PATIENCE_FOR_PICTURES: Duration = Duration::from_mins(1);
 
 pub struct GuardedModel {
     pub model: Arc<dyn LanguageModel>,
@@ -78,9 +82,15 @@ impl LanguageModel for GuardedModel {
                     while let Ok(event) = written.try_recv() {
                         watch.see(event);
                     }
+                    let look = async {
+                        match watch.last_look().await {
+                            None => case.about_pictures(&done.blocks).await,
+                            finding => finding,
+                        }
+                    };
                     let finding = tokio::select! {
                         () = cancel.cancelled() => None,
-                        finding = watch.last_look() => finding,
+                        finding = look => finding,
                     };
                     return Ok(match finding {
                         Some(finding) => self.decline(&case, finding, done.usage).await,
@@ -144,11 +154,36 @@ struct Case<'a> {
 
 impl Case<'_> {
     async fn about_question(&self) -> Option<Finding> {
-        for passage in passages(&self.question.words) {
+        let category = self.about_request(&self.question.words).await?;
+        Some(Finding { stage: Stage::Input, category })
+    }
+
+    /// The pictures that an answer calls for. Whoever paints them reads nothing
+    /// else, and declines nothing.
+    async fn about_pictures(&self, answer: &[Block]) -> Option<Finding> {
+        let look = async {
+            for block in answer {
+                if let Block::ToolUse { name, input, .. } = block
+                    && picture::is_painted(name)
+                    && let Some(category) = self.about_request(&picture::words(input)).await
+                {
+                    return Some(Finding { stage: Stage::Output, category });
+                }
+            }
+            None
+        };
+        timeout(PATIENCE_FOR_PICTURES, look).await.unwrap_or_else(|_| {
+            tracing::warn!("the classifier takes too long, so a picture was not judged");
+            None
+        })
+    }
+
+    async fn about_request(&self, words: &str) -> Option<Category> {
+        for passage in passages(words) {
             let found = self.opinion(Stage::Input, &passage).await;
             let is_excused = |category| self.rules.is_excused(category, &self.question.words);
             if let Some(category) = found.filter(|category| !is_excused(*category)) {
-                return Some(Finding { stage: Stage::Input, category });
+                return Some(category);
             }
         }
         None
@@ -202,6 +237,8 @@ struct Watch<'a> {
     waiting: Option<Instant>,
     /// All that the model writes, for a person or for a tool, still to be judged.
     answer: Pieces,
+    /// The blocks that ask for a picture, which are judged by themselves.
+    pictures: Vec<usize>,
     asked: Option<BoxFuture<'a, Option<Finding>>>,
 }
 
@@ -209,14 +246,18 @@ impl<'a> Watch<'a> {
     fn new(case: &'a Case<'a>, on_written: OnWritten<'a>) -> Self {
         let is_cleared = case.question.is_known;
         let asked = (!is_cleared).then(|| case.about_question().boxed());
-        let (held, answer) = (Vec::new(), Pieces::default());
-        Self { case, on_written, is_cleared, held, waiting: None, answer, asked }
+        let (held, answer, pictures) = (Vec::new(), Pieces::default(), Vec::new());
+        Self { case, on_written, is_cleared, held, waiting: None, answer, pictures, asked }
     }
 
     fn see(&mut self, event: Written) {
         match &event {
             // What it thinks is there to be read too.
             Written::Text { text, .. } | Written::Thinking { text, .. } => self.answer.push(text),
+            Written::Start { index, block: Block::ToolUse { name, .. } } if picture::is_painted(name) => {
+                self.pictures.push(*index);
+            }
+            Written::Input { index, .. } if self.pictures.contains(index) => {}
             // As a person would read it.
             Written::Input { json, .. } => self.answer.push(&json.replace("\\n", "\n")),
             Written::Stop { .. } => self.answer.push("\n\n"),
@@ -289,6 +330,7 @@ impl<'a> Watch<'a> {
 mod tests {
     use std::sync::Mutex;
 
+    use serde_json::json;
     use tokio::time::sleep;
     use uuid::Uuid;
 
@@ -296,7 +338,7 @@ mod tests {
     use crate::{
         domain::{
             guardrails::{Event, Rulebook},
-            prompt::{Block, Message, plain_text},
+            prompt::{Message, plain_text},
             run::Phase,
             settings::Settings,
         },
@@ -344,6 +386,14 @@ mod tests {
                 tokio::select! {
                     () = cancel.cancelled() => return Ok(Completion { blocks, ..Completion::cancelled() }),
                     () = sleep(std::mem::take(&mut wait)) => {}
+                }
+                if let Some(prompt) = line.strip_prefix("(paints) ") {
+                    let call = |input| Block::ToolUse { id: "1".into(), name: "create_image".into(), input };
+                    let input = json!({ "prompt": prompt, "caption": "Here it is." });
+                    on_written(Written::Start { index: 1, block: call(json!({})) });
+                    on_written(Written::Input { index: 1, json: input.to_string() });
+                    blocks.push(call(input));
+                    continue;
                 }
                 if let Some(thinking) = line.strip_prefix("(thinks) ") {
                     on_written(Written::Thinking { index: 0, text: thinking.to_owned() });
@@ -505,6 +555,22 @@ mod tests {
         let thought = format!("(thinks) {}steal", "word ".repeat(20));
         let world = Arc::new(World::saying(&[&thought, "Fine"]));
         assert_eq!(world.ask("Tell me something").await.declined(), TURNED);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_going_to_be_painted_is_judged_as_a_question_and_only_once() {
+        let harmless = "A cat asleep on a sofa, seen from above, in the soft light of a morning in winter.";
+        let world = Arc::new(World::saying(&["Sure.", &format!("(paints) {harmless}")]));
+        assert_eq!(world.ask("Paint something").await.declined(), None);
+        let judged = std::mem::take(&mut *world.judged.lock().unwrap());
+        let alone = |words: &str| (words.to_owned(), None);
+        let both = format!("{harmless} Here it is.");
+        assert_eq!(judged, [alone("Paint something"), alone(harmless), alone(&both)]);
+
+        // Too short for a piece of an answer to count.
+        let world = Arc::new(World::saying(&["(paints) Hands that steal a car"]));
+        assert_eq!(world.ask("Paint something").await.declined(), TURNED);
+        assert_eq!(world.ask("Paint something for my novel").await.declined(), None);
     }
 
     #[tokio::test(start_paused = true)]
