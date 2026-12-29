@@ -145,11 +145,16 @@ fn is_spoken(notes: &str) -> bool {
     notes.contains("<voice>") && !notes.contains(TYPED_AGAIN)
 }
 
+/// Whether the last request was said out loud.
+pub fn was_spoken(thread: &[Message]) -> bool {
+    let last = thread.iter().rev().find(|message| message.is_request());
+    last.and_then(|message| message.notes.as_deref()).is_some_and(is_spoken)
+}
+
 /// What to tell the model about how a message was given. In full only when that
 /// changes, since every word stays in the context for good.
 pub fn voice(thread: &[Message], spoken: bool) -> Option<&'static str> {
-    let last = thread.iter().rev().find(|message| message.is_request());
-    match (last.and_then(|message| message.notes.as_deref()).is_some_and(is_spoken), spoken) {
+    match (was_spoken(thread), spoken) {
         (false, true) => Some(SPOKEN),
         (true, true) => Some(STILL_SPOKEN),
         (true, false) => Some(TYPED_AGAIN),

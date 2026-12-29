@@ -11,7 +11,7 @@ use crate::{
         guardrails::Question,
         message::Message,
         model::Model,
-        notes::system_prompt,
+        notes::{system_prompt, was_spoken},
         prompt::{self, plain_text},
         run::{Phase, RunEvent},
         settings::Settings,
@@ -22,7 +22,8 @@ use crate::{
 };
 
 const LONGEST_SUMMARY: u32 = 1200;
-/// Low, because the work is mostly code and copying it exactly.
+/// Low, because the work is mostly code and copying it exactly. The models that
+/// think have their own, since with one this low they go around in circles.
 const TEMPERATURE: f32 = 0.2;
 
 /// All that the next step depends on.
@@ -58,15 +59,20 @@ impl ContextManager {
         let system = system_prompt(&tools, &scene.settings.custom_instructions);
         let mut messages = prompt(&scene.thread, compaction, &scene.model.id);
         messages.extend(scene.aside.map(prompt::Message::user));
+        let length = size(&system, &tools, &messages);
+        // Somebody who speaks would wait for all of it in silence.
+        let wanted = if was_spoken(&scene.thread) { 0 } else { scene.conversation.effort.thinking_tokens() };
+        let thinking_tokens = budget.thinking_tokens(wanted, length);
         Request {
             model: scene.model.id.clone(),
             context_window: scene.model.context_window,
-            max_tokens: budget.answer_tokens(size(&system, &tools, &messages)),
+            max_tokens: thinking_tokens + budget.answer_tokens(length),
+            thinking_tokens,
             system: Some(system),
             tools,
             messages,
             effort: Some(scene.conversation.effort),
-            temperature: Some(TEMPERATURE),
+            temperature: (!scene.model.thinks).then_some(TEMPERATURE),
             purpose: Purpose::Answer(Question::in_thread(scene.conversation.id, &scene.thread)),
             linger: scene.settings.linger(),
             ..Request::default()

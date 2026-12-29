@@ -100,7 +100,11 @@ pub struct Request {
     pub system: Option<String>,
     pub tools: Arc<[Tool]>,
     pub messages: Vec<Message>,
+    /// The longest answer, along with the thinking that goes before it.
     pub max_tokens: u32,
+    /// How much of that may be thinking, for the models that need to be told when
+    /// to stop.
+    pub thinking_tokens: u32,
     /// For the models that can decide how much to think.
     pub effort: Option<Effort>,
     pub temperature: Option<f32>,

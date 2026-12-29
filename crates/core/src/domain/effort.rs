@@ -1,6 +1,7 @@
-//! What each effort level changes. The models here do not reason in private
-//! before answering, so more effort has to buy something real: looking at more,
-//! planning first, more steps, and reviewing the work before calling it done.
+//! What each effort level changes. Most models here do not think before they
+//! answer, so more effort has to buy something real: looking at more, planning
+//! first, more steps, and reviewing the work before calling it done. The ones that
+//! do think also get more time for it.
 
 use crate::domain::conversation::Effort;
 
@@ -40,6 +41,17 @@ impl Effort {
             Self::Medium => 4,
             Self::High => 8,
             Self::Max => 16,
+        }
+    }
+
+    /// How many tokens a model may spend thinking before each answer. Left alone,
+    /// it may go on for minutes.
+    pub fn thinking_tokens(self) -> u32 {
+        match self {
+            Self::Low => 256,
+            Self::Medium => 1024,
+            Self::High => 3072,
+            Self::Max => 8192,
         }
     }
 

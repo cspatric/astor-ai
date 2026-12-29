@@ -13,6 +13,7 @@ pub struct Budget {
     window: u32,
     summarize_at: u32,
     longest_answer: u32,
+    thinks: bool,
     effort: Effort,
     chars_per_token: f64,
 }
@@ -23,6 +24,7 @@ impl Budget {
             window: model.context_window,
             summarize_at,
             longest_answer: model.max_output_tokens,
+            thinks: model.thinks,
             effort,
             chars_per_token: FIRST_GUESS_CHARS_PER_TOKEN,
         }
@@ -42,8 +44,20 @@ impl Budget {
     /// Room for an answer after a prompt of this many characters.
     pub fn answer_tokens(&self, prompt_chars: usize) -> u32 {
         const SMALLEST: u32 = 512;
-        let left = self.window.saturating_sub(self.tokens(prompt_chars) + 128);
-        (self.window / 4).min(self.longest_answer).min(left).max(SMALLEST)
+        (self.window / 4).min(self.longest_answer).min(self.left(prompt_chars)).max(SMALLEST)
+    }
+
+    /// How much of what is `wanted` the model may think before that answer. As much
+    /// room has to be left for the answer itself.
+    pub fn thinking_tokens(&self, wanted: u32, prompt_chars: usize) -> u32 {
+        /// With fewer than this, it is told to stop as soon as it begins.
+        const FEWEST: u32 = 64;
+        let tokens = wanted.min(self.left(prompt_chars) / 2);
+        if self.thinks && tokens >= FEWEST { tokens } else { 0 }
+    }
+
+    fn left(&self, prompt_chars: usize) -> u32 {
+        self.window.saturating_sub(self.tokens(prompt_chars) + 128)
     }
 
     pub fn tool_output_bytes(&self) -> usize {
@@ -87,6 +101,16 @@ mod tests {
         assert!(budget.answer_tokens(48_000) < 1400);
         assert_eq!(budget.answer_tokens(90_000), 512);
         assert!(self::budget(Effort::Low).tool_output_bytes() < budget.tool_output_bytes());
+    }
+
+    #[test]
+    fn a_thought_leaves_as_much_room_for_the_answer() {
+        let model = Model { context_window: 16_384, thinks: true, ..Model::named("m") };
+        let budget = Budget::new(&model, 65, Effort::Medium);
+        assert_eq!(budget.thinking_tokens(1024, 1000), 1024);
+        assert_eq!(budget.thinking_tokens(20_000, 32_000), (16_384 - 10_000 - 128) / 2);
+        assert_eq!([budget.thinking_tokens(1024, 51_900), budget.thinking_tokens(10, 1000)], [0, 0], "not worth it");
+        assert_eq!(self::budget(Effort::Max).thinking_tokens(1024, 1000), 0, "it cannot");
     }
 
     #[test]

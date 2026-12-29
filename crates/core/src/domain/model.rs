@@ -10,6 +10,8 @@ pub struct Model {
     /// Who serves it, and whether what it reads leaves this computer.
     pub provider: String,
     pub is_remote: bool,
+    /// It thinks before it answers, and what it thinks can be read.
+    pub thinks: bool,
     pub parameters: String,
     pub quantization: String,
     pub size_bytes: u64,
