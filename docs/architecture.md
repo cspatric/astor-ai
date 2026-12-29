@@ -184,6 +184,13 @@ calling. The model has ten tools: read, list, find, search, edit, write, delete,
   question nor the reminder is kept: two answers in a row in the thread are what shows the next worker that it was done.
   Of the 14 announcements in `live_asides.rs`, in four languages, each of the two Qwen3-Coder missed one, and neither
   took any of the 18 answers for one.
+- **A file that nobody asked for is not one.** Models trained to write code put poems, letters, and explanations in
+  files, above all when they are spoken to. So when the first thing that a run would change is a file that neither the
+  user has named nor the run has come across, the model is asked, apart from the conversation, what kind of request it
+  was. If it was one for words, what was going to the file becomes the answer, and no file is written. Of the 24 requests
+  for work in the same test, the larger Qwen3-Coder took none for words, and the smaller one took one: to fix a test,
+  which it would have come across. Of the 18 for words, each took one for work, and then all goes on as the model
+  wanted.
 
 ### The context window
 

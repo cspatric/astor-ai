@@ -31,6 +31,7 @@ pub mod thread;
 pub mod title;
 pub mod tools;
 pub mod transcript;
+pub mod unasked;
 pub mod web;
 
 pub use problem::{Kind, Problem};

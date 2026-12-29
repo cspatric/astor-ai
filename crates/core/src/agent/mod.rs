@@ -39,6 +39,7 @@ use crate::{
         text::shorten,
         title,
         tools::ToolRegistry,
+        unasked,
     },
     ports::{
         Calls, Changes, Completion, Conversations, GuardrailLog, LanguageModel, Messages, ModelError, Models, Purpose,
@@ -307,7 +308,7 @@ impl AgentRuntime {
                 None => request,
             }
         } else {
-            match self.complete(work, request.clone(), budget).await {
+            match self.complete(work, scene, request.clone(), budget).await {
                 // The size was only an estimate. The server has the last word.
                 Err(ModelError::ContextOverflow) => {
                     match self.context.compact(work, scene, request, budget, Some(keep)).await? {
@@ -319,15 +320,25 @@ impl AgentRuntime {
                 done => return Ok(done?),
             }
         };
-        Ok(self.complete(work, request, budget).await?)
+        Ok(self.complete(work, scene, request, budget).await?)
     }
 
-    async fn complete(&self, work: &Work<'_>, request: Request, budget: &mut Budget) -> Result<Completion, ModelError> {
+    async fn complete(
+        &self,
+        work: &Work<'_>,
+        scene: &Scene,
+        request: Request,
+        budget: &mut Budget,
+    ) -> Result<Completion, ModelError> {
         let length = length(&request);
         work.emit(RunEvent::MessageStart { model: request.model.clone() });
-        let completion =
+        let sorting = request.sorting(&unasked::REQUESTS);
+        let mut completion =
             self.model.complete(request, work.stop.token(), &mut |written| work.emit(written.into())).await?;
         budget.calibrate(length, completion.usage.input_tokens);
+        if self.only_wanted_words(work, scene, &completion, sorting).await {
+            completion = say_instead(completion, |written| work.emit(written.into()));
+        }
         let delta = Ending { stop_reason: completion.stop_reason, stop_details: completion.refusal.clone() };
         work.emit(RunEvent::MessageDelta { delta, usage: completion.usage });
         work.emit(RunEvent::MessageStop);
@@ -350,6 +361,23 @@ impl AgentRuntime {
         let changes = shorten(&change::as_patch(changes, hides_secrets), budget.tool_output_bytes());
         let message = NewMessage::from_user(scene.conversation.active_leaf_id, vec![Block::Review { changes }]);
         Ok(self.save(work, message).await?)
+    }
+
+    /// Whether the model writes a file for a user who only expects an answer. The
+    /// remote ones know better.
+    async fn only_wanted_words(
+        &self,
+        work: &Work<'_>,
+        scene: &Scene,
+        completion: &Completion,
+        sorting: Request,
+    ) -> bool {
+        let is_whole = completion.stop_reason == StopReason::ToolUse && completion.defects.is_empty();
+        if !is_whole || scene.model.is_remote {
+            return false;
+        }
+        let Some(question) = unasked::question(&completion.blocks, &scene.thread, work.run.id) else { return false };
+        self.sort(work, sorting, question, &unasked::REQUESTS).await.is_some_and(unasked::wants_words)
     }
 
     /// Whether the last message only announces something, which is yet to be
@@ -411,6 +439,19 @@ impl AgentRuntime {
         }
         Ok(())
     }
+}
+
+/// Puts what is in the file that an answer writes in the answer itself, which
+/// then has nothing left to call for. Whoever follows it sees the same.
+fn say_instead(completion: Completion, mut on_written: impl FnMut(Written)) -> Completion {
+    let Some((index, text)) = unasked::as_words(&completion.blocks) else { return completion };
+    let mut blocks = completion.blocks;
+    blocks.truncate(index);
+    blocks.push(prompt::Block::text(text.clone()));
+    on_written(Written::Start { index, block: prompt::Block::text("") });
+    on_written(Written::Text { index, text });
+    on_written(Written::Stop { index });
+    Completion { blocks, raw: None, stop_reason: StopReason::EndTurn, ..completion }
 }
 
 impl From<Written> for RunEvent {

@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use astor_core::domain::{promise, title};
+use astor_core::domain::{promise, title, unasked};
 use axum::{
     Json, Router,
     extract::State,
@@ -97,7 +97,10 @@ impl Cloud {
 
 async fn answer(State(cloud): Shared, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let asked = body.to_string();
-    if [title::REQUEST, promise::ANSWERS.system].iter().any(|aside| asked.contains(&json!(aside).to_string())) {
+    if [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system]
+        .iter()
+        .any(|aside| asked.contains(&json!(aside).to_string()))
+    {
         return StatusCode::BAD_REQUEST.into_response();
     }
     headers["authorization"].to_str().unwrap().clone_into(&mut cloud.key.lock().unwrap());

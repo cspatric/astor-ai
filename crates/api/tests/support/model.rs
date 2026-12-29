@@ -10,7 +10,7 @@ use astor_core::domain::{
     memory::{COMPARE, PICK},
     promise,
     thread::SUMMARIZE,
-    title,
+    title, unasked,
 };
 use axum::{
     Json, Router,
@@ -80,6 +80,8 @@ pub struct Model {
     pub summary: Mutex<Option<Summary>>,
     /// Whether it admits, when asked, that it only said what it would do.
     pub only_promises: Mutex<bool>,
+    /// Whether it finds that the user only wants an answer, and not a file.
+    pub sees_only_words: Mutex<bool>,
     /// Names of the models in memory, as `/api/ps` reports them.
     pub loaded: Mutex<Vec<String>>,
     /// What it answers about the user, and what it was asked.
@@ -115,10 +117,11 @@ impl Model {
         self.questions.lock().unwrap().clone()
     }
 
-    /// Everything it was asked in conversations, leaving out the titles and
-    /// whether it only promised something.
+    /// Everything it was asked in conversations, leaving out the titles and what
+    /// it is asked about its own answers.
     pub fn turns(&self) -> Vec<String> {
-        let is_aside = |prompt: &str| prompt.contains(title::REQUEST) || prompt.contains(promise::ANSWERS.system);
+        let asides = [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system];
+        let is_aside = |prompt: &str| asides.iter().any(|aside| prompt.contains(aside));
         self.prompts.lock().unwrap().iter().filter(|prompt| !is_aside(prompt)).cloned().collect()
     }
 
@@ -205,6 +208,10 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     } else if prompt.contains(promise::ANSWERS.system) {
         assert!(body["format"].is_object());
         let kind = if *model.only_promises.lock().unwrap() { "announcement" } else { "answer" };
+        Reply::text(&json!({ "kind": kind }).to_string())
+    } else if prompt.contains(unasked::REQUESTS.system) {
+        assert!(body["format"].is_object());
+        let kind = if *model.sees_only_words.lock().unwrap() { "text" } else { "code" };
         Reply::text(&json!({ "kind": kind }).to_string())
     } else if prompt.contains(SUMMARIZE) {
         match model.summary.lock().unwrap().take() {

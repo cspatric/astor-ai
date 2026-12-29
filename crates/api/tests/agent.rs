@@ -157,6 +157,31 @@ async fn a_call_without_its_mark_runs_when_it_cannot_be_a_quote() {
 }
 
 #[tokio::test]
+async fn a_text_that_nobody_wanted_in_a_file_is_the_answer() {
+    let app = TestApp::new().await;
+    let poem = Reply::text("I will create a file with it.")
+        .and(&Reply::call("write_file", &[("path", "sea.txt"), ("content", "Waves come\nand go.")]));
+    *app.model.sees_only_words.lock().unwrap() = true;
+    app.model.will_reply([poem]);
+    // In this mode, a file would have needed permission.
+    let chat = app.conversation("ask").await;
+    let events = app.exchange(&chat, "write a poem about the sea").await;
+    assert_eq!((status(&events), of_kind(&events, "approval_requested").len()), ("completed", 0));
+    assert!(!app.path("sea.txt").exists());
+    let messages = app.get(&chat).await["messages"].clone();
+    let answer = &messages[1];
+    assert_eq!(answer["content"], json!([{ "type": "text", "text": "Waves come\nand go." }]));
+    assert_eq!((messages.as_array().unwrap().len(), &answer["stop_reason"]), (2, &json!("end_turn")));
+    // Whoever follows the answer sees the poem take the place of the rest.
+    let start = events.iter().rposition(|event| event["type"] == "content_block_start").unwrap();
+    assert_eq!((&events[start]["index"], &events[start]["content_block"]["type"]), (&json!(0), &json!("text")));
+    assert_eq!(events[start + 1]["delta"]["text"], "Waves come\nand go.");
+    let order = events[start + 2..].iter().map(|event| event["type"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(order[..4], ["content_block_stop", "message_delta", "message_stop", "message"]);
+    assert_eq!(app.model.turns().len(), 1);
+}
+
+#[tokio::test]
 async fn commands_stream_output_and_report_failure() {
     let app = TestApp::new().await;
     app.model

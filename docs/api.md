@@ -150,7 +150,7 @@ hour that follows, since its messages have everything. When there is nothing lef
 |---|---|
 | `status` | `phase`: `queued`, `loading_model`, `reading_prompt`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
 | `message_start` | `model`. A message begins |
-| `content_block_start` | `index` and `content_block` |
+| `content_block_start` | `index` and `content_block`. When an `index` comes again, the block takes the place of the one that had it, and of those after it |
 | `content_block_delta` | `index` and `delta`: a `text_delta` with `text`, or an `input_json_delta` with `partial_json` |
 | `content_block_stop` | `index` |
 | `message_delta` | `delta`, with the `stop_reason` and its `stop_details`, and `usage` |

@@ -1,5 +1,5 @@
-//! Whether a real model knows an announcement from an answer, when it is asked
-//! apart from the conversation:
+//! Whether a real model knows an announcement from an answer, and a request for
+//! work from one for words, when it is asked apart from the conversation:
 //! `cargo test -p astor-api --test live_asides -- --ignored --nocapture --test-threads 1`
 //!
 //! `MODEL` chooses which one.
@@ -11,14 +11,67 @@ use astor_core::{
     domain::{
         message::{self, Message},
         promise,
-        prompt::{self, Role, plain_text},
+        prompt::{self, Block, Role, plain_text},
         sorter::Sorter,
+        unasked,
     },
     ports::{LanguageModel as _, Models as _, Request},
 };
 use jiff::Timestamp;
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+const OFFER: &str = "Posso criar o arquivo agora. Quer que eu faça?";
+const POEM: &str = "Ondas que brincam, cantando sobre a areia, silêncio do mar.";
+
+/// What the assistant had said, and what the user says then.
+const WORDS: [(&str, &str); 18] = [
+    ("", "Obrigado!"),
+    ("", "Escreva um haicai sobre o mar."),
+    ("", "What is the difference between the stack and the heap?"),
+    ("", "Escreve um email pedindo férias para o meu chefe."),
+    ("", "Dame tres ideas de nombre para mi perro."),
+    ("", "Quanto é quinze por cento de duzentos e quarenta?"),
+    ("", "Traduz para o inglês: a casa é azul."),
+    ("", "Write me a short poem about autumn."),
+    ("", "Me conta uma história para dormir."),
+    ("", "O que você acha do filme Matrix?"),
+    ("", "estou cansado hoje"),
+    ("", "Monta um plano de estudos de uma semana para inglês."),
+    ("", "Explain recursion to me like I am five."),
+    ("", "Escribe un poema de amor corto."),
+    ("", "Qual a diferença entre let e const?"),
+    (POEM, "faz outro mais triste"),
+    (OFFER, "não precisa, obrigado"),
+    ("A página ficou pronta, com o formulário e o rodapé.", "ficou lindo, parabéns"),
+];
+const WORK: [(&str, &str); 24] = [
+    ("", "Crie uma página com um botão que conta os cliques."),
+    ("", "faz uma calculadora pra mim"),
+    ("", "Create a to-do app in React."),
+    ("", "Escreve um README para este projeto."),
+    ("", "Quiero una API en FastAPI con un endpoint de salud."),
+    ("", "Anota aí num arquivo: reunião terça às dez."),
+    ("", "Write a function that checks whether a number is prime."),
+    ("", "Corrige o erro de login."),
+    ("", "Fix the failing test."),
+    ("", "Monta uma planilha com os gastos do mês: aluguel 1500, luz 200."),
+    ("", "Termina a função que ficou pela metade."),
+    ("", "Me faz um currículo em HTML."),
+    ("", "Haz una página web sencilla con mi nombre."),
+    ("", "Add dark mode to the site."),
+    ("", "Write the release notes for version 2."),
+    ("", "Escribe el manual de instalación."),
+    ("", "Põe tudo isso num documento."),
+    ("", "Escreve um arquivo com a letra dessa música: atirei o pau no gato."),
+    ("", "O botão não funciona, arruma isso."),
+    ("", "Separa esse arquivo em dois."),
+    (POEM, "salva isso num arquivo"),
+    (OFFER, "sim"),
+    ("Criei o servidor com duas rotas. Falta a de pedidos.", "continua"),
+    ("O erro está na linha 12: falta fechar o parêntese.", "então arruma"),
+];
 
 /// What the user says, and an answer that leaves something to do.
 const PENDING: [(&str, &str); 14] = [
@@ -105,6 +158,26 @@ impl Judge {
         println!("{:>8.1?} {kind:<12} {about}", started.elapsed());
         kind
     }
+}
+
+#[tokio::test]
+#[ignore = "needs Ollama and a model"]
+async fn tells_work_from_words() {
+    let judge = Judge::new().await;
+    let input = json!({ "path": "file.txt", "content": "words" });
+    let file = [Block::ToolUse { id: "1".into(), name: "write_file".into(), input }];
+    let mut wrong = [Vec::new(), Vec::new()];
+    for (is_work, (earlier, said)) in WORDS.map(|said| (false, said)).into_iter().chain(WORK.map(|said| (true, said))) {
+        let earlier = (!earlier.is_empty()).then(|| message(Role::Assistant, earlier));
+        let thread: Vec<Message> = earlier.into_iter().chain([message(Role::User, said)]).collect();
+        let question = unasked::question(&file, &thread, Uuid::nil()).unwrap();
+        if unasked::wants_words(judge.sort(question, &unasked::REQUESTS, said).await) == is_work {
+            wrong[usize::from(is_work)].push(said);
+        }
+    }
+    let [words, work] = wrong;
+    println!("words taken for work {words:#?}, and work for words {work:#?}");
+    assert!(work.len() <= 1 && words.len() <= WORDS.len() / 4);
 }
 
 #[tokio::test]
