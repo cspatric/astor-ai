@@ -35,7 +35,7 @@ pub const TASK: &str =
 
 /// What people ask for. In one language, because the small model knows what a text
 /// means in any of them.
-pub const EXAMPLES: [(Skill, &[&str]); 4] = [
+pub const EXAMPLES: [(Skill, &[&str]); 5] = [
     (
         Skill::Code,
         &[
@@ -60,6 +60,11 @@ pub const EXAMPLES: [(Skill, &[&str]); 4] = [
             "Add a chart with the sales to the page",
             "Put a diagram of the architecture in the documentation of the project",
             "Turn this design into a component",
+            // These have a lot in common with a request for a picture.
+            "Make a page about an animal, in a single HTML file",
+            "Change the background of the site to another color",
+            "Make a site about music",
+            "Make a card game for two players",
         ],
     ),
     (
@@ -108,6 +113,14 @@ pub const EXAMPLES: [(Skill, &[&str]); 4] = [
             "Write a poem about the sea",
             "What are you able to do?",
             "What does this word mean?",
+            // Facts about programs. There is no work on one in them.
+            "What is the latest version of Ruby?",
+            "What is new in the latest release of Android?",
+            "Which programming language should I learn first?",
+            "How much does a programmer earn?",
+            "Which editor is better, Emacs or Sublime Text?",
+            "When was Linux created, and by whom?",
+            "What is MySQL, and who owns it?",
         ],
     ),
     // They look like programming, but any model draws them well. What counts is
@@ -119,6 +132,17 @@ pub const EXAMPLES: [(Skill, &[&str]); 4] = [
             "Draw a flowchart that explains how a loop works",
             "Make a sequence diagram of an online order",
             "Show me a mind map about the water cycle",
+        ],
+    ),
+    // Another model paints it. All that is left to do is to say what, which is
+    // best left to who sees the picture that is to change.
+    (
+        Skill::Talk,
+        &[
+            "Paint a picture of a castle by the sea",
+            "Draw an astronaut riding a bicycle",
+            "Make the sky in this picture darker",
+            "Turn this photo into a watercolor",
         ],
     ),
 ];

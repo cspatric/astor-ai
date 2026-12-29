@@ -11,9 +11,10 @@ message, in this order:
 2. A conversation where the last answer came from a model that programs, or from the one for security, goes on with it.
 3. A file with a program in it, some code, or a folder ask for the one that programs. Words such as "pentest" or a CVE
    ask for the one that knows about security.
-4. For any other message, [Qwen3-Embedding-0.6B][embedding] says what it is about. It compares the message with 63
+4. For any other message, [Qwen3-Embedding-0.6B][embedding] says what it is about. It compares the message with 78
    examples in English, and the 3 closest ones of each kind decide. A picture goes to a model that sees. A diagram goes
-   to the one that talks: they all draw it well, and that one has it sooner.
+   to the one that talks: they all draw it well, and that one has it sooner. So does a request to paint, because it is
+   another model that paints.
 
 The settings say who does each kind of work, in `roles`. Then comes whether they can: a model needs 85% of the size of
 its file, counting the memory that is free and all of the graphics card, and a context where the conversation fits.
@@ -22,10 +23,11 @@ When the first one cannot, or fails to load, the next one answers, and the page 
 A model that the user chooses is never replaced, and nothing goes to a model that lives elsewhere unless it has one of
 the roles.
 
-**What it gives.** Of 150 messages in eleven languages, written for this, 144 went to the right model. The first message
-ever waits from 4 to 10 seconds for the examples to be read, once. After that it takes 60 to 180 ms, and up to 2 seconds
-when the small model has to load. The 85% was also measured: with a model of 26 GB and that much of it in memory, 16
-tokens a second still come out. With less, the disk is read for every word.
+**What it gives.** Of 276 messages in eleven languages, written for this, 262 went to the right model. The hardest to
+tell from programming are questions about programs, such as who made Linux, and requests for a picture. The first
+message ever waits from 4 to 10 seconds for the examples to be read, once. After that it takes 60 to 180 ms, and up to 2
+seconds when the small model has to load. The 85% was also measured: with a model of 26 GB and that much of it in
+memory, 16 tokens a second still come out. With less, the disk is read for every word.
 
 **What was turned down.**
 
