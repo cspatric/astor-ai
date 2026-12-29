@@ -21,13 +21,14 @@ const LONGEST_PART: usize = 12_000;
 /// For this long, how old something is says more than its date.
 const RECENT_DAYS: i32 = 60;
 
-/// What to do with what was read. The order matters: told to answer first, small
-/// models write half an answer, call again, and then write all of it. The end
-/// too: without it, they fill what is missing with what is usual, such as that
-/// everybody liked the film.
-const NEXT: &str = "First see if something is missing, such as reviews when the user wants an opinion. If it is, call \
-                    web_search or web_fetch right away, without writing an answer yet. If nothing is, answer only with \
-                    what is written above, with a link to where it is.";
+/// What to do with what was read. When to look further comes first: told to answer
+/// first, small models write half an answer, call again, and then write all of it.
+/// There are only two reasons for it, because a model that is asked if something is
+/// missing always finds something. And the end keeps them from filling what is
+/// missing with what is usual, such as that everybody liked the film.
+const NEXT: &str = "If the user asks what you think of something or if it is good, and there are no reviews of it \
+                    above, call web_search right away, without writing an answer yet. Do the same if the answer is not \
+                    there. Otherwise answer now, only with what is written above, with a link to where it is.";
 
 const PLENTY: &str = "You have looked up plenty for one answer: write it now with what you have, and say what you \
                       did not find.";
