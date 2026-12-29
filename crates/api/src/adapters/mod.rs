@@ -1,7 +1,7 @@
 //! How this application talks to the programs around it.
 
 mod endpoint;
-mod ndjson;
+mod lines;
 pub mod ollama;
 mod runner;
 pub mod speech;

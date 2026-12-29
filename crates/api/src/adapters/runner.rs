@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::{Endpoint, ndjson::Lines};
+use super::{Endpoint, lines::Lines};
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 

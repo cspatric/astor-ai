@@ -37,7 +37,7 @@ use self::{
 };
 use super::{
     Endpoint, Seat,
-    ndjson::{LineError, Lines},
+    lines::{LineError, Lines},
 };
 
 const NAME: &str = "Ollama";

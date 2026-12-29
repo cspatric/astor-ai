@@ -11,6 +11,11 @@ pub struct Config {
     /// Names that this answers to. Anything else is another site in disguise.
     pub allowed_hosts: Vec<String>,
     pub ollama_url: Address,
+    /// Claude, or whoever speaks the Messages API.
+    pub anthropic: Option<Remote>,
+    /// Whoever speaks the Chat Completions API: llama.cpp, vLLM, LM Studio, and
+    /// `OpenAI` itself.
+    pub openai: Option<Remote>,
     pub runner_url: Address,
     pub runner_token: Secret,
     /// Without it, Astor neither listens nor speaks.
@@ -18,6 +23,21 @@ pub struct Config {
     /// More languages in which Astor can learn about its user.
     pub lexicon_dir: Option<PathBuf>,
     pub log_format: LogFormat,
+}
+
+/// A provider that is there only for those who ask for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    /// Where it is, if not at its usual address.
+    pub url: Option<Address>,
+    pub key: Option<Secret>,
+}
+
+impl Remote {
+    /// Nothing leaves this computer when the provider is on it.
+    pub fn is_elsewhere(&self) -> bool {
+        !self.url.as_ref().is_some_and(Address::is_on_this_computer)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -44,6 +64,10 @@ impl FromStr for LogFormat {
 pub struct Secret(String);
 
 impl Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
     pub fn reveal(&self) -> &str {
         &self.0
     }
@@ -77,6 +101,12 @@ impl Config {
         let runner_url =
             parse("RUNNER_URL", get("RUNNER_URL").as_deref().unwrap_or("http://127.0.0.1:8790"), &mut wrong);
         let speech_url = get("SPEECH_URL").and_then(|value| parse("SPEECH_URL", &value, &mut wrong));
+        let mut remote = |name: &str| {
+            let (url, key) = (format!("{name}_BASE_URL"), get(&format!("{name}_API_KEY")).map(Secret));
+            let url = get(&url).and_then(|value| parse(&url, &value, &mut wrong));
+            (url.is_some() || key.is_some()).then_some(Remote { url, key })
+        };
+        let (anthropic, openai) = (remote("ANTHROPIC"), remote("OPENAI"));
         let log_format = parse("LOG_FORMAT", get("LOG_FORMAT").as_deref().unwrap_or("text"), &mut wrong);
         let hosts = get("ALLOWED_HOSTS").unwrap_or_else(|| "localhost,127.0.0.1,[::1]".to_owned());
 
@@ -93,6 +123,8 @@ impl Config {
                 listen,
                 allowed_hosts: hosts.split(',').map(str::to_owned).collect(),
                 ollama_url,
+                anthropic,
+                openai,
                 runner_url,
                 runner_token,
                 speech_url,
@@ -130,6 +162,21 @@ mod tests {
         assert_eq!((config.speech_url, config.log_format), (None, LogFormat::Text));
         assert_eq!(config.runner_url, Address::Http("http://127.0.0.1:8790".to_owned()));
         assert_eq!(config.allowed_hosts.len(), 3);
+        assert_eq!((config.anthropic, config.openai), (None, None));
+    }
+
+    #[test]
+    fn a_provider_is_there_only_when_it_is_asked_for() {
+        let with = |pairs: &[(&'static str, &'static str)]| {
+            read(&[&[("DATABASE_URL", "postgres://db"), ("RUNNER_TOKEN", "t")], pairs].concat()).unwrap()
+        };
+        let claude = with(&[("ANTHROPIC_API_KEY", "sk"), ("OPENAI_BASE_URL", "")]);
+        let expected = Remote { url: None, key: Some(Secret::new("sk")) };
+        assert!(expected.is_elsewhere());
+        assert_eq!((claude.anthropic, claude.openai), (Some(expected), None));
+        let elsewhere = |url| with(&[("OPENAI_BASE_URL", url)]).openai.unwrap().is_elsewhere();
+        assert!(!elsewhere("http://127.0.0.1:8080") && !elsewhere("unix:/run/llama.sock"));
+        assert!(elsewhere("https://api.openai.com") && elsewhere("http://gpu.example.com:8000"));
     }
 
     #[test]
@@ -145,7 +192,7 @@ mod tests {
         for mistake in [
             "RUNNER_TOKEN is not set",
             "LISTEN is \"8780\"",
-            "OLLAMA_URL is \"127.0.0.1:11434\": expected http://host:port or unix:/path",
+            "OLLAMA_URL is \"127.0.0.1:11434\": expected http://host:port, https://host, or unix:/path",
             "SPEECH_URL is \"unix:speech.sock\"",
             "LOG_FORMAT is \"xml\": expected text or json",
         ] {
