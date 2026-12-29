@@ -7,7 +7,7 @@ use support::{Setup, TestApp, eventually, model::Reply, of_kind, status};
 
 /// How an answer begins in the prompt, when the model may think and when it may not.
 const BEGUN: &str = "<|im_start|>assistant\n<think>\n";
-const SKIPPED: &str = "<|im_start|>assistant\n<think>\n\n</think>\n\n";
+const DONE: &str = "<|im_start|>assistant\n<think>\nOkay, I think I have finished thinking.\n</think>\n\n";
 const ENOUGH: &str = "Considering the limited time by the user, I have to give the solution based on the thinking directly now.\n</think>\n\n";
 
 async fn thinker() -> TestApp {
@@ -61,7 +61,7 @@ async fn what_it_thinks_is_shown_apart_from_what_it_says() {
     // And what Astor wants to know for itself is not worth a thought.
     eventually(async || (app.get(&chat).await["title"] == "A better title").then_some(())).await;
     let asides = app.model.asides();
-    assert!(!asides.is_empty() && asides.iter().all(|prompt| prompt.ends_with(SKIPPED)), "{asides:?}");
+    assert!(!asides.is_empty() && asides.iter().all(|prompt| prompt.ends_with(DONE)), "{asides:?}");
 }
 
 #[tokio::test]
@@ -145,22 +145,21 @@ async fn a_drawing_takes_no_time_away_from_a_thought_or_an_answer() {
 }
 
 #[tokio::test]
-async fn nobody_waits_in_silence_while_it_thinks() {
+async fn nobody_waits_long_in_silence_while_it_thinks() {
     let app = thinker().await;
-    let chat = app.conversation("ask").await;
+    let chat = app.start(json!({ "effort": "max" })).await;
     let say = async |words: &str| {
         let spoken = json!({ "content": [{ "type": "text", "text": words }], "spoken": true });
         let run = app.run(&format!("{chat}/messages"), spoken).await;
         app.follow(&run, 0).rest().await
     };
-    app.model.will_reply([Reply::text("Hello!"), Reply::text("<think>\nLet me see"), Reply::text("Fine.")]);
+    app.model.will_reply([thought("They greet me.", "Hello!"), Reply::text("Let me see").cut(), Reply::text("Fine.")]);
     say("hi").await;
     let events = say("how are you?").await;
     let [first, second, third] = &app.model.turns()[..] else { panic!("asked three times") };
-    assert!(first.ends_with(SKIPPED) && second.ends_with(SKIPPED));
-    assert!(second.starts_with(&format!("{first}Hello!<|im_end|>\n")), "it goes on from there");
-    // It did so all the same, and was told to answer.
-    assert!(third.starts_with(&format!("{second}<think>\n")) && third.ends_with(ENOUGH));
+    assert!(first.ends_with(BEGUN) && second.ends_with(BEGUN));
+    assert!(third.starts_with(&format!("{second}Let me see")) && third.ends_with(ENOUGH));
+    assert_eq!(app.model.limits()[..2], [256, 256], "whatever the effort");
     assert_eq!(last_message(&app, &chat).await["content"].as_array().unwrap().last().unwrap()["text"], "Fine.");
     assert_eq!(status(&events), "completed");
 }
@@ -238,11 +237,16 @@ async fn clients_get_what_it_thinks_only_when_they_ask_for_it() {
         }
     }
     // Told not to, or without the time for it, it does not think at all.
-    for (thinking, max_tokens) in [(json!({ "type": "disabled" }), 4000), (json!({ "type": "adaptive" }), 100)] {
+    let off = json!({ "type": "disabled" });
+    for (thinking, max_tokens) in [(&off, 4000), (&json!({ "type": "adaptive" }), 100)] {
         let limit = json!({ "max_tokens": max_tokens });
-        let (reply, prompt, limited) = ask(Reply::text("Hello!"), thinking, limit).await;
-        assert_eq!((&reply["content"], prompt.ends_with(SKIPPED), limited), (&json!([said]), true, max_tokens));
+        let (reply, prompt, limited) = ask(Reply::text("Hello!"), thinking.clone(), limit).await;
+        assert_eq!((&reply["content"], prompt.ends_with(DONE), limited), (&json!([said]), true, max_tokens));
     }
+    // Except when there is something to choose from. It would do so aloud.
+    let tools = json!({ "tools": [{ "name": "weather", "input_schema": { "type": "object" } }] });
+    let (reply, prompt, limited) = ask(thinks(), off, tools).await;
+    assert_eq!((&reply["content"], prompt.ends_with(BEGUN), limited), (&json!([said]), true, 256));
 
     let messages = json!([
         { "role": "user", "content": "what is the weather?" },

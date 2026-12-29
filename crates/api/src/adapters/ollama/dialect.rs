@@ -96,7 +96,8 @@ impl Dialect {
     pub fn opening(self, thinks: bool) -> &'static str {
         match self {
             Self::General(Reasoning::Always) if thinks => thought::BEGUN,
-            Self::General(Reasoning::Always | Reasoning::Either) => thought::SKIPPED,
+            Self::General(Reasoning::Always) => thought::DONE,
+            Self::General(Reasoning::Either) => thought::SKIPPED,
             Self::General(Reasoning::Never) | Self::Coder | Self::CoderNext => "",
         }
     }
@@ -123,7 +124,7 @@ mod tests {
     #[test]
     fn only_a_model_that_has_to_think_is_let_to() {
         let opening = |reasoning, thinks| Dialect::General(reasoning).opening(thinks);
-        assert_eq!([true, false].map(|thinks| opening(Reasoning::Always, thinks)), [thought::BEGUN, thought::SKIPPED]);
+        assert_eq!([true, false].map(|thinks| opening(Reasoning::Always, thinks)), [thought::BEGUN, thought::DONE]);
         assert_eq!([true, false].map(|thinks| opening(Reasoning::Either, thinks)), [thought::SKIPPED; 2]);
         assert_eq!([opening(Reasoning::Never, true), Dialect::Coder.opening(true)], [""; 2]);
     }

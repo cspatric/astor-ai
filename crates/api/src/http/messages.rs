@@ -80,8 +80,11 @@ enum Thinking {
 
 impl Thinking {
     /// For how long, unless that was left to the effort.
-    fn tokens(asked: Option<&Self>, effort: Effort) -> u32 {
+    fn tokens(asked: Option<&Self>, effort: Effort, has_tools: bool) -> u32 {
         match asked {
+            // With functions to choose from, a model that knows no other way would
+            // do it aloud. This is as little as it can do with.
+            Some(Self::Disabled) if has_tools => Effort::Low.thinking_tokens(),
             Some(Self::Disabled) => 0,
             Some(Self::Enabled { budget_tokens: Some(tokens), .. }) => *tokens,
             // A model that thinks also does it when nobody says anything.
@@ -252,7 +255,9 @@ pub async fn create(
     let request = body.prompt.read(&model)?;
     let budget = Budget::new(&model, 100, effort.unwrap_or_default());
     // What it thinks counts as part of the answer, and must not be all of it.
-    let wanted = Thinking::tokens(body.thinking.as_ref(), effort.unwrap_or_default()).min(body.max_tokens / 2);
+    let has_tools = !request.tools.is_empty();
+    let wanted = Thinking::tokens(body.thinking.as_ref(), effort.unwrap_or_default(), has_tools);
+    let wanted = wanted.min(body.max_tokens / 2);
     let request = Request {
         max_tokens: body.max_tokens,
         thinking_tokens: budget.thinking_tokens(wanted, length(&request)),

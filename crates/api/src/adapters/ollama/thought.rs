@@ -16,6 +16,9 @@ pub const CLOSE: &str = "</think>";
 pub const BEGUN: &str = "<think>\n";
 /// How it begins when it may not, which is having thought of nothing.
 pub const SKIPPED: &str = "<think>\n\n</think>\n\n";
+/// The same for a model that knows no other way. It does not take an empty thought
+/// for one, and would go on to have it aloud.
+pub const DONE: &str = "<think>\nOkay, I think I have finished thinking.\n</think>\n\n";
 /// Ends a thought that has gone on for too long. These are the words that Qwen gives
 /// for it in its documentation, with the tag that the model did not get to.
 pub const ENOUGH: &str = "\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n</think>\n\n";
@@ -25,11 +28,12 @@ pub fn closed(thinking: &str) -> String {
     format!("{OPEN}\n{thinking}\n{CLOSE}\n\n")
 }
 
-/// An answer without what the model thought before it. Having thought of nothing
-/// takes no room, and leaving it in is what the server has already read.
+/// An answer without what the model thought before it. Not having thought takes no
+/// room, and leaving it in is what the server has already read.
 pub fn without(raw: &str) -> &str {
+    let has_thought = raw.starts_with(OPEN) && ![SKIPPED, DONE].iter().any(|nothing| raw.starts_with(nothing));
     match raw.split_once(CLOSE) {
-        Some((_, said)) if raw.starts_with(OPEN) && !raw.starts_with(SKIPPED) => said.trim_start_matches('\n'),
+        Some((_, said)) if has_thought => said.trim_start_matches('\n'),
         _ => raw,
     }
 }
@@ -62,7 +66,7 @@ impl Splitter {
     pub fn after(opening: &str) -> Self {
         let state = match opening {
             BEGUN => State::Thinking { has_begun: false },
-            SKIPPED => State::Start,
+            SKIPPED | DONE => State::Start,
             _ => State::Speaking,
         };
         Self { state, held: String::new(), restorer: Restorer::default() }
@@ -170,6 +174,7 @@ mod tests {
         assert_eq!(split(SKIPPED, " <b>Yes.</b>"), both("", " <b>Yes.</b>"));
         assert_eq!(split(SKIPPED, "\n<think>\nhm\n</think>\nYes."), both("hm", "\nYes."));
         assert_eq!(split(SKIPPED, "<th"), both("", "<th"));
+        assert_eq!(split(DONE, "<think>\nhm\n</think>\nYes."), both("hm", "\nYes."));
         // The other models do not, and may write about it.
         assert_eq!(split("", "<think> is a tag"), both("", "<think> is a tag"));
     }
@@ -178,6 +183,9 @@ mod tests {
     fn what_it_thought_is_left_out_of_what_it_said() {
         let raw = |thinking: &str| format!("{}Yes.", closed(thinking));
         assert_eq!((without(&raw("hm")), without("Yes.\n</think>")), ("Yes.", "Yes.\n</think>"));
-        assert_eq!(without(&format!("{SKIPPED}Yes.")), raw(""), "it is what the model was given");
+        for given in [SKIPPED, DONE] {
+            let raw = format!("{given}Yes.");
+            assert_eq!(without(&raw), raw, "it is what the model was given");
+        }
     }
 }

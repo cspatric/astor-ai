@@ -7,7 +7,7 @@ use super::Work;
 use crate::{
     domain::{
         budget::{Budget, size},
-        conversation::{Compaction, Conversation},
+        conversation::{Compaction, Conversation, Effort},
         guardrails::Question,
         message::Message,
         model::Model,
@@ -60,9 +60,10 @@ impl ContextManager {
         let mut messages = prompt(&scene.thread, compaction, &scene.model.id);
         messages.extend(scene.aside.map(prompt::Message::user));
         let length = size(&system, &tools, &messages);
-        // Somebody who speaks would wait for all of it in silence.
-        let wanted = if was_spoken(&scene.thread) { 0 } else { scene.conversation.effort.thinking_tokens() };
-        let thinking_tokens = budget.thinking_tokens(wanted, length);
+        // Somebody who speaks waits for all of it in silence. None at all would be
+        // worse: with functions to choose from, a model like that thinks aloud.
+        let effort = if was_spoken(&scene.thread) { Effort::Low } else { scene.conversation.effort };
+        let thinking_tokens = budget.thinking_tokens(effort.thinking_tokens(), length);
         Request {
             model: scene.model.id.clone(),
             context_window: scene.model.context_window,
