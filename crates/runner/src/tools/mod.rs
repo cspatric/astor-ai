@@ -144,7 +144,14 @@ mod tests {
     }
 
     fn request(name: &str, input: Value, approved: Option<FileChange>) -> ToolRequest {
-        ToolRequest { workspace: String::new(), name: name.into(), input, max_output_bytes: 20_000, approved }
+        ToolRequest {
+            workspace: String::new(),
+            name: name.into(),
+            input,
+            max_output_bytes: 20_000,
+            approved,
+            hide_secrets: false,
+        }
     }
 
     /// Texts made of the same few parts, in another order for each seed, are
@@ -306,6 +313,31 @@ mod tests {
         assert_eq!((f.file(".git/config"), f.file(".bare/config")), ("old\n".into(), "old\n".into()));
         assert!(!f.ws.dir().join(".git/hooks/pre-commit").exists() && !f.ws.dir().join("src/.git").exists());
         assert_eq!(f.call(tool::READ_FILE, json!({"path": ".git/config"})).content, "old");
+    }
+
+    #[test]
+    fn files_that_keep_secrets_are_not_shown_while_they_are_hidden() {
+        let f = Fixture::new();
+        f.write(".env", "TOKEN=tulip\n");
+        f.write("src/notes.md", "TOKEN is in .env\n");
+        f.link("settings.txt", ".env");
+        let hiding = f.ws.clone().hiding_secrets(true);
+        let hidden = |name: &str, input: Value| call(&hiding, &request(name, input, None), Mode::Preview);
+
+        for path in [".env", "settings.txt"] {
+            let outcome = hidden(tool::READ_FILE, json!({ "path": path }));
+            assert!(outcome.is_error && !outcome.content.contains("tulip"), "{path}: {}", outcome.content);
+            let edit = json!({"path": path, "old_string": "TOKEN=rose", "new_string": "TOKEN=lily"});
+            let outcome = hidden(tool::EDIT_FILE, edit);
+            assert!(outcome.is_error && !outcome.content.contains("tulip"), "{path}: {}", outcome.content);
+        }
+        let found = hidden(tool::SEARCH_FILES, json!({"pattern": "TOKEN"})).content;
+        assert!(found.contains("notes.md") && !found.contains("tulip") && found.contains("left out"), "{found}");
+        let found = hidden(tool::SEARCH_FILES, json!({"pattern": "tulip"})).content;
+        assert!(found.starts_with("No matches for tulip.\n") && found.contains("left out"), "{found}");
+        let found = hidden(tool::SEARCH_FILES, json!({"pattern": "TOKEN", "path": ".env"})).content;
+        assert!(!found.contains("tulip"), "{found}");
+        assert!(f.call(tool::READ_FILE, json!({"path": ".env"})).content.contains("tulip"));
     }
 
     #[test]

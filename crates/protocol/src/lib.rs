@@ -36,6 +36,9 @@ pub struct ToolRequest {
     /// then and the change would be another one, nothing is written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved: Option<FileChange>,
+    /// Show nothing of what is in the files that keep secrets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_secrets: bool,
 }
 
 fn default_output_chars() -> usize {

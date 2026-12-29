@@ -100,7 +100,7 @@ async fn preview(State(runner): Shared, Json(request): Json<ToolRequest>) -> Res
 
 async fn run_tool(runner: Arc<Runner>, request: ToolRequest, mode: Mode) -> Result<Json<ToolOutcome>, Failure> {
     blocking(move || {
-        let ws = open(&runner, &request.workspace)?;
+        let ws = open(&runner, &request.workspace)?.hiding_secrets(request.hide_secrets);
         Ok(Json(tools::call(&ws, &request, mode)))
     })
     .await?

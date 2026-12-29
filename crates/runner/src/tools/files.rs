@@ -52,6 +52,12 @@ pub struct DeleteInput {
 pub fn read(ws: &Workspace, input: &ReadInput, max_bytes: usize) -> Result<String, ToolError> {
     let path = ws.resolve(&input.path)?;
     check_file(ws, &path, &input.path)?;
+    if ws.hides(&path) {
+        return Err(ToolError::new(format!(
+            "{} keeps passwords or keys, so it is not shown. Work without what is in it, or ask the user.",
+            input.path
+        )));
+    }
     let file = TextFile::decode(&read_bytes(&path)?)?;
     if file.text.is_empty() {
         return Ok("[The file is empty.]".into());
@@ -148,7 +154,11 @@ pub fn plan_edit(ws: &Workspace, input: &EditInput) -> Result<Plan, ToolError> {
     if let Some(line) = edit::abbreviation(&original.text, &input.new_string) {
         return Err(abbreviated(&line));
     }
-    let applied = edit::replace(&original.text, &input.old_string, &input.new_string, input.replace_all)?;
+    // The explanation of a failure quotes the file.
+    let explain =
+        |error| if ws.hides(&path) { ToolError::new("old_string is not in the file exactly once.") } else { error };
+    let applied =
+        edit::replace(&original.text, &input.old_string, &input.new_string, input.replace_all).map_err(explain)?;
     let after = original.encode(&applied.text);
     let times = if applied.replacements == 1 {
         format!("line {}", applied.first_line)

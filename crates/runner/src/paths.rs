@@ -2,6 +2,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use astor_protocol::secrets::is_secret;
+
 use crate::error::ToolError;
 
 /// The only directory tree this process may touch.
@@ -12,6 +14,7 @@ pub struct Root(PathBuf);
 #[derive(Debug, Clone)]
 pub struct Workspace {
     dir: PathBuf,
+    hides_secrets: bool,
 }
 
 impl Root {
@@ -32,13 +35,24 @@ impl Root {
         if !dir.is_dir() {
             return Err(ToolError::new(format!("{path} is not a folder.")));
         }
-        Ok(Workspace { dir })
+        Ok(Workspace { dir, hides_secrets: false })
     }
 }
 
 impl Workspace {
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    #[must_use]
+    pub fn hiding_secrets(self, hides_secrets: bool) -> Self {
+        Self { hides_secrets, ..self }
+    }
+
+    /// Whether nothing of what is in a file may be told. It goes by where the
+    /// file is, whatever the links that lead to it are called.
+    pub fn hides(&self, resolved: &Path) -> bool {
+        self.hides_secrets && is_secret(&resolved.to_string_lossy())
     }
 
     /// Resolves a model-supplied path. Symlinks are followed before the check,

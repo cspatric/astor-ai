@@ -102,6 +102,7 @@ impl ToolExecutor {
             input: call.input.clone(),
             max_output_bytes: budget.tool_output_bytes(),
             approved: None,
+            hide_secrets: false,
         };
         match self.permissions.review(work, &conversation, call, access, &mut request).await? {
             Verdict::Granted => {}

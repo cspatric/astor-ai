@@ -110,7 +110,12 @@ pub fn search(ws: &Workspace, input: &SearchInput, max_bytes: usize) -> Result<S
     let glob = input.glob.as_deref().filter(|g| !g.trim().is_empty()).map(Matcher::new).transpose()?;
     let mut out = String::new();
     let mut matches = 0;
+    let mut hidden = false;
     let complete = walk(ws, &base, |path| {
+        if ws.hides(path) {
+            hidden = true;
+            return true;
+        }
         if glob.as_ref().is_some_and(|g| !g.matches(path.strip_prefix(&base).unwrap_or(path))) {
             return true;
         }
@@ -132,13 +137,14 @@ pub fn search(ws: &Workspace, input: &SearchInput, max_bytes: usize) -> Result<S
         true
     });
     if matches == 0 {
-        return Ok(format!("No matches for {}.", input.pattern));
+        out = format!("No matches for {}.\n", input.pattern);
+    } else if !complete {
+        out.push_str("[More matches exist. Narrow the search with path or glob.]\n");
     }
-    if complete {
-        out.pop();
-    } else {
-        out.push_str("[More matches exist. Narrow the search with path or glob.]");
+    if hidden {
+        out.push_str("[Files that keep passwords or keys were left out.]\n");
     }
+    out.pop();
     Ok(out)
 }
 
