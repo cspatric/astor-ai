@@ -41,7 +41,6 @@ x-hardened: &hardened
 x-astor: &astor
   <<: *hardened
   image: astor
-  build: { context: ., dockerfile: docker/astor.Dockerfile, target: astor }
   user: "${HOST_UID:?run just setup}:${HOST_GID:?}"
   environment:
     DATABASE_URL: postgres://astor:${DB_PASSWORD:?}@db:5432/astor
@@ -67,6 +66,7 @@ services:
   # Answers requests, and leaves the work in the queue.
   api:
     <<: *astor
+    build: { context: ., dockerfile: docker/astor.Dockerfile, target: astor }
     command: [api]
     ports: ["127.0.0.1:${PORT:-8780}:8080"]
     networks: [edge, data]
@@ -74,6 +74,9 @@ services:
   # Does the work. As many as needed: docker compose up --scale worker=3
   worker:
     <<: *astor
+    # It runs what is built for the api. Built twice at the same time, one of the
+    # two would find the name of the image taken, and everything would stop.
+    pull_policy: never
     command: [worker]
     networks: [data]
 
