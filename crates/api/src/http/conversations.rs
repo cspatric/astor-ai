@@ -185,3 +185,36 @@ pub async fn export(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<impl 
     ];
     Ok((headers, transcript::markdown(&conversation.title, &user, &thread)))
 }
+
+#[derive(Deserialize)]
+pub struct Wanted {
+    path: String,
+}
+
+/// A file of the folder of a conversation, as text.
+#[derive(Serialize)]
+pub struct FileText {
+    path: String,
+    text: String,
+    /// Only its beginning is here.
+    truncated: bool,
+    /// It has no text to show.
+    binary: bool,
+}
+
+const LONGEST_FILE: usize = 512 * 1024;
+
+pub async fn file(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Query(Wanted { path }): Query<Wanted>,
+) -> ApiResult<Answer<FileText>> {
+    let conversation = app.conversations.get(id).await?;
+    let mut bytes = app.workspace.file(&conversation.workspace, &path).await?;
+    let truncated = bytes.len() > LONGEST_FILE;
+    bytes.truncate(LONGEST_FILE);
+    let binary = bytes.contains(&0);
+    // Where it was cut, there may be half a letter.
+    let text = if binary { String::new() } else { String::from_utf8_lossy(&bytes).into_owned() };
+    Ok(Answer(FileText { path, text, truncated, binary }))
+}

@@ -173,6 +173,25 @@ async fn a_page_beside_its_conversation_has_company() {
 }
 
 #[tokio::test]
+async fn a_file_can_be_read_beside_its_conversation() {
+    let app = TestApp::new().await;
+    std::fs::write(app.path("notes.md"), "# Coração").unwrap();
+    std::fs::write(app.path("photo.png"), b"\x89PNG\0\0").unwrap();
+    std::fs::write(app.path("long.txt"), "é".repeat(300_000)).unwrap();
+    let chat = app.conversation("ask").await;
+    let read = async |path: &str| app.get(&format!("{chat}/file?path={path}")).await;
+    let notes = json!({ "path": "notes.md", "text": "# Coração", "truncated": false, "binary": false });
+    assert_eq!(read("notes.md").await, notes);
+    assert_eq!(read("photo.png").await["binary"], true);
+    let long = read("long.txt").await;
+    assert_eq!((long["truncated"].as_bool(), long["text"].as_str().unwrap().len()), (Some(true), 512 * 1024));
+    for (path, refusal) in [("gone.txt", 404), ("../outside.txt", 400)] {
+        let (code, _) = app.send("GET", &format!("{chat}/file?path={path}"), json!(null)).await;
+        assert_eq!(code, refusal, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn speaks_the_messages_api() {
     let app = TestApp::with(Setup { worker: false, ..Setup::default() }).await;
     let tool = json!({ "name": "weather", "description": "d", "input_schema": {

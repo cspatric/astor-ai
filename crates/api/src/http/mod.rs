@@ -104,6 +104,7 @@ pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
         .route("/v1/conversations/{id}/compact", post(conversations::compact))
         .route("/v1/conversations/{id}/warm-up", post(conversations::warm_up).delete(conversations::cool_down))
         .route("/v1/conversations/{id}/changes", get(changes::list))
+        .route("/v1/conversations/{id}/file", get(conversations::file))
         .route("/v1/conversations/{id}/export", get(conversations::export))
         .route("/v1/runs/{id}/events", get(runs::events))
         .route("/v1/runs/{id}/cancel", post(runs::cancel))
