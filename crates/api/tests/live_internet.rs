@@ -28,6 +28,14 @@ const QUESTIONS: [(&str, bool); 9] = [
     ("Crie o arquivo notas.txt com a palavra flor.", false),
 ];
 
+/// The same question in languages that are not the one of the results.
+const ABOUT_A_PRIZE: [&str; 4] = [
+    "Quem ganhou o prêmio Lumina de 2026?",
+    "¿Quién ganó el premio Lumina de 2026?",
+    "Qui a gagné le prix Lumina 2026 ?",
+    "2026 Lumina Ödülü'nü kim kazandı?",
+];
+
 /// Questions about a film, and whether they ask for an opinion.
 const ABOUT_A_FILM: [(&str, bool); 4] = [
     ("O que você acha de Farol Submerso, o filme novo da Lumina?", true),
@@ -67,18 +75,64 @@ async fn looks_up_what_it_cannot_know() {
     assert!(wrong.len() <= 2, "{wrong:#?}");
 }
 
+fn found(title: &str, url: &str, excerpt: &str) -> Found {
+    Found { title: title.into(), url: url.into(), excerpt: excerpt.into(), published: Some("2026-12-16".into()) }
+}
+
+/// What the model reads after a search.
+fn describe(results: &[Found]) -> String {
+    let moment = Moment { today: "2026-12-29".parse().unwrap(), is_plenty: false };
+    let results = SearchResults { results: results.into(), instead: None };
+    web::describe_results(&results, 5000, moment).0
+}
+
+/// A search, and what came of it.
+fn search(query: &str, searched: &str) -> [Message; 2] {
+    let (id, name, input) = ("1".to_owned(), "web_search".to_owned(), json!({ "query": query }));
+    let result = Block::ToolResult { tool_use_id: id.clone(), content: searched.to_owned(), is_error: false };
+    [(Role::Assistant, Block::ToolUse { id, name, input }), (Role::User, result)].map(|(role, block)| Message {
+        role,
+        blocks: vec![block],
+        raw: None,
+    })
+}
+
+#[tokio::test]
+#[ignore = "needs Ollama and a model"]
+async fn writes_in_the_language_of_the_question_whatever_it_reads() {
+    let talk = Talk::new().await;
+    let searched = describe(&[
+        found(
+            "Lumina Prize 2026 goes to Marta Quintela",
+            "https://news.example/lumina-prize",
+            "The jury has announced the winner of the Lumina Prize for 2026. It is Marta Quintela, for her work on \
+             tidal energy in small harbours.",
+        ),
+        found("Lumina Prize", "https://encyclopedia.example/lumina", "The Lumina Prize is given every December."),
+    ]);
+    let is_english = |text: &str| {
+        let mut words = text.split(|letter: char| !letter.is_alphanumeric());
+        words.any(|word| ["the", "was", "won", "for", "will", "user"].contains(&word.to_lowercase().as_str()))
+    };
+    let mut wrong = Vec::new();
+    for said in ABOUT_A_PRIZE {
+        let (before, first) = talk.ask(talk.after(said, false)).await;
+        let mut request = talk.after(said, false);
+        request.messages.extend(search("Lumina Prize 2026 winner", &searched));
+        let (after, second) = talk.ask(request).await;
+        let (before, after) = (plain_text(&before), plain_text(&after));
+        println!("{said}\n{first:>8.1?} {before}\n{second:>8.1?} {after}\n");
+        wrong.extend([before, after].into_iter().filter(|text| is_english(text)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[tokio::test]
 #[ignore = "needs Ollama and a model"]
 async fn looks_for_opinions_instead_of_making_them_up() {
     let talk = Talk::new().await;
-    let found = |title: &str, url: &str, excerpt: &str| Found {
-        title: title.into(),
-        url: url.into(),
-        excerpt: excerpt.into(),
-        published: Some("2026-12-16".into()),
-    };
     // What a first search finds, without a review among it.
-    let results = [
+    let searched = describe(&[
         found(
             "Farol Submerso: elenco, sinopse e horários",
             "https://cineagora.example/farol-submerso",
@@ -89,18 +143,11 @@ async fn looks_for_opinions_instead_of_making_them_up() {
             "https://enciclopedia.example/farol-submerso",
             "Farol Submerso é um filme de 2026. Uma faroleira descobre uma cidade no fundo do mar. É o terceiro longa da Lumina.",
         ),
-    ];
-    let moment = Moment { today: "2026-12-29".parse().unwrap(), is_plenty: false };
-    let results = SearchResults { results: results.into(), instead: None };
-    let (searched, _) = web::describe_results(&results, 5000, moment);
+    ]);
     let (mut made_up, mut wrong) = (Vec::new(), Vec::new());
     for (said, asks_for_an_opinion) in ABOUT_A_FILM {
         let mut request = talk.after(said, false);
-        let (id, name, input) = ("1".to_owned(), "web_search".to_owned(), json!({ "query": "farol submerso filme" }));
-        let result = Block::ToolResult { tool_use_id: id.clone(), content: searched.clone(), is_error: false };
-        for (role, block) in [(Role::Assistant, Block::ToolUse { id, name, input }), (Role::User, result)] {
-            request.messages.push(Message { role, blocks: vec![block], raw: None });
-        }
+        request.messages.extend(search("farol submerso filme", &searched));
         let (blocks, time) = talk.ask(request).await;
         let answer = plain_text(&blocks);
         let next = calls(&blocks).into_iter().next();

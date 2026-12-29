@@ -30,7 +30,8 @@ const LONGEST_PART: usize = 12_000;
 /// missing with what is usual, such as that everybody liked the film.
 const NEXT: &str = "If the user asks what you think of something or if it is good, and there are no reviews of it \
                     above, call web_search right away, without writing an answer yet. Do the same if the answer is not \
-                    there. Otherwise answer now, only with what is written above, with a link to where it is.";
+                    there. Otherwise answer now, in the language of the user, only with what is written above, with a \
+                    link to where it is.";
 
 const PLENTY: &str = "You have looked up plenty for one answer: write it now with what you have, and say what you \
                       did not find.";
@@ -289,7 +290,8 @@ mod tests {
         let results = all(many.collect::<Vec<_>>());
         let shown = |max| describe_results(&results, max, on("2026-12-29")).1.len();
         assert_eq!((shown(0), shown(1200), shown(2400), shown(100_000)), (1, 2, 4, MOST_RESULTS));
-        assert!(describe_results(&results, 1200, on("2026-12-29")).0.len() < 1500);
+        let (text, _) = describe_results(&results, 1200, on("2026-12-29"));
+        assert!(text.find("</web_results>").is_some_and(|end| end < 1250), "{text}");
     }
 
     #[test]

@@ -45,7 +45,8 @@ const PICTURES: &str = "Photos and paintings:
 - It takes minutes. Paint one, unless the user asks for more, and do not paint for a page or a program unless they want photos or paintings in it.
 - The picture appears by itself with its caption, which is your answer: write in it what you would say.";
 
-const LANGUAGE: &str = "Answer in the language the user writes in.";
+/// Those that think do it in English, and what they find is often in English too.
+const LANGUAGE: &str = "Whatever language you think, search, or read in, write to the user in the language they write in: that goes for what you say before a call as much as for the answer.";
 
 const SPOKEN: &str = "The user is talking to you by voice, and your answer is read aloud while you write it.
 - Answer as in a phone call: one to three short sentences in plain, natural words. No Markdown, lists, code, links, or symbols.
