@@ -145,11 +145,30 @@ async fn nobody_there() {
     assert_eq!(refused["error"]["params"]["provider"], "OpenAI");
 }
 
+/// A piece of an answer of the Chat Completions API.
+fn delta(delta: &Value, finish: Option<&str>) -> Value {
+    json!({ "id": "c", "object": "chat.completion.chunk", "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
+}
+
+#[tokio::test]
+async fn a_server_that_numbers_the_calls_of_each_answer_gets_all_of_them_done() {
+    let (server, url) = Cloud::openai().await;
+    let app = TestApp::with(Setup { openai: Some(&url), ..Setup::default() }).await;
+    for word in ["seed", "flower"] {
+        let arguments = json!({ "path": "info.md", "content": word }).to_string();
+        let call = json!({ "index": 0, "id": "0", "function": { "name": "write_file", "arguments": arguments } });
+        server.will_stream(&[delta(&json!({ "tool_calls": [call] }), None), delta(&json!({}), Some("tool_calls"))]);
+    }
+    server.will_stream(&[delta(&json!({ "content": "Done." }), None), delta(&json!({}), Some("stop"))]);
+    let chat = app.start(json!({ "mode": "auto", "model": "openai//models/coder.gguf" })).await;
+    let events = app.exchange(&chat, "write seed in info.md, and then flower").await;
+    assert_eq!((status(&events), app.file("info.md").as_str()), ("completed", "flower\n"));
+}
+
 #[tokio::test]
 async fn a_server_of_chat_completions_edits_a_file() {
     let (server, url) = Cloud::openai().await;
     let app = TestApp::with(Setup { openai: Some(&url), ..Setup::default() }).await;
-    let delta = |delta: &Value, finish: Option<&str>| json!({ "id": "c", "object": "chat.completion.chunk", "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] });
     let call = |id: Option<&str>, name: Option<&str>, arguments: &str| json!({ "tool_calls": [{ "index": 0, "id": id, "function": { "name": name, "arguments": arguments } }] });
     let usage = json!({ "choices": [], "usage": { "prompt_tokens": 40, "completion_tokens": 7 } });
     server.will_stream(&[

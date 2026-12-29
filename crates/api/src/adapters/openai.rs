@@ -35,6 +35,10 @@ const USUAL_CONTEXT: u32 = 32_768;
 const THEIR_CONTEXT: u32 = 128_000;
 /// The text of an answer, among its calls, which are counted from zero.
 const TEXT: i64 = -1;
+/// Between the id that a server gives to a call and what is added to it.
+const MARK: &str = "__";
+/// Letters and digits that are added.
+const ADDED: usize = 8;
 
 pub struct OpenAi {
     endpoint: Endpoint,
@@ -238,10 +242,10 @@ fn translate(message: &Message) -> Vec<Value> {
             Block::Text { text } => texts.push(text.as_str()),
             Block::ToolUse { id, name, input } => {
                 let function = json!({ "name": name, "arguments": input.to_string() });
-                calls.push(json!({ "id": id, "type": "function", "function": function }));
+                calls.push(json!({ "id": as_given(id), "type": "function", "function": function }));
             }
             Block::ToolResult { tool_use_id, content, .. } => {
-                out.push(json!({ "role": "tool", "tool_call_id": tool_use_id, "content": content }));
+                out.push(json!({ "role": "tool", "tool_call_id": as_given(tool_use_id), "content": content }));
             }
         }
     }
@@ -256,6 +260,23 @@ fn translate(message: &Message) -> Vec<Value> {
         Role::User => out.push(json!({ "role": "user", "content": text })),
     }
     out
+}
+
+/// Makes an id that no other call has. Some servers count the calls of each answer
+/// from zero, or of each prompt, and here a call that has the id of another is taken
+/// for the same one.
+fn unlike_others(given: Option<String>) -> String {
+    let own = Uuid::new_v4().simple().to_string();
+    match given.filter(|id| !id.is_empty()) {
+        Some(id) => format!("{id}{MARK}{}", &own[..ADDED]),
+        None => format!("call_{own}"),
+    }
+}
+
+/// The id that the server knows, which may have to be in a form of its own.
+fn as_given(id: &str) -> &str {
+    let is_ours = |end: &str| end.len() == ADDED && end.bytes().all(|sign| sign.is_ascii_hexdigit());
+    id.rsplit_once(MARK).filter(|(_, end)| is_ours(end)).map_or(id, |(given, _)| given)
 }
 
 #[derive(Default)]
@@ -293,7 +314,7 @@ impl Answer {
                 let function = call.function.unwrap_or_default();
                 if !self.draft.has(call.index) {
                     self.draft.stop_all(on_written);
-                    let id = call.id.filter(|id| !id.is_empty()).unwrap_or_else(|| format!("call_{}", Uuid::now_v7()));
+                    let id = unlike_others(call.id);
                     let name = function.name.unwrap_or_default();
                     self.draft.start(call.index, Block::ToolUse { id, name, input: json!({}) }, on_written);
                     self.calls += 1;
@@ -438,6 +459,18 @@ mod tests {
     }
 
     #[test]
+    fn calls_have_ids_of_their_own_and_go_back_with_those_of_the_server() {
+        for given in ["0", "functions.read_file:0", "call_abc__1", "a__0123456"] {
+            let (one, other) = (unlike_others(Some(given.into())), unlike_others(Some(given.into())));
+            assert_ne!(one, other);
+            assert_eq!((as_given(&one), as_given(&other), as_given(given)), (given, given, given));
+        }
+        let (none, empty) = (unlike_others(None), unlike_others(Some(String::new())));
+        assert_ne!(none, empty);
+        assert_eq!((as_given(&none), as_given(&empty)), (none.as_str(), empty.as_str()));
+    }
+
+    #[test]
     fn each_server_is_asked_in_its_own_words() {
         let tool =
             Tool { name: "read".into(), description: "Reads.".into(), input_schema: json!({ "type": "object" }) };
@@ -516,7 +549,7 @@ mod tests {
         else {
             panic!("{:?}", done.blocks)
         };
-        assert_eq!((text.as_str(), id.as_str(), input), ("Let me see.", "t1", &json!({ "path": "a" })));
+        assert_eq!((text.as_str(), as_given(id), input), ("Let me see.", "t1", &json!({ "path": "a" })));
         assert!(name == "list_files" && other.starts_with("call_"), "{other}");
         let stops = shown.iter().filter(|written| matches!(written, Written::Stop { .. })).count();
         assert_eq!(stops, 3, "{shown:?}");
@@ -526,7 +559,8 @@ mod tests {
     fn a_cut_call_and_a_refusal() {
         let function = json!({ "name": "write_file", "arguments": "{\"path\":\"a" });
         let cut = json!({ "tool_calls": [{ "index": 0, "id": "t1", "function": function }] });
-        assert_eq!(read(&[delta(&cut, None), delta(&json!({}), Some("length"))]).1.defects["t1"], Defect::CutOff);
+        let (_, done) = read(&[delta(&cut, None), delta(&json!({}), Some("length"))]);
+        assert_eq!(done.defects.into_values().collect::<Vec<_>>(), [Defect::CutOff]);
         let (_, done) =
             read(&[delta(&json!({ "refusal": "I can" }), None), delta(&json!({ "refusal": "not." }), Some("stop"))]);
         let refusal = Refusal { explanation: Some("I cannot.".into()), ..Refusal::default() };
