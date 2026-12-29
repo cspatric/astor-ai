@@ -164,7 +164,7 @@ impl Question {
         Self { terms, meaning }
     }
 
-    /// Compares it with a passage: its words, as [`words`] writes them, and its
+    /// Compares it with a passage: its words, as [`words()`] writes them, and its
     /// vector, if the same model has read it.
     pub fn compare(&self, words: &str, vector: Option<&[f32]>) -> Likeness {
         let has = self.terms.iter().map(|term| words.contains(term));
