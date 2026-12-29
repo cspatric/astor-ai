@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::ears::RATE;
+use crate::ears::{RATE, join};
 
 /// What the voice detector reads at a time.
 pub const FRAME: usize = 512;
@@ -176,7 +176,7 @@ impl Listener {
     }
 
     fn said(&self) -> String {
-        format!("{} {}", self.before, self.read.text).trim().to_owned()
+        join(&self.before, &self.read.text)
     }
 }
 
@@ -269,12 +269,16 @@ mod tests {
 
     #[test]
     fn a_finished_sentence_is_answered_soon() {
-        let mut talk = Talk::new("Create a file.", true);
-        talk.play(false, 1000).play(true, 2000).play(false, 3000);
-        assert_eq!(talk.log[0].1, Heard::SpeechStart);
-        assert!(matches!(talk.log[1].1, Heard::Partial { .. }), "a caption while speaking");
-        let [(at, "Create a file.")] = talk.finals()[..] else { panic!("{:?}", talk.log) };
-        assert!((3600..3750).contains(&at), "closed at {at} ms");
+        // Without spaces, a whole sentence looks like a single word.
+        for text in ["Create a file.", "ファイルを作って"] {
+            let mut talk = Talk::new(text, true);
+            talk.play(false, 1000).play(true, 2000).play(false, 3000);
+            assert_eq!(talk.log[0].1, Heard::SpeechStart);
+            assert!(matches!(talk.log[1].1, Heard::Partial { .. }), "a caption while speaking");
+            let [(at, said)] = talk.finals()[..] else { panic!("{:?}", talk.log) };
+            assert_eq!(said, text);
+            assert!((3600..3750).contains(&at), "{text} closed at {at} ms");
+        }
     }
 
     #[test]
@@ -355,5 +359,9 @@ mod tests {
         talk.play(true, 70_000).play(false, 2000);
         assert!(talk.reads.iter().all(|read| *read <= 32_000), "{:?}", talk.reads);
         assert_eq!(talk.finals()[0].1, "part part part");
+
+        let mut talk = Talk::new("部分", true);
+        talk.play(true, 70_000).play(false, 2000);
+        assert_eq!(talk.finals()[0].1, "部分部分部分", "Japanese has no spaces");
     }
 }

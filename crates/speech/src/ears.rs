@@ -82,12 +82,11 @@ impl Ears {
         let options =
             VadOptions { min_silence_ms: 300, speech_pad_ms: 200, max_speech_ms: LONGEST_MS, ..VadOptions::default() };
         let speech = self.detector()?.run(audio, &options)?.segments;
-        let mut texts = Vec::new();
+        let mut said = String::new();
         for (start, end) in parts(&speech) {
-            texts.push(self.read(&audio[start.min(audio.len())..end.min(audio.len())])?);
+            said = join(&said, &self.read(&audio[start.min(audio.len())..end.min(audio.len())])?);
         }
-        texts.retain(|text| !text.is_empty());
-        Ok(texts.join(" "))
+        Ok(said)
     }
 }
 
@@ -104,6 +103,26 @@ fn parts(speech: &[VadSegment]) -> Vec<(usize, usize)> {
     }
     let position = |sample: i64| usize::try_from(sample).unwrap_or_default();
     parts.into_iter().map(|(start, end)| (position(start), position(end))).collect()
+}
+
+/// Puts together what was said in two parts. Chinese and Japanese have no spaces
+/// between words, and the letters at the edges tell, as nobody may know the language.
+pub fn join(before: &str, after: &str) -> String {
+    let spaced = |edge: Option<char>| edge.is_some_and(|c| !stands_close(c));
+    let space = if spaced(before.chars().next_back()) && spaced(after.chars().next()) { " " } else { "" };
+    format!("{before}{space}{after}")
+}
+
+/// Kana, Chinese characters, and the wide marks that go with them.
+fn stands_close(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3000}'..='\u{30FF}'
+            | '\u{3400}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF00}'..='\u{FFEF}'
+            | '\u{20000}'..='\u{3FFFF}'
+    )
 }
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -126,5 +145,23 @@ mod tests {
         let seconds: Vec<_> = parts(&speech).iter().map(|(from, to)| (from / RATE, to / RATE)).collect();
         assert_eq!(seconds, [(1, 28), (30, 45), (46, 74)]);
         assert_eq!(parts(&[]), []);
+    }
+
+    #[test]
+    fn parts_are_joined_the_way_their_language_is_written() {
+        for (before, after, whole) in [
+            ("Create a file.", "Then run it.", "Create a file. Then run it."),
+            ("파일을 만들고", "테스트해 줘.", "파일을 만들고 테스트해 줘."),
+            ("ファイルを作って。", "テストして。", "ファイルを作って。テストして。"),
+            ("创建一个文件,", "然后运行测试。", "创建一个文件,然后运行测试。"),
+            // Names keep their spaces in any language.
+            ("用 Docker", "Compose 运行。", "用 Docker Compose 运行。"),
+            ("用 Docker", "运行。", "用 Docker运行。"),
+            // Nothing was understood in one of them.
+            ("", "Hi.", "Hi."),
+            ("Hi.", "", "Hi."),
+        ] {
+            assert_eq!(join(before, after), whole);
+        }
     }
 }
