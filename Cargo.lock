@@ -145,6 +145,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "astor-browser"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "reqwest",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
 name = "astor-core"
 version = "0.1.0"
 dependencies = [
