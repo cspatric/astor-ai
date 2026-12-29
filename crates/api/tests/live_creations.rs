@@ -32,8 +32,9 @@ const PAGES: [(&str, &[&str]); 3] = [
 
 /// What people ask for where somebody paints: the function for it, and a part
 /// of what it has to be told.
-const PICTURES: [(&str, &str, &str); 8] = [
+const PICTURES: [(&str, &str, &str); 9] = [
     ("Quero uma foto de um gato dormindo na janela.", "create_image", "\"last_step\":true"),
+    ("Desenha um gato pra mim.", "create_image", ""),
     ("Make me a poster of a jazz festival that says \"Jazz by the River\".", "create_image", "Jazz by the River"),
     ("Píntame un paisaje de montaña para el fondo de mi teléfono.", "create_image", "\"shape\":\"tall\""),
     (

@@ -143,7 +143,7 @@ fn pictures() -> [(Tool, Access); 2] {
             json!({
                 "path": {"type": "string", "description": "Where to save it, such as beach.png."},
                 "prompt": {"type": "string", "description": "What to paint, in English and in detail: the subject, the place, the light, the colors, the style. Words to be written in the picture go in double quotes, in the language of the user."},
-                "shape": {"type": "string", "enum": ["square", "wide", "tall"]},
+                "shape": {"type": "string", "enum": ["square", "wide", "tall"], "description": "tall for a phone or a poster, wide for a computer or the top of a page."},
                 "caption": caption,
                 "last_step": last_step
             }),
