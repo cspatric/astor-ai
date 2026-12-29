@@ -143,6 +143,7 @@ impl Parts {
         ));
         let learner = Learner {
             conversations: self.store.clone(),
+            messages: self.store.clone(),
             memories: self.store.clone(),
             settings: self.store.clone(),
             models: self.gateway.clone(),

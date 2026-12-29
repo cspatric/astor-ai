@@ -88,8 +88,8 @@ pub fn title(conversation: Uuid) -> NewJob {
 /// Picks up what a message says about the user, when they have moved on. Only
 /// the last version of a message counts, if they change it before that: its
 /// lesson takes the place of the others, even with nothing in it.
-pub fn learn(lesson: &Lesson, parent: Option<Uuid>) -> NewJob {
-    let place = parent.map_or_else(|| "start".to_owned(), |id| id.to_string());
+pub fn learn(lesson: &Lesson) -> NewJob {
+    let place = lesson.after.map_or_else(|| "start".to_owned(), |id| id.to_string());
     NewJob {
         kind: LEARN,
         lane: Lane::Background,

@@ -358,8 +358,8 @@ async fn work_for_later_goes_with_its_conversation_or_with_time(pool: PgPool) {
     let store = Store::new(pool.clone());
     let kept = conversation(&store).await;
     let later = async |id: Uuid| {
-        let lesson = Lesson { conversation: id, said: "I use Vim".into(), told: vec![] };
-        store.enqueue(jobs::learn(&lesson, None)).await.unwrap();
+        let lesson = Lesson { conversation: id, after: None, said: "I use Vim".into(), told: vec![] };
+        store.enqueue(jobs::learn(&lesson)).await.unwrap();
         store.enqueue(jobs::title(id)).await.unwrap();
     };
     let left = async || -> Vec<(String, String)> {

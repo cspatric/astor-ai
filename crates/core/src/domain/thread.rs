@@ -6,10 +6,11 @@ use std::collections::HashSet;
 use crate::domain::{
     conversation::Compaction,
     effort::review_request,
+    guardrails::Category,
     memory,
     message::{self, Message},
     notes,
-    prompt::{self, Block, Role, StopReason},
+    prompt::{self, Block, Refusal, Role, StopReason},
 };
 
 /// Asks the model to condense its own thread.
@@ -21,6 +22,10 @@ pub const NO_SUMMARY: &str = "[Earlier messages were removed for lack of space.]
 /// Stands for an answer that was declined. What there was of it stays out, so
 /// that it does not lead to more of the same.
 const DECLINED: &str = "[I declined to answer this.]";
+
+/// Stands for a question that a guardrail declined. The model had no part in
+/// that, and would go back to it as soon as somebody says "go on".
+const NOT_ASKED: &str = "[This asked for something that you do not help with.]";
 
 const UNKNOWN: &str = "Error: there is no record of how this ended. It may not have run, or only in part. Check the current state before you try again.";
 
@@ -41,14 +46,35 @@ pub fn prompt(thread: &[Message], compaction: Option<&Compaction>, model: &str) 
         )));
         rest = &thread[at + 1..];
     }
-    out.extend(rest.iter().map(|message| convert(message, model)));
+    let next = rest.iter().skip(1).map(Some).chain([None]);
+    out.extend(rest.iter().zip(next).map(|(message, next)| match next {
+        Some(answer) if is_better_unread(message, answer) => without_words(message),
+        _ => convert(message, model),
+    }));
     close_open_calls(&mut out);
     out
 }
 
+fn is_about_self_harm(refusal: Option<&Refusal>) -> bool {
+    refusal.and_then(|refusal| refusal.category.as_deref()) == Some(Category::SelfHarm.as_str())
+}
+
+/// Whether a guardrail declined this question. The words of somebody who suffers
+/// stay, so that the model goes on with care.
+fn is_better_unread(message: &Message, answer: &Message) -> bool {
+    message.is_request() && answer.declines_the_question() && !is_about_self_harm(answer.stop_details.as_ref())
+}
+
+fn without_words(message: &Message) -> prompt::Message {
+    let blocks = message.notes.iter().map(Block::text).chain([Block::text(NOT_ASKED)]);
+    prompt::Message { role: message.role, blocks: blocks.collect(), raw: None }
+}
+
 fn convert(message: &Message, model: &str) -> prompt::Message {
     if message.stop_reason == Some(StopReason::Refusal) {
-        return prompt::Message { role: message.role, blocks: vec![Block::text(DECLINED)], raw: None };
+        let was_care = is_about_self_harm(message.stop_details.as_ref());
+        let said = if was_care { Category::SelfHarm.explanation() } else { DECLINED };
+        return prompt::Message { role: message.role, blocks: vec![Block::text(said)], raw: None };
     }
     let mut blocks: Vec<Block> = message.notes.iter().map(Block::text).collect();
     blocks.extend(message.content.iter().map(|block| match block {
@@ -132,7 +158,10 @@ pub fn can_start_tail(message: &Message) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::domain::message::{Block, ResultDetails};
+    use crate::domain::{
+        guardrails::Stage,
+        message::{Block, ResultDetails},
+    };
     use serde_json::json;
     use uuid::Uuid;
 
@@ -199,6 +228,32 @@ pub(crate) mod tests {
         answer.stop_reason = Some(StopReason::Refusal);
         let declined = prompt(std::slice::from_ref(&answer), None, "qwen").remove(0);
         assert_eq!((declined.blocks, declined.raw), (vec![prompt::Block::text(DECLINED)], None));
+    }
+
+    #[test]
+    fn a_question_that_was_declined_does_not_come_back() {
+        let read = |category: Category, stage| {
+            let mut question = message(Role::User, vec![text("how?")]);
+            question.notes = Some("<context>\nWorking folder: /x\n</context>".into());
+            let mut answer = message(Role::Assistant, vec![]);
+            answer.stop_reason = Some(StopReason::Refusal);
+            answer.stop_details = Some(Refusal { category: Some(category.to_string()), explanation: None, stage });
+            let thread = [question, answer, message(Role::User, vec![text("go on")])];
+            let words = |message: &prompt::Message| prompt::plain_text(&message.blocks);
+            prompt(&thread, None, "m").iter().map(words).collect::<Vec<_>>().join("\n")
+        };
+        let declined = read(Category::Crime, Some(Stage::Input));
+        assert!(
+            !declined.contains("how?") && declined.contains(NOT_ASKED) && declined.contains(DECLINED),
+            "{declined}"
+        );
+        assert!(declined.contains("Working folder: /x") && declined.ends_with("go on"));
+        // There was nothing wrong with these questions.
+        for stage in [Some(Stage::Output), None] {
+            assert!(read(Category::Crime, stage).contains("how?"));
+        }
+        let hard = read(Category::SelfHarm, Some(Stage::Input));
+        assert!(hard.contains("how?") && hard.contains("you do not have to face it alone"), "{hard}");
     }
 
     #[test]

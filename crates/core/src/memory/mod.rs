@@ -133,7 +133,7 @@ fn hear(
     Heard {
         note: (!notes.is_empty()).then(|| notes.join("\n\n")),
         changes,
-        lesson: Lesson { conversation, said: said.unwrap_or_default().to_owned(), told },
+        lesson: Lesson { conversation, after: parent, said: said.unwrap_or_default().to_owned(), told },
     }
 }
 

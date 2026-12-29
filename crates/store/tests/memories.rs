@@ -42,8 +42,8 @@ async fn conversation(store: &Store) -> Uuid {
 
 /// A lesson in the hands of a worker.
 async fn lesson(store: &Store, conversation: Uuid) -> Job {
-    let lesson = Lesson { conversation, said: "I use Vim".into(), told: vec![] };
-    store.enqueue(NewJob { delay: Duration::ZERO, ..jobs::learn(&lesson, None) }).await.unwrap();
+    let lesson = Lesson { conversation, after: None, said: "I use Vim".into(), told: vec![] };
+    store.enqueue(NewJob { delay: Duration::ZERO, ..jobs::learn(&lesson) }).await.unwrap();
     let Claim::Taken(job) = store.claim(Lane::Background, "w", &[], Duration::from_secs(30)).await.unwrap() else {
         panic!("it is waiting")
     };

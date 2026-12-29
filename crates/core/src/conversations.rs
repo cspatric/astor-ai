@@ -189,7 +189,7 @@ impl ConversationService {
             NewMessage { notes: notes.write(), pasted: outgoing.pasted, ..NewMessage::from_user(parent, content) };
         let start = Start::Message { message: Box::new(message), memory: heard.changes, title };
         let is_worth_it = !heard.lesson.is_empty() || !versions.is_empty();
-        self.start(id, RunKind::Answer, start, is_worth_it.then(|| jobs::learn(&heard.lesson, parent))).await
+        self.start(id, RunKind::Answer, start, is_worth_it.then(|| jobs::learn(&heard.lesson))).await
     }
 
     /// The messages whose place would be taken by a new one after `parent`.

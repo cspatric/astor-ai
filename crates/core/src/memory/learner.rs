@@ -15,7 +15,10 @@ use crate::{
         model::Model,
         prompt::{Message, StopReason, plain_text},
     },
-    ports::{Conversations, Job, LanguageModel, Memories, ModelError, Models, Request, SettingsStore, Urgency},
+    ports::{
+        Conversations, Job, LanguageModel, Memories, Messages, ModelError, Models, Purpose, Request, SettingsStore,
+        StoreError, StoreResult, Urgency,
+    },
     stop::Stop,
 };
 
@@ -23,6 +26,9 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lesson {
     pub conversation: Uuid,
+    /// What came before the message that it is about, if anything did.
+    #[serde(default)]
+    pub after: Option<Uuid>,
     /// What the user wrote, if some of it may be about them.
     pub said: String,
     /// Memories that they asked for, still to be compared with the others.
@@ -39,6 +45,7 @@ impl Lesson {
 /// and the [`Sieve`] decides.
 pub struct Learner {
     pub conversations: Arc<dyn Conversations>,
+    pub messages: Arc<dyn Messages>,
     pub memories: Arc<dyn Memories>,
     pub settings: Arc<dyn SettingsStore>,
     pub models: Arc<dyn Models>,
@@ -59,6 +66,7 @@ pub fn ask_for(model: &Model, system: String, question: String, format: Value) -
         temperature: Some(0.0),
         format: Some(format),
         urgency: Urgency::Background,
+        purpose: Purpose::Chore,
         ..Request::default()
     }
 }
@@ -75,6 +83,15 @@ impl Learner {
         let conversation = self.conversations.get(lesson.conversation).await?;
         let settings = self.settings.load().await?;
         if !settings.learn_about_me {
+            return Ok(());
+        }
+        if self.was_declined(lesson).await? {
+            for id in &lesson.told {
+                match self.memories.forget(*id).await {
+                    Ok(()) | Err(StoreError::NotFound(_)) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
             return Ok(());
         }
         // Exactly the one that is in memory, or it would have to be loaded again.
@@ -97,6 +114,14 @@ impl Learner {
             }
         }
         Ok(())
+    }
+
+    /// Whether a guardrail declined the message, which is then better forgotten.
+    async fn was_declined(&self, lesson: &Lesson) -> StoreResult<bool> {
+        let messages = self.messages.all(lesson.conversation).await?;
+        let mut versions = messages.iter().filter(|message| message.parent_id == lesson.after && message.is_request());
+        let Some(last) = versions.next_back() else { return Ok(false) };
+        Ok(messages.iter().any(|message| message.parent_id == Some(last.id) && message.declines_the_question()))
     }
 
     /// Makes a memory of what a model pointed at, if it deserves it. Also says
