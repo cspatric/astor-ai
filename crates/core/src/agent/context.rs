@@ -53,7 +53,7 @@ pub struct ContextManager {
 impl ContextManager {
     pub(super) fn request(&self, scene: &Scene, compaction: Option<&Compaction>, budget: &Budget) -> Request {
         let system = system_prompt(&scene.settings.custom_instructions);
-        let tools = self.tools.offered(scene.conversation.mode);
+        let tools = self.tools.offered(scene.conversation.mode, scene.settings.web_access);
         let messages = prompt(&scene.thread, compaction, &scene.model.id);
         Request {
             model: scene.model.id.clone(),

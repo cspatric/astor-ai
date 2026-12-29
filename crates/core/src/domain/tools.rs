@@ -18,21 +18,17 @@ pub enum Access {
     Edit,
     #[serde(rename = "run")]
     Execute,
+    /// Reaches the internet, and changes nothing there.
+    Web,
 }
 
 /// Every tool there is. What is not here does not exist for the agent, whatever
 /// a model calls for.
-pub struct ToolRegistry {
-    access: Vec<Access>,
-    all: Arc<[Tool]>,
-    read_only: Arc<[Tool]>,
-}
+pub struct ToolRegistry(Vec<(Tool, Access)>);
 
 impl ToolRegistry {
     pub fn new(tools: impl IntoIterator<Item = (Tool, Access)>) -> Self {
-        let (all, access): (Vec<Tool>, Vec<Access>) = tools.into_iter().unzip();
-        let read_only = all.iter().zip(&access).filter(|(_, access)| **access == Access::Read);
-        Self { read_only: read_only.map(|(tool, _)| tool.clone()).collect(), all: all.into(), access }
+        Self(tools.into_iter().collect())
     }
 
     /// The ones that the runner knows how to carry out.
@@ -40,12 +36,24 @@ impl ToolRegistry {
         Self::new(builtin())
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&Tool, Access)> {
-        self.all.iter().zip(self.access.iter().copied())
+    /// And the ones that take a browser.
+    #[must_use]
+    pub fn with_web(self) -> Self {
+        Self::new(self.0.into_iter().chain(web()))
     }
 
-    pub fn offered(&self, mode: Mode) -> Arc<[Tool]> {
-        if mode == Mode::Plan { self.read_only.clone() } else { self.all.clone() }
+    pub fn iter(&self) -> impl Iterator<Item = (&Tool, Access)> {
+        self.0.iter().map(|(tool, access)| (tool, *access))
+    }
+
+    /// `web_access` is what the user decided about the internet.
+    pub fn offered(&self, mode: Mode, web_access: bool) -> Arc<[Tool]> {
+        let is_offered = |access| match access {
+            Access::Read => true,
+            Access::Web => web_access,
+            Access::Edit | Access::Execute => mode != Mode::Plan,
+        };
+        self.iter().filter(|(_, access)| is_offered(*access)).map(|(tool, _)| tool.clone()).collect()
     }
 
     /// `None` for a tool that does not exist.
@@ -54,8 +62,8 @@ impl ToolRegistry {
     }
 
     /// Explains what is wrong with a call in words the model can act on.
-    pub fn validate(&self, mode: Mode, name: &str, input: &Value) -> Result<(), String> {
-        let tools = self.offered(mode);
+    pub fn validate(&self, mode: Mode, web_access: bool, name: &str, input: &Value) -> Result<(), String> {
+        let tools = self.offered(mode, web_access);
         let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
             let names: Vec<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
             return Err(format!("The function {name} is not available. Available functions: {}.", names.join(", ")));
@@ -95,15 +103,35 @@ pub fn time_limit(input: &Value) -> u64 {
     asked.unwrap_or(DEFAULT_COMMAND_SECONDS).clamp(1, LONGEST_COMMAND_SECONDS)
 }
 
+#[allow(clippy::needless_pass_by_value, reason = "as json! gives them")]
+fn tool(access: Access, name: &str, description: &str, properties: Value, required: Value) -> (Tool, Access) {
+    let input_schema = json!({ "type": "object", "properties": properties, "required": required });
+    (Tool { name: name.into(), description: description.into(), input_schema }, access)
+}
+
+fn web() -> [(Tool, Access); 2] {
+    [
+        tool(
+            Access::Web,
+            tool::WEB_SEARCH,
+            "Search the internet. For news, releases, versions, prices, people, and anything else that you do not know or that may have changed. Returns titles, addresses, dates, and excerpts of pages.",
+            json!({"query": {"type": "string", "description": "What to look for, in a few words, as typed in a search engine. If it needs a year, take it from <context>."}}),
+            json!(["query"]),
+        ),
+        tool(
+            Access::Web,
+            tool::WEB_FETCH,
+            "Read a page of the internet. For when the excerpts of a search are not enough, or the user gives an address. Long pages come in parts: use offset to continue.",
+            json!({
+                "url": {"type": "string", "description": "Address of the page, copied exactly from the user or from a search."},
+                "offset": {"type": "integer", "description": "Where to continue, as told at the end of the part before."}
+            }),
+            json!(["url"]),
+        ),
+    ]
+}
+
 fn builtin() -> [(Tool, Access); 8] {
-    let tool = |access: Access, name: &str, description: &str, properties: Value, required: Value| {
-        let tool = Tool {
-            name: name.into(),
-            description: description.into(),
-            input_schema: json!({ "type": "object", "properties": properties, "required": required }),
-        };
-        (tool, access)
-    };
     let time_limit =
         format!("Time limit in seconds: {DEFAULT_COMMAND_SECONDS} by default, {LONGEST_COMMAND_SECONDS} at most.");
     [
@@ -202,20 +230,33 @@ mod tests {
 
     #[test]
     fn plan_mode_offers_no_way_to_write() {
-        let tools = ToolRegistry::builtin();
-        assert!(tools.offered(Mode::Plan).iter().all(|tool| tools.access(&tool.name) == Some(Access::Read)));
-        assert_eq!((tools.offered(Mode::Plan).len(), tools.offered(Mode::Ask).len()), (4, 8));
+        let tools = ToolRegistry::builtin().with_web();
+        let reads = |tool: &Tool| matches!(tools.access(&tool.name), Some(Access::Read | Access::Web));
+        assert!(tools.offered(Mode::Plan, true).iter().all(reads));
+        assert_eq!((tools.offered(Mode::Plan, true).len(), tools.offered(Mode::Ask, true).len()), (6, 10));
         assert_eq!(tools.access("fly"), None);
+    }
+
+    #[test]
+    fn the_internet_is_there_only_with_a_browser_and_if_the_user_wants_it() {
+        let has_web = |tools: &ToolRegistry, web_access| {
+            tools.offered(Mode::Ask, web_access).iter().any(|tool| tool.name == "web_search")
+        };
+        let tools = ToolRegistry::builtin().with_web();
+        assert!(has_web(&tools, true) && !has_web(&tools, false) && !has_web(&ToolRegistry::builtin(), true));
+        let search = json!({"query": "doom"});
+        assert!(tools.validate(Mode::Plan, true, "web_search", &search).is_ok());
+        assert!(tools.validate(Mode::Auto, false, "web_search", &search).unwrap_err().contains("not available"));
     }
 
     #[test]
     fn validation_explains_the_problem() {
         let tools = ToolRegistry::builtin();
-        let error = |name: &str, input: Value| tools.validate(Mode::Ask, name, &input).unwrap_err();
+        let error = |name: &str, input: Value| tools.validate(Mode::Ask, true, name, &input).unwrap_err();
         assert!(error("write_file", json!({"path": "a"})).contains("content is missing"));
         assert!(error("read_file", json!({"path": "a", "offset": "x"})).contains("offset must be a valid integer"));
         assert!(error("fly", json!({})).contains("Available functions: read_file"));
-        assert!(tools.validate(Mode::Ask, "write_file", &json!({"path": "a", "content": ""})).is_ok());
-        assert!(tools.validate(Mode::Plan, "write_file", &json!({"path": "a", "content": ""})).is_err());
+        assert!(tools.validate(Mode::Ask, true, "write_file", &json!({"path": "a", "content": ""})).is_ok());
+        assert!(tools.validate(Mode::Plan, true, "write_file", &json!({"path": "a", "content": ""})).is_err());
     }
 }

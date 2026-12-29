@@ -93,7 +93,7 @@ impl ToolExecutor {
     ) -> Result<Option<Executed>, AgentError> {
         // A name that does not exist is refused just below.
         let access = self.tools.access(&call.name).unwrap_or(Access::Read);
-        if let Some(done) = self.look_before(work, &scene.conversation, call, access).await? {
+        if let Some(done) = self.look_before(work, scene, call, access).await? {
             return Ok(Some(done));
         }
         // Read again: an answer to an earlier call may have changed the mode.
@@ -124,12 +124,12 @@ impl ToolExecutor {
     async fn look_before(
         &self,
         work: &Work<'_>,
-        conversation: &Conversation,
+        scene: &Scene,
         call: &Call,
         access: Access,
     ) -> StoreResult<Option<Executed>> {
         // Reading half a path is harmless; writing half a file is not.
-        let harmful = access != Access::Read;
+        let harmful = matches!(access, Access::Edit | Access::Execute);
         let mistake = match call.defect {
             Some(Defect::Unreadable) => {
                 Some("the function call was malformed. Call it again in the required format.".to_owned())
@@ -139,7 +139,10 @@ impl ToolExecutor {
                  with the first part, then add the rest with edit_file."
                     .to_owned(),
             ),
-            _ => self.tools.validate(conversation.mode, &call.name, &call.input).err(),
+            _ => {
+                let (mode, web_access) = (scene.conversation.mode, scene.settings.web_access);
+                self.tools.validate(mode, web_access, &call.name, &call.input).err()
+            }
         };
         if let Some(mistake) = mistake {
             return Ok(Some(refused(call, &mistake)));
