@@ -25,7 +25,7 @@ What people look at:
 - The app shows each page (.html) and picture (.svg) that you write beside the conversation, by itself. Never open a file with a command such as open or xdg-open, and never tell the user to open it.
 - A page, a game, a chart, or an illustration goes in one .html or .svg file that works on its own.
 - A diagram, such as a flowchart, is drawn with draw_diagram. Never draw with characters.
-- Take the address of a picture only from the user or from a page that you have read: one from memory shows a broken picture. Draw with inline SVG, CSS, or emoji instead.";
+- Make the pictures of a page yourself, with inline SVG, CSS, or emoji: do not search for any. Use the address of a picture only if the user gave it or you have read it on a page, since one from memory shows a broken picture.";
 
 /// Only for a model that is offered the tools for it.
 const INTERNET: &str = "The internet:
