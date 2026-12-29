@@ -200,7 +200,9 @@ told to look at it again.
 | `GET` | `/v1/conversations/{id}/changes` | What the agent changed in a conversation, in order |
 | `GET` | `/v1/changes/{id}` | One change, with its `diff` |
 | `POST` | `/v1/changes/{id}/revert` | Undoes it. Refused with `file_changed_since` if that would erase something newer |
+| `GET` | `/v1/conversations/{id}/file?path=…` | The `text` of a file of the folder. Of a long one, only the beginning, and `truncated` says so |
 | `GET` | `/preview/{preview_token}/{path}` | A file of the folder as a page, isolated from everything else |
+| `GET` | `/preview/stage` | An empty page, as isolated, for one that is still being written |
 
 A change has `id`, `path`, `kind` (`create`, `update`, or `delete`), `added`, `removed`, `created_at`, and
 `reverted_at`. What commands did to files is not here: only the edits of the agent.
@@ -222,6 +224,18 @@ A change has `id`, `path`, `kind` (`create`, `update`, or `delete`), `added`, `r
   "binary": false
 }
 ```
+
+A page has an origin of its own, so whoever shows it cannot look inside. With `?beside=true`, a page in a frame tells the
+window around it what happens, in messages with a field `astor`:
+
+| | |
+|---|---|
+| `ready` | It can be shown |
+| `scrolled` | It was scrolled to `y`. The same message back, as `scroll`, takes it there |
+| `problem` | An error of a script, with its `line`, or something that did not load. `kind` says which, and `text` what |
+
+The stage says `stage` when it can receive a page, in messages `write` with pieces of `html`. The first piece has
+`begins`, and the last one `ends`.
 
 ## Memories
 
