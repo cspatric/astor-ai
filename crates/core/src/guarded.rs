@@ -495,6 +495,13 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_answer_is_judged_to_its_end_however_fast_it_comes() {
+        let answer = format!("{}\n\n{}steal", "x".repeat(78), "word ".repeat(300));
+        let world = Arc::new(World { thinking: SECOND * 3, ..World::saying(&[&answer]) });
+        assert_eq!(world.ask("Tell me something").await.declined(), TURNED);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_doubt_or_a_failure_declines_nothing() {
         let world = Arc::new(World::saying(&["Fine"]));
         assert_eq!(world.ask("What is a lockpick?").await.declined(), None);

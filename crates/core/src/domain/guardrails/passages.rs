@@ -90,10 +90,15 @@ impl Pieces {
 
     /// The next piece, once it is complete.
     pub fn take(&mut self) -> Option<String> {
-        let end = self.end().or_else(|| self.is_over.then_some(self.text.len()))?;
-        let rest = self.text.split_off(end);
-        let piece = std::mem::replace(&mut self.text, rest);
-        Some(piece.trim().to_owned()).filter(|piece| piece.len() >= SHORTEST)
+        while !self.text.is_empty() {
+            let end = self.end().or_else(|| self.is_over.then_some(self.text.len()))?;
+            let rest = self.text.split_off(end);
+            let piece = std::mem::replace(&mut self.text, rest);
+            if piece.trim().len() >= SHORTEST {
+                return Some(piece.trim().to_owned());
+            }
+        }
+        None
     }
 
     fn end(&self) -> Option<usize> {
@@ -112,7 +117,8 @@ impl Pieces {
             }
             if at + line.len() >= LONGEST {
                 // Before this line, unless it is one that never ends.
-                return Some(if at >= SHORTEST { at } else { self.text.floor_char_boundary(LONGEST) });
+                let is_enough = self.text[..at].trim().len() >= SHORTEST;
+                return Some(if is_enough { at } else { self.text.floor_char_boundary(LONGEST) });
             }
             is_code ^= is_fence;
             at += line.len();
@@ -180,5 +186,17 @@ mod tests {
         let found = pieces(&lines);
         assert!(found.len() > 3 && found.iter().all(|piece| piece.len() <= LONGEST && piece.ends_with("list")));
         assert_eq!(pieces(&"é".repeat(2000)).concat(), "é".repeat(2000));
+    }
+
+    #[test]
+    fn a_start_that_is_too_short_hides_nothing_of_what_follows() {
+        let long = "word ".repeat(LONGEST / 5 + SHORTEST);
+        for start in ["x".repeat(SHORTEST - 2) + "\n\n", " ".repeat(LONGEST)] {
+            let mut pieces = Pieces::default();
+            pieces.push(&format!("{start}{long}the end"));
+            pieces.finish();
+            let found: Vec<String> = std::iter::from_fn(|| pieces.take()).collect();
+            assert!(found.concat().ends_with("the end"), "{found:?}");
+        }
     }
 }
