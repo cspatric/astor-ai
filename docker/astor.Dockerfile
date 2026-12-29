@@ -31,7 +31,9 @@ RUN apt-get update \
 COPY --from=node:24-trixie-slim /usr/local/bin/node /usr/local/bin/
 COPY --from=node:24-trixie-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    # Models try this name first.
+    && ln -s /usr/bin/python3 /usr/local/bin/python
 # The same ids as the user outside, so files created here belong to them.
 ARG UID=1000
 ARG GID=1000
