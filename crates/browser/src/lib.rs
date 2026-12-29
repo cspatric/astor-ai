@@ -8,6 +8,8 @@ mod fetch;
 mod reach;
 mod recent;
 mod robots;
+mod text;
+mod tree;
 
 pub use error::{Failure, Kind};
 pub use fetch::Limits;
