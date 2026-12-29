@@ -84,7 +84,7 @@ async fn a_model_that_goes_on_looking_things_up_is_told_to_answer_and_then_stopp
     assert_eq!(browser.asked().len(), 6);
 
     // Another question starts over.
-    assert!(look_up(1).await[0].contains("If this answers the question, answer it now."));
+    assert!(look_up(1).await[0].contains("If this answers the question, answer it now"));
 }
 
 #[tokio::test]
