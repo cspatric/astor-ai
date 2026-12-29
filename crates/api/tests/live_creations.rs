@@ -34,7 +34,7 @@ async fn draws_diagrams_with_the_function_for_it() {
     let mut wrong = Vec::new();
     for (said, spoken) in DIAGRAMS {
         let mut request = talk.after(said, spoken);
-        request.max_tokens = 900;
+        request.max_tokens = request.thinking_tokens + 900;
         let (blocks, time) = talk.ask(request).await;
         let drawn = blocks.iter().find_map(|block| match block {
             Block::ToolUse { name, input, .. } if name == "draw_diagram" => input["mermaid"].as_str(),
@@ -59,7 +59,7 @@ async fn writes_pages_to_a_file_without_searching_first() {
     for (said, endings) in PAGES {
         let mut request = talk.after(said, false);
         // The beginning of the file says enough.
-        request.max_tokens = 1200;
+        request.max_tokens = request.thinking_tokens + 1200;
         let (blocks, time) = talk.ask(request).await;
         let (answer, calls) = (plain_text(&blocks), calls(&blocks));
         println!("{time:>8.1?} {said} -> {answer} {calls:?}\n");

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use astor_api::adapters::{Endpoint, Ollama};
 use astor_core::{
     domain::{
-        conversation::Mode,
+        conversation::{Effort, Mode},
         model::Model,
         notes::{Notes, describe_day, system_prompt, voice},
         prompt::{Block, Message, Role},
@@ -37,13 +37,17 @@ impl Talk {
         let today = jiff::ZonedDateTime::now().date().to_string();
         let notes = Notes { workspace: Some(describe_day(&today)), voice: voice(&[], spoken), ..Notes::default() };
         let blocks = notes.write().into_iter().chain([said.to_owned()]).map(Block::text).collect();
+        // The agent always gives them some room for it: without any, they think aloud.
+        let effort = if spoken { Effort::Low } else { Effort::default() };
+        let thinking_tokens = if self.model.thinks { effort.thinking_tokens() } else { 0 };
         Request {
             model: self.model.id.clone(),
             context_window: self.model.context_window,
             system: Some(system_prompt(&tools, "")),
             tools,
             messages: vec![Message { role: Role::User, blocks, raw: None }],
-            max_tokens: 400,
+            max_tokens: thinking_tokens + 400,
+            thinking_tokens,
             temperature: Some(0.2),
             ..Request::default()
         }
