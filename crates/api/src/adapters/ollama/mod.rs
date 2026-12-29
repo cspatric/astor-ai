@@ -6,6 +6,7 @@
 //! already read.
 
 mod assembler;
+mod dialect;
 mod parser;
 mod prompt;
 mod repetition;
@@ -33,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 use self::{
     assembler::{Assembled, Assembler},
-    prompt::Dialect,
+    dialect::Dialect,
 };
 use super::{
     Endpoint, Seat,
@@ -190,7 +191,7 @@ impl Ollama {
         on_written: OnWritten<'_>,
     ) -> Result<StopReason, ModelError> {
         let Described { model, dialect } = self.lookup(&request.model).await?;
-        let prompt = prompt::render(dialect, request.system.as_deref(), &request.tools, &request.messages);
+        let prompt = dialect.render(request.system.as_deref(), &request.tools, &request.messages);
         let loaded = self.loaded().await?;
         if loaded.iter().any(|loaded| loaded.name == model.id) {
             on_written(Written::Phase(Phase::ReadingPrompt));
@@ -384,15 +385,8 @@ async fn refused(response: Response, model: &str) -> ModelError {
 fn interpret(tag: &Tag, show: &Show) -> Option<Described> {
     let text = |key: &str| show.model_info.get(key).and_then(Value::as_str);
     let architecture = text("general.architecture")?;
-    let dialect = match architecture {
-        "qwen3moe" => Dialect::Coder,
-        "qwen3next" => Dialect::CoderNext,
-        _ => return None,
-    };
     let title = text("general.base_model.0.name").or_else(|| text("general.name")).unwrap_or(&tag.name);
-    if !title.to_lowercase().contains("coder") && !tag.name.to_lowercase().contains("coder") {
-        return None;
-    }
+    let dialect = Dialect::of(architecture, &[title, &tag.name])?;
     let context_window = show
         .parameters
         .lines()

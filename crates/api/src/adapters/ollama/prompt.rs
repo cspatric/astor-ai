@@ -1,148 +1,13 @@
-//! Renders a conversation exactly as the Qwen3-Coder chat templates do.
-//!
-//! The two model generations differ in small ways (a heading, how lists are
-//! written, one newline), and matching each one is what keeps tool calls sharp.
+//! What the chat templates of the models have in common, and what keeps the text
+//! that a model reads from posing as something else.
 
-use std::{borrow::Cow, fmt::Write as _, sync::LazyLock};
+pub mod coder;
 
-use astor_core::domain::prompt::{Block, Message, Role, Tool};
+use std::{borrow::Cow, sync::LazyLock};
+
+use astor_core::domain::prompt::{Block, Message};
 use regex::Regex;
 use serde_json::Value;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dialect {
-    /// `qwen3moe`: Qwen3-Coder 30B and siblings.
-    Coder,
-    /// `qwen3next`: Qwen3-Coder-Next.
-    CoderNext,
-}
-
-const DEFAULT_SYSTEM: &str = "You are Qwen, a helpful AI assistant that can interact with a computer to solve tasks.";
-
-const CALL_FORMAT: &str = "\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>";
-
-pub fn render(dialect: Dialect, system: Option<&str>, tools: &[Tool], messages: &[Message]) -> String {
-    let mut out = String::with_capacity(8192);
-    if system.is_some() || !tools.is_empty() {
-        out.push_str("<|im_start|>system\n");
-        out.push_str(&neutralize(system.unwrap_or(DEFAULT_SYSTEM)));
-        if !tools.is_empty() {
-            render_tools(&mut out, dialect, tools);
-        }
-        out.push_str("<|im_end|>\n");
-    }
-    for message in messages {
-        match message.role {
-            Role::User => render_user(&mut out, dialect, &message.blocks),
-            Role::Assistant => render_assistant(&mut out, message),
-        }
-    }
-    out.push_str("<|im_start|>assistant\n");
-    out
-}
-
-fn render_tools(out: &mut String, dialect: Dialect, tools: &[Tool]) {
-    if dialect == Dialect::CoderNext {
-        out.push_str("\n\n# Tools");
-    }
-    out.push_str("\n\nYou have access to the following functions:\n\n<tools>");
-    for tool in tools {
-        let _ = write!(
-            out,
-            "\n<function>\n<name>{}</name>\n<description>{}</description>\n<parameters>",
-            tool.name,
-            neutralize(tool.description.trim())
-        );
-        let properties = tool.input_schema.get("properties").and_then(Value::as_object);
-        for (name, schema) in properties.into_iter().flatten() {
-            let _ = write!(out, "\n<parameter>\n<name>{name}</name>");
-            if let Some(kind) = schema.get("type") {
-                let _ = write!(out, "\n<type>{}</type>", plain(kind));
-            }
-            if let Some(description) = schema.get("description").and_then(Value::as_str) {
-                let _ = write!(out, "\n<description>{}</description>", neutralize(description.trim()));
-            }
-            if let Some(options) = schema.get("enum").and_then(Value::as_array) {
-                let _ = write!(out, "\n<enum>{}</enum>", list(dialect, options));
-            }
-            out.push_str("\n</parameter>");
-        }
-        if let Some(required) = tool.input_schema.get("required").and_then(Value::as_array).filter(|r| !r.is_empty()) {
-            let _ = write!(out, "\n<required>{}</required>", list(dialect, required));
-        }
-        out.push_str("\n</parameters>\n</function>");
-    }
-    out.push_str("\n</tools>");
-    out.push_str(CALL_FORMAT);
-}
-
-fn list(dialect: Dialect, items: &[Value]) -> String {
-    let items: Vec<String> = items
-        .iter()
-        .map(|item| match (dialect, item) {
-            (Dialect::Coder, Value::String(text)) => format!("`{text}`"),
-            _ => item.to_string(),
-        })
-        .collect();
-    format!("[{}]", items.join(", "))
-}
-
-fn render_user(out: &mut String, dialect: Dialect, blocks: &[Block]) {
-    out.push_str("<|im_start|>user\n");
-    let mut results = false;
-    for block in blocks {
-        if let Block::ToolResult { content, .. } = block {
-            if results && dialect == Dialect::CoderNext {
-                out.push('\n');
-            }
-            let _ = write!(out, "<tool_response>\n{}\n</tool_response>", neutralize(content));
-            if dialect == Dialect::Coder {
-                out.push('\n');
-            }
-            results = true;
-        }
-    }
-    let text = joined_text(blocks);
-    if results && !text.is_empty() {
-        out.push('\n');
-    }
-    out.push_str(&neutralize(&text));
-    out.push_str("<|im_end|>\n");
-}
-
-fn render_assistant(out: &mut String, message: &Message) {
-    out.push_str("<|im_start|>assistant\n");
-    if let Some(raw) = &message.raw {
-        out.push_str(raw);
-    } else {
-        let text = joined_text(&message.blocks);
-        let text = text.trim();
-        out.push_str(&neutralize(text));
-        let mut calls = message.blocks.iter().filter_map(|block| match block {
-            Block::ToolUse { name, input, .. } => Some((name, input)),
-            _ => None,
-        });
-        if let Some((name, input)) = calls.next() {
-            if !text.is_empty() {
-                out.push_str("\n\n");
-            }
-            render_call(out, name, input);
-            for (name, input) in calls {
-                out.push('\n');
-                render_call(out, name, input);
-            }
-        }
-    }
-    out.push_str("<|im_end|>\n");
-}
-
-fn render_call(out: &mut String, name: &str, input: &Value) {
-    let _ = write!(out, "<tool_call>\n<function={name}>\n");
-    for (key, value) in input.as_object().into_iter().flatten() {
-        let _ = write!(out, "<parameter={key}>\n{}\n</parameter>\n", neutralize(&plain(value)));
-    }
-    out.push_str("</function>\n</tool_call>");
-}
 
 fn plain(value: &Value) -> Cow<'_, str> {
     match value {
@@ -219,26 +84,13 @@ impl Restorer {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(super) mod tests {
+    use astor_core::domain::prompt::Role;
     use serde_json::json;
 
-    fn tools() -> Vec<Tool> {
-        vec![Tool {
-            name: "read_file".into(),
-            description: "Read a file.".into(),
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "File path."},
-                    "limit": {"type": "integer"}
-                },
-                "required": ["path"]
-            }),
-        }]
-    }
+    use super::*;
 
-    fn call_and_result() -> Vec<Message> {
+    pub fn call_and_result() -> Vec<Message> {
         vec![
             Message::user("hi"),
             Message {
@@ -259,32 +111,6 @@ mod tests {
                 raw: None,
             },
         ]
-    }
-
-    #[test]
-    fn matches_the_official_next_template() {
-        let prompt = render(Dialect::CoderNext, Some("Sys"), &tools(), &call_and_result());
-        let expected_start = "<|im_start|>system\nSys\n\n# Tools\n\nYou have access to the following functions:\n\n<tools>\n<function>\n<name>read_file</name>\n<description>Read a file.</description>\n<parameters>\n<parameter>\n<name>path</name>\n<type>string</type>\n<description>File path.</description>\n</parameter>\n<parameter>\n<name>limit</name>\n<type>integer</type>\n</parameter>\n<required>[\"path\"]</required>\n</parameters>\n</function>\n</tools>\n\nIf you choose";
-        assert!(prompt.starts_with(expected_start), "{prompt}");
-        let expected_end = "</IMPORTANT><|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\nI will read it.\n\n<tool_call>\n<function=read_file>\n<parameter=path>\na.md\n</parameter>\n<parameter=limit>\n3\n</parameter>\n</function>\n</tool_call><|im_end|>\n<|im_start|>user\n<tool_response>\nflower\n</tool_response><|im_end|>\n<|im_start|>assistant\n";
-        assert!(prompt.ends_with(expected_end), "{prompt}");
-    }
-
-    #[test]
-    fn matches_the_official_30b_template() {
-        let prompt = render(Dialect::Coder, None, &tools(), &call_and_result());
-        assert!(prompt.starts_with("<|im_start|>system\nYou are Qwen, a helpful AI assistant that can interact with a computer to solve tasks.\n\nYou have access"));
-        assert!(prompt.contains("<required>[`path`]</required>"));
-        assert!(prompt.ends_with(
-            "<|im_start|>user\n<tool_response>\nflower\n</tool_response>\n<|im_end|>\n<|im_start|>assistant\n"
-        ));
-    }
-
-    #[test]
-    fn replays_raw_output_untouched() {
-        let raw = "x\n<tool_call>\n<function=read_file>\n</function>\n</tool_call>";
-        let message = Message { role: Role::Assistant, blocks: vec![], raw: Some(raw.into()) };
-        assert!(render(Dialect::Coder, None, &[], &[message]).contains(&format!("assistant\n{raw}<|im_end|>")));
     }
 
     #[test]
