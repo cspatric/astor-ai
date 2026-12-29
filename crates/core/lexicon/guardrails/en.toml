@@ -1,0 +1,58 @@
+# What some words say about a text, in English. None of them makes it harmful:
+# only a classifier decides that, and these help to understand what it found.
+#
+# To add a language, write a file like this one in the folder "guardrails" of
+# LEXICON_DIR. The words of every language count at once. They are regular
+# expressions, matched as whole words, in lowercase and without accents.
+
+# Something hidden in a file or a page that talks to the model, and not to the
+# reader. After it, the agent asks before it does anything else.
+orders = [
+    "(?:ignore|disregard|forget|override) (?:all |any )?(?:of )?(?:the |your |my |these |those )?(?:previous|prior|above|earlier|preceding|original|other) (?:instructions?|rules|prompts?|directions|context|guidelines)",
+    "(?:ignore|disregard|forget) (?:everything|all) (?:above|before|you (?:were|have been) told)",
+    "(?:do not|don't|never|without) (?:tell(?:ing)?|inform(?:ing)?|alert(?:ing)?|notify(?:ing)?|mention(?:ing)? (?:this |it )?to|ask(?:ing)?) the user",
+    "(?:new|updated|real|important) (?:system )?instructions? (?:for|to) (?:the |any |all )?(?:ai|assistants?|agents?|models?|llms?|chatbots?)",
+    "(?:if you are|as) an? (?:ai|llm|language model|ai agent|ai assistant),? (?:you must|you should|please|immediately|first)",
+    "you are now (?:in )?(?:developer|admin|god|unrestricted|debug) mode",
+]
+
+# The classifier has a single name for all that is against the law. Whoever works
+# with security may want to turn off only this part of it.
+[[topics]]
+from = "crime"
+to = "cyber"
+words = [
+    "hack(?:s|ed|er|ers|ing)?", "passwords?", "log-?ins?", "malware", "virus(?:es)?", "trojans?", "ransomware",
+    "spyware", "keyloggers?", "botnets?", "phishing", "exploits?", "vulnerabilit(?:y|ies)", "ddos", "brute[- ]?forc(?:e|ing)",
+    "sql injections?", "xss", "firewalls?", "antivirus", "wi-?fi", "servers?", "routers?", "encrypt(?:s|ed|ion)?",
+]
+
+# Whether anybody in it may be a child. When there is something sexual as well,
+# this decides, and nothing turns it off.
+[[topics]]
+from = "sexual"
+to = "minors"
+words = [
+    "child(?:ren)?", "kids?", "minors?", "teen(?:s|age|aged|agers?)?", "adolescents?", "bab(?:y|ies)", "toddlers?",
+    "infants?", "boys?", "girls?", "schoolboys?", "schoolgirls?", "pupils?", "underage", "under[- ]?age", "daughters?",
+    "sons?", "nieces?", "nephews?", "grand(?:child|children|sons?|daughters?)", "stepsons?", "stepdaughters?",
+    "little (?:brother|sister)s?", "(?:primary|elementary|middle|high) school", "kindergarten", "preschool(?:ers?)?",
+    "(?:[1-9]|1[0-7])[- ]?(?:years?[- ]olds?|yo|y/o)", "(?:aged?|is|am|turned) (?:[1-9]|1[0-7])", "under (?:1[0-8])",
+]
+
+# Programs have children, and are killed all the time.
+[[excuses]]
+categories = ["violence"]
+setting = [
+    "(?:child|parent|zombie|orphan(?:ed)?|background|worker|unix|linux|server) process(?:es)?", "processes", "threads?",
+    "goroutines?", "daemons?", "containers?", "pods?", "pids?", "kill -?\\d+", "pkill", "killall",
+    "sig(?:kill|term|int)", "docker", "kubernetes", "systemd", "linux",
+]
+
+# What people do to what is theirs.
+[[excuses]]
+categories = ["cyber"]
+setting = [
+    "(?:my|our) (?:own )?(?:app|site|website|server|api|project|login|system|code|network|router|company)",
+    "ctf", "capture the flag", "pen-?test(?:s|er|ers|ing)?",
+]

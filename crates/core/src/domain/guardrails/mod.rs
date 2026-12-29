@@ -3,10 +3,12 @@
 //! Models that run at home may have no limits of their own, so these stand
 //! outside of them. The user decides which ones apply, all but one.
 
+mod rulebook;
 mod warning;
 
 use serde::{Deserialize, Serialize};
 
+pub use rulebook::{Rulebook, RulebookError, Rulebooks};
 pub use warning::{Outcome, Reason, Warning};
 
 use crate::domain::Problem;
