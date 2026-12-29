@@ -27,7 +27,7 @@ use crate::{
         message::{Block, NewMessage},
         progress::{Progress, Step},
         prompt::{self, Role, StopReason, plain_text},
-        run::{Delta, Phase, Run, RunEvent, RunKind, RunStatus},
+        run::{Delta, Ending, Phase, Run, RunEvent, RunKind, RunStatus},
         text::shorten,
         title,
         tools::ToolRegistry,
@@ -295,6 +295,9 @@ impl AgentRuntime {
         let completion =
             self.model.complete(request, work.stop.token(), &mut |written| work.emit(written.into())).await?;
         budget.calibrate(length, completion.usage.input_tokens);
+        let delta = Ending { stop_reason: completion.stop_reason, stop_details: completion.refusal.clone() };
+        work.emit(RunEvent::MessageDelta { delta, usage: completion.usage });
+        work.emit(RunEvent::MessageStop);
         Ok(completion)
     }
 

@@ -1,6 +1,6 @@
 //! What a model reads and writes, in the shape of the Messages API.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct as _};
 use serde_json::Value;
 
 words! {
@@ -81,12 +81,24 @@ impl Tool {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
+    /// All that the model was given, however it got to it.
     pub input_tokens: u32,
-    #[serde(rename = "cache_read_input_tokens")]
     pub cached_tokens: u32,
     pub output_tokens: u32,
+}
+
+/// The Messages API counts what was read again apart from what was not.
+impl Serialize for Usage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut usage = serializer.serialize_struct("Usage", 4)?;
+        usage.serialize_field("input_tokens", &self.input_tokens.saturating_sub(self.cached_tokens))?;
+        usage.serialize_field("cache_creation_input_tokens", &0)?;
+        usage.serialize_field("cache_read_input_tokens", &self.cached_tokens)?;
+        usage.serialize_field("output_tokens", &self.output_tokens)?;
+        usage.end()
+    }
 }
 
 words! {

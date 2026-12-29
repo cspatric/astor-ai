@@ -8,7 +8,7 @@ use crate::domain::{
     conversation::{Compaction, Mode},
     diff::Diff,
     message::{self, Message},
-    prompt,
+    prompt::{self, Refusal, StopReason, Usage},
 };
 
 words! {
@@ -85,6 +85,11 @@ pub enum RunEvent {
     ContentBlockStop {
         index: usize,
     },
+    MessageDelta {
+        delta: Ending,
+        usage: Usage,
+    },
+    MessageStop,
     /// A finished, saved message. Replaces whatever was streamed for it.
     Message {
         message: Box<Message>,
@@ -127,6 +132,13 @@ pub enum RunEvent {
 pub enum Delta {
     TextDelta { text: String },
     InputJsonDelta { partial_json: String },
+}
+
+/// How a message ended.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ending {
+    pub stop_reason: StopReason,
+    pub stop_details: Option<Refusal>,
 }
 
 impl RunEvent {
