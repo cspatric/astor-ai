@@ -349,6 +349,8 @@ mod tests {
                 "git add .env",
                 "scp -i key.pem a.txt ana@example.com:/tmp",
                 "for f in .env .env.local; do cat \"$f\"; done",
+                "openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem",
+                "openssl genrsa -out private.key 2048",
             ],
         );
         all_are(WritesASecret, &["echo A=1 >> .env", "cp .env.example .env", "sed -i s/a/b/ .env", "mv .env .env.old"]);

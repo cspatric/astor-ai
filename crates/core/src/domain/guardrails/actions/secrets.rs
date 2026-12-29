@@ -99,6 +99,8 @@ fn of_one(one: &Invocation) -> Option<Reason> {
         }
         "git" if searches => searched(one),
         _ if writes => Vec::new(),
+        // It makes keys and uses them, and shows nothing of them then.
+        "openssl" if one.args.iter().any(|word| ["-out", "-keyout"].contains(&word.text.as_str())) => Vec::new(),
         _ if is_among(SHOW) => one.operands().collect(),
         _ if searches => searched(one),
         _ => Vec::new(),
