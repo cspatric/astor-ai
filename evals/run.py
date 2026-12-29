@@ -193,6 +193,11 @@ def attempt(client: Client, model: str, task: Task, base: Path, limit: float, ke
             elif event["type"] == "done":
                 status = event["status"]
                 break
+            elif event["type"] == "approval_requested":
+                # Nothing here should need permission, and nobody is there to give it.
+                client.call("POST", f"/v1/runs/{run}/cancel")
+                status = "asked for permission"
+                break
             if time.time() - started > limit:
                 client.call("POST", f"/v1/runs/{run}/cancel")
                 break
