@@ -7,6 +7,7 @@
 
 mod changes;
 mod conversations;
+mod guardrails;
 mod jobs;
 mod memories;
 mod messages;

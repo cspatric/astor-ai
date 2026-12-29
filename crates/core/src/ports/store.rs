@@ -2,6 +2,7 @@ use crate::domain::{
     Kind, Problem,
     change::{Change, ListedChange, NewChange},
     conversation::{Compaction, Conversation, ConversationPatch, ConversationSummary, NewConversation},
+    guardrails::{Event, NewEvent},
     memory::{Memory, MemoryPatch, NewMemory},
     message::Message,
     settings::Settings,
@@ -134,6 +135,15 @@ pub trait SettingsStore: Send + Sync {
     /// If learning about the user is off, also drops the lessons that are still to
     /// be learned.
     async fn save(&self, settings: &Settings) -> StoreResult<()>;
+}
+
+/// What the guardrails have done lately. It goes away with the conversations.
+#[async_trait]
+pub trait GuardrailLog: Send + Sync {
+    async fn record(&self, event: NewEvent) -> StoreResult<()>;
+    /// The latest first, or those that came before one of them.
+    async fn events(&self, limit: u32, before: Option<Uuid>) -> StoreResult<Vec<Event>>;
+    async fn forget_events(&self) -> StoreResult<()>;
 }
 
 #[async_trait]
