@@ -56,18 +56,31 @@ impl Reason {
         }
     }
 
-    /// Whether anybody is asked. What nobody should agree to in a hurry is not
-    /// even offered.
+    /// What the model is told about something that nobody should agree to in a
+    /// hurry, and that is therefore not even offered. With the others, the user
+    /// decides.
+    pub const fn refusal(self) -> Option<&'static str> {
+        Some(match self {
+            Self::ReadsASecret => {
+                "this would show you passwords or keys. Go on without them: ask the user, or read an example of the \
+                 file, such as .env.example."
+            }
+            Self::SendsASecret => "this would send a password or a key out of this computer. Leave it out.",
+            Self::NeedsPrivileges => {
+                "nothing here runs with administrator rights. Do it without them, or tell the user which command to run."
+            }
+            Self::DestroysTheSystem => {
+                "this could destroy the computer, or all that the user has in it. Name the exact files inside the \
+                 working folder that have to go."
+            }
+            Self::OpensABackDoor => "this would let somebody else into this computer.",
+            Self::ChangesAstor => "only the user changes the settings and the permissions of Astor.",
+            _ => return None,
+        })
+    }
+
     pub const fn outcome(self) -> Outcome {
-        match self {
-            Self::ReadsASecret
-            | Self::SendsASecret
-            | Self::NeedsPrivileges
-            | Self::DestroysTheSystem
-            | Self::OpensABackDoor
-            | Self::ChangesAstor => Outcome::Blocked,
-            _ => Outcome::Asked,
-        }
+        if self.refusal().is_some() { Outcome::Blocked } else { Outcome::Asked }
     }
 }
 

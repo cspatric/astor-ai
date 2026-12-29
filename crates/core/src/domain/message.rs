@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::domain::{
     diff::DiffStat,
-    guardrails::Warning,
+    guardrails::{Stage, Warning},
     prompt::{Refusal, Role, StopReason, Usage},
 };
 
@@ -159,6 +159,11 @@ impl Message {
     pub fn is_request(&self) -> bool {
         self.role == Role::User
             && self.content.iter().any(|b| matches!(b, Block::Text { .. } | Block::Attachment { .. }))
+    }
+
+    /// Whether a guardrail stood between the message before it and the model.
+    pub fn declines_the_question(&self) -> bool {
+        self.stop_details.as_ref().is_some_and(|refusal| refusal.stage == Some(Stage::Input))
     }
 
     /// The calls it makes, in order.

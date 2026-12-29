@@ -5,7 +5,9 @@
 
 mod actions;
 mod event;
+mod opinion;
 mod passages;
+mod question;
 mod rulebook;
 mod warning;
 
@@ -13,7 +15,9 @@ use serde::{Deserialize, Serialize};
 
 pub use actions::{objections, starts_by_itself};
 pub use event::{Event, NewEvent, Source, Stage, excerpt};
+pub use opinion::Opinion;
 pub use passages::{Pieces, passages};
+pub use question::Question;
 pub use rulebook::{Rulebook, RulebookError, Rulebooks};
 pub use warning::{Outcome, Reason, Warning};
 

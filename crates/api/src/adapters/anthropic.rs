@@ -255,7 +255,7 @@ impl Answer {
                 self.stop_sequence = event.delta.stop_sequence;
                 if let Some(BetaStopDetails::Refusal(details)) = event.delta.stop_details {
                     let category = details.category.map(|category| category.as_str().to_owned());
-                    self.refusal = Some(Refusal { category, explanation: details.explanation });
+                    self.refusal = Some(Refusal { category, explanation: details.explanation, stage: None });
                 }
                 if let Some(usage) = event.usage {
                     self.count(usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens);
@@ -467,7 +467,8 @@ mod tests {
         let details = json!({ "type": "refusal", "category": "cyber", "explanation": "It could do harm." });
         let delta = json!({ "stop_reason": "refusal", "stop_sequence": null, "stop_details": details });
         let (_, done) = read(&[json!({ "type": "message_delta", "delta": delta, "usage": { "output_tokens": 0 } })]);
-        let refusal = Refusal { category: Some("cyber".into()), explanation: Some("It could do harm.".into()) };
+        let refusal =
+            Refusal { category: Some("cyber".into()), explanation: Some("It could do harm.".into()), stage: None };
         assert_eq!((done.stop_reason, done.refusal), (StopReason::Refusal, Some(refusal)));
     }
 }

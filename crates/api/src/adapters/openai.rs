@@ -320,7 +320,7 @@ impl Answer {
             _ if declined => StopReason::Refusal,
             stop => stop.unwrap_or(StopReason::EndTurn),
         };
-        let refusal = declined.then_some(Refusal { category: None, explanation: self.refusal });
+        let refusal = declined.then_some(Refusal { explanation: self.refusal, ..Refusal::default() });
         Completion { refusal, usage: self.usage, ..self.draft.finish(stop, None, on_written) }
     }
 }
@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(read(&[delta(&cut, None), delta(&json!({}), Some("length"))]).1.defects["t1"], Defect::CutOff);
         let (_, done) =
             read(&[delta(&json!({ "refusal": "I can" }), None), delta(&json!({ "refusal": "not." }), Some("stop"))]);
-        let refusal = Refusal { category: None, explanation: Some("I cannot.".into()) };
+        let refusal = Refusal { explanation: Some("I cannot.".into()), ..Refusal::default() };
         assert_eq!((done.stop_reason, done.refusal), (StopReason::Refusal, Some(refusal)));
         assert_eq!(read(&[delta(&json!({}), Some("content_filter"))]).1.stop_reason, StopReason::Refusal);
     }

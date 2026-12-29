@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct as _};
 use serde_json::Value;
 
+use crate::domain::guardrails::Stage;
+
 words! {
     pub enum Role {
         User = "user",
@@ -122,6 +124,9 @@ pub struct Refusal {
     pub category: Option<String>,
     /// For a person to read.
     pub explanation: Option<String>,
+    /// Whether it was the question or the answer, when a guardrail declined it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
 }
 
 /// The text among these blocks, without the calls.
