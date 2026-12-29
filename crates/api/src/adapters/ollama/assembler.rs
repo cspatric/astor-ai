@@ -221,6 +221,11 @@ impl Assembler {
     }
 
     fn unreadable(&mut self, text: &str, out: &mut Vec<Written>) {
+        if text.is_empty() && !self.blocks.is_empty() {
+            // Some models open a call when they have nothing left to say. Told
+            // that something is wrong with it, they say everything again.
+            return;
+        }
         self.start_call("invalid", true, out);
         let index = self.blocks.len();
         let Some(call) = self.call.take() else { return };
@@ -362,8 +367,10 @@ impl Vocabulary for Names {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::prompt::neutralize, *};
+    use astor_core::domain::prompt::plain_text;
     use serde_json::json;
+
+    use super::{super::prompt::neutralize, *};
 
     fn tools() -> Arc<[Tool]> {
         let tool = |name: &str, properties: Value| Tool {
@@ -466,8 +473,20 @@ mod tests {
             "<tool_call>\n<function=write_file>\n<parameter=path>\na\n</parameter>\n<parameter=content>\nhalf",
         );
         assert_eq!(cut.defects.values().collect::<Vec<_>>(), [&Defect::CutOff]);
-        let bad = assemble("<tool_call>\n???\n</tool_call>");
-        assert_eq!(bad.defects.values().collect::<Vec<_>>(), [&Defect::Unreadable]);
+        for unreadable in ["<tool_call>\n???\n</tool_call>", "Hello.\n<tool_call>\n???\n</tool_call>", "<tool_call>\n"]
+        {
+            let bad = assemble(unreadable);
+            assert_eq!(bad.defects.values().collect::<Vec<_>>(), [&Defect::Unreadable], "{unreadable}");
+        }
+    }
+
+    #[test]
+    fn a_call_with_nothing_in_it_is_not_one_after_an_answer() {
+        for nothing in ["<tool_call>\n</tool_call>", "<tool_call>\n", "<tool_call>"] {
+            let done = assemble(&format!("Hello.\n{nothing}"));
+            assert_eq!((done.blocks.len(), plain_text(&done.blocks).as_str()), (1, "Hello."), "{nothing}");
+            assert!(done.defects.is_empty() && !done.clean, "{nothing}");
+        }
     }
 
     #[test]
