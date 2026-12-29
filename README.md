@@ -221,4 +221,5 @@ Phonon, Qwen3-TTS, and Qwen3Guard under Apache 2.0, Silero VAD under MIT, and Sm
 voices run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
 [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use. Searches go through
-[SearXNG](https://github.com/searxng/searxng), which runs unchanged in a container of its own, under AGPL 3.0.
+[SearXNG](https://github.com/searxng/searxng), which runs in a container of its own, under AGPL 3.0, with nothing changed
+but its settings.

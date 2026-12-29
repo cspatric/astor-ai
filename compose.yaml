@@ -135,7 +135,7 @@ services:
   # Asks several search engines at the same time, for the browser and nobody else.
   search:
     <<: *hardened
-    image: searxng/searxng:2026.12.26-34c191342@sha256:65fbc80818551d6709ec3e231a4c33fa10fa51102be750fae1cffa0f5d29103b
+    build: { context: docker, dockerfile: search.Dockerfile }
     user: "977:977"
     # It wants a secret for the links that it signs, which nobody opens here, so
     # it gets another one at each start.
@@ -143,7 +143,6 @@ services:
       - sh
       - -c
       - SEARXNG_SECRET="$$(head -c 32 /dev/urandom | base64)" exec /usr/local/searxng/entrypoint.sh
-    volumes: ["./docker/searxng:/etc/searxng:ro"]
     tmpfs: ["/tmp", "/var/cache/searxng:uid=977,gid=977"]
     networks: [internet]
     mem_limit: 256m
