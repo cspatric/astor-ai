@@ -17,6 +17,8 @@ pub struct Model {
     pub can_think: bool,
     /// It takes pictures as well as words.
     pub sees: bool,
+    /// It was made to program.
+    pub codes: bool,
     pub parameters: String,
     pub quantization: String,
     pub size_bytes: u64,

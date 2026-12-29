@@ -86,6 +86,11 @@ impl Dialect {
         matches!(self, Self::Qwen35 | Self::Qwen38)
     }
 
+    /// Whether its models were made to program.
+    pub fn codes(self) -> bool {
+        matches!(self, Self::Coder | Self::CoderNext)
+    }
+
     pub fn calls(self) -> Syntax {
         match self {
             Self::Coder | Self::CoderNext | Self::Qwen35 | Self::Qwen38 => Syntax::Tags,

@@ -79,6 +79,7 @@ impl Described {
                 thinks: dialect.reasoning() == Reasoning::Always,
                 can_think: dialect.reasoning() == Reasoning::Either,
                 sees: dialect.sees() && show.capabilities.iter().any(|able| able == "vision"),
+                codes: dialect.codes(),
                 parameters: show.details.parameter_size.clone(),
                 quantization: show.details.quantization_level.clone(),
                 size_bytes: tag.size,
