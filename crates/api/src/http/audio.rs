@@ -14,7 +14,11 @@ use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{App, error::ApiResult, extract::Json};
+use super::{
+    App,
+    error::ApiResult,
+    extract::{Json, Query},
+};
 use crate::adapters::{Speech, speech};
 
 type Shared = State<Arc<App>>;
@@ -25,14 +29,16 @@ fn service(app: &App) -> ApiResult<&Speech> {
 
 pub async fn transcribe(State(app): Shared, mut form: Multipart) -> ApiResult<Answer<Value>> {
     let service = service(&app)?;
-    let mut audio = None;
+    let (mut audio, mut language) = (None, None);
     while let Some(field) = form.next_field().await? {
-        if field.name() == Some("file") {
-            audio = Some(field.bytes().await?);
+        match field.name() {
+            Some("file") => audio = Some(field.bytes().await?),
+            Some("language") => language = Some(field.text().await?),
+            _ => {}
         }
     }
     let wav = audio.filter(|bytes| bytes.starts_with(b"RIFF")).ok_or_else(speech::not_audio)?;
-    Ok(Answer(json!({ "text": service.transcribe(wav).await? })))
+    Ok(Answer(json!({ "text": service.transcribe(wav, language.as_deref()).await? })))
 }
 
 /// The voices that can read answers.
@@ -59,12 +65,20 @@ pub async fn speak(State(app): Shared, Json(body): Json<Speak>) -> ApiResult<Res
     Ok((speaker, [(header::CONTENT_TYPE, "audio/pcm")], Body::from_stream(sound)).into_response())
 }
 
+#[derive(Deserialize)]
+pub struct Listen {
+    /// The language that is going to be spoken, as in "pt-BR".
+    language: Option<String>,
+}
+
 /// A conversation: the microphone goes one way, and what was understood comes
 /// back. The two ends speak WebSocket to each other, and this only connects them.
-pub async fn listen(State(app): Shared, mut request: Request) -> ApiResult<Response> {
+pub async fn listen(State(app): Shared, Query(wanted): Query<Listen>, mut request: Request) -> ApiResult<Response> {
     let settings = app.settings.load().await?;
     let asked = [header::CONNECTION, header::UPGRADE, header::SEC_WEBSOCKET_KEY, header::SEC_WEBSOCKET_VERSION];
-    let answer = service(&app)?.listen(only(request.headers(), &asked), &settings.voices(), settings.linger()).await?;
+    let headers = only(request.headers(), &asked);
+    let language = wanted.language.as_deref();
+    let answer = service(&app)?.listen(headers, language, &settings.voices(), settings.linger()).await?;
     if answer.status() != StatusCode::SWITCHING_PROTOCOLS {
         return Err(Problem::invalid("invalid_request", "This address only speaks WebSocket.").into());
     }

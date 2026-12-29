@@ -331,10 +331,10 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 
 | | | |
 |---|---|---|
-| `POST` | `/v1/audio/transcriptions` | The `text` of a recording: a form with a `file`, in WAV, mono, 16 bits, 16 kHz |
+| `POST` | `/v1/audio/transcriptions` | The `text` of a recording: a form with a `file`, in WAV, mono, 16 bits, 16 kHz, and a `language` if you know it |
 | `POST` | `/v1/audio/speech` | Reads `input` out loud, up to 2000 characters |
 | `GET` | `/v1/audio/voices` | The voices, from the best to the lightest |
-| `GET` | `/v1/audio/listen` | A WebSocket for a spoken conversation |
+| `GET` | `/v1/audio/listen` | A WebSocket for a spoken conversation. Takes a `language` too |
 
 Speech comes as it is made, in raw samples of 16 bits at 24 kHz, mono. It is in the `voice` that you ask for, or else in
 the one that the settings have for the language of the text. A short text may be in any language, so send what came
@@ -343,6 +343,12 @@ headers `voice` and `content-language` of the answer say who speaks, and what.
 
 A voice has `id`, `name`, `about`, its language and country in `locale`, its `engine`, and `lifelike`, for the ones that
 breathe.
+
+The `language` is the one that is going to be spoken, as a tag such as `pt-BR`: a field of the form, or a parameter in
+the address, as in `/v1/audio/listen?language=pt-BR`. Only what comes before the `-` counts. The known ones are English,
+French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese, Japanese, Korean, Vietnamese, and Arabic.
+With any other, Astor finds out by itself which of these it hears. Without a `language`, or with something that is not a
+tag, it listens in the main one of the speech service: English, unless it was built with another.
 
 Send `/v1/audio/listen` the microphone in binary messages, with samples like the ones above but at 16 kHz, and it
 answers in JSON:

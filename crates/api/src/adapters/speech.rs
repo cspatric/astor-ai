@@ -1,7 +1,10 @@
 //! Client for the speech service, which listens and speaks on this computer:
 //! what is said near the microphone never leaves it.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use astor_core::{
     domain::{Kind, Problem},
@@ -9,6 +12,7 @@ use astor_core::{
 };
 use bytes::Bytes;
 use futures_util::Stream;
+use regex::Regex;
 use reqwest::{
     Response, StatusCode,
     header::{CONTENT_LANGUAGE, HeaderMap},
@@ -39,8 +43,9 @@ impl Speech {
         request.send().await.is_ok_and(|response| response.status().is_success())
     }
 
-    pub async fn transcribe(&self, wav: Bytes) -> Result<String, Problem> {
-        let request = self.0.post("/transcriptions").body(wav).timeout(Duration::from_mins(5));
+    pub async fn transcribe(&self, wav: Bytes, language: Option<&str>) -> Result<String, Problem> {
+        let request =
+            self.0.post("/transcriptions").query(&heard_in(language)).body(wav).timeout(Duration::from_mins(5));
         let response = request.send().await.map_err(lost)?;
         if response.status() == StatusCode::BAD_REQUEST {
             return Err(not_audio());
@@ -86,9 +91,24 @@ impl Speech {
     }
 
     /// Opens a conversation by voice, with the headers of the page that asked.
-    pub async fn listen(&self, headers: HeaderMap, voices: &[String], linger: Duration) -> Result<Response, Problem> {
-        self.0.get("/listen").query(&chosen(voices)).query(&lasting(linger)).headers(headers).send().await.map_err(lost)
+    pub async fn listen(
+        &self,
+        headers: HeaderMap,
+        language: Option<&str>,
+        voices: &[String],
+        linger: Duration,
+    ) -> Result<Response, Problem> {
+        let request = self.0.get("/listen").query(&heard_in(language)).query(&chosen(voices)).query(&lasting(linger));
+        request.headers(headers).send().await.map_err(lost)
     }
+}
+
+/// The language that is going to be spoken, as in "pt-BR". What does not look like
+/// a tag is left out: it says nothing, and is no reason to refuse to listen.
+fn heard_in(language: Option<&str>) -> [(&'static str, Option<&str>); 1] {
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,5}$").expect("valid pattern"));
+    [("language", language.filter(|tag| TAG.is_match(tag)))]
 }
 
 fn chosen(voices: &[String]) -> [(&'static str, String); 1] {

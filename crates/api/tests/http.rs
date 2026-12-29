@@ -468,8 +468,8 @@ async fn a_conversation_by_voice_goes_through_unless_another_website_asks() {
     let ask = async |origin: &str| {
         let mut socket = TcpStream::connect(host).await.unwrap();
         let head = format!(
-            "GET /v1/audio/listen HTTP/1.1\r\nhost: {host}\r\norigin: {origin}\r\nconnection: Upgrade\r\n\
-             upgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: abc\r\n\r\n"
+            "GET /v1/audio/listen?language=pt-BR HTTP/1.1\r\nhost: {host}\r\norigin: {origin}\r\n\
+             connection: Upgrade\r\nupgrade: websocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: abc\r\n\r\n"
         );
         socket.write_all(head.as_bytes()).await.unwrap();
         let mut answer = vec![0; 4096];
@@ -486,5 +486,28 @@ async fn a_conversation_by_voice_goes_through_unless_another_website_asks() {
     socket.read_exact(&mut echo).await.unwrap();
     assert_eq!(&echo, b"microphone");
     drop(socket);
-    assert!(request.await.unwrap().contains("sec-websocket-key: abc"));
+    let request = request.await.unwrap();
+    assert!(request.starts_with("GET /listen?language=pt-BR&voices=&linger=60 "), "{request}");
+    assert!(request.contains("sec-websocket-key: abc"));
+}
+
+#[tokio::test]
+async fn a_recording_is_understood_in_the_language_that_the_page_says() {
+    let long = "en-".repeat(20_000);
+    // What is not the name of a language is no reason to refuse to listen.
+    for (language, passed_on) in [("pt-BR", "?language=pt-BR"), ("", ""), ("en\r\nx: y", ""), (&long, "")] {
+        let (address, request) = answer_once("HTTP/1.1 200 OK\r\ncontent-length: 14\r\n\r\n{\"text\":\"Hi.\"}").await;
+        let app = TestApp::with(Setup { speech: Some(&address), ..Setup::default() }).await;
+        let part = |head: &str, content: &str| {
+            format!("--part\r\ncontent-disposition: form-data; {head}\r\n\r\n{content}\r\n")
+        };
+        let form =
+            part("name=\"file\"; filename=\"a.wav\"", "RIFF") + &part("name=\"language\"", language) + "--part--";
+        let asked = app.http.post(format!("{}/v1/audio/transcriptions", app.url));
+        let asked = asked.header("content-type", "multipart/form-data; boundary=part").body(form);
+        let answer = asked.send().await.unwrap();
+        assert_eq!(answer.json::<Value>().await.unwrap(), json!({ "text": "Hi." }));
+        let request = request.await.unwrap();
+        assert!(request.starts_with(&format!("POST /transcriptions{passed_on} HTTP/1.1\r\n")), "{request}");
+    }
 }

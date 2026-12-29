@@ -13,5 +13,6 @@ The first version of the backend:
 - A memory of what the user says about themselves, which they can see, correct, and erase.
 - Guardrails around every model, about what is asked, what is answered, and what the agent does, which can be turned off.
 - Speech in both directions: dictation, spoken conversations that can be interrupted, and three voice engines, with a voice for each language.
+- Listening in the language that each recording or conversation asks for. The recognizer knows 14, and with any other it finds out by itself which of them it hears.
 - An endpoint in the format of the Messages API, close enough for its official SDKs.
 - A gateway to the models, which also reaches Claude and servers of the Chat Completions API when there is a key for them.
