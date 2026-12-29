@@ -56,6 +56,7 @@ async fn a_question_about_something_new_is_answered_with_what_is_found() {
     assert_eq!(app.get(&chat).await["messages"][2]["content"][0]["sources"], found[0]["sources"]);
 
     let turns = app.model.turns();
+    assert!(turns[0].contains("search before you answer") && turns[0].contains("\nToday: 20"), "{}", turns[0]);
     assert!(turns[1].contains("1. Doom, a review\nhttps://films.example/doom\nIt opened on Thursday."));
     assert!(turns[2].contains("First part.\n</web_page>") && turns[2].contains("same url and offset 4000."));
     assert!(turns.windows(2).all(|turns| turns[1].starts_with(turns[0].trim_end())), "the cache is still good");
