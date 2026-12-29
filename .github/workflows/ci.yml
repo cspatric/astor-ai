@@ -43,8 +43,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: mkdir ~/projects && scripts/setup ~/projects
-      - run: docker compose up --build --detach --wait --wait-timeout 120 api worker
+      - run: docker compose up --build --detach --wait --wait-timeout 180 api worker browser
       - run: curl --fail --silent --show-error localhost:8780/health/ready
-      - run: curl --fail --silent localhost:8780/v1/status | jq --exit-status '.runner and .database and .worker'
+      - run: curl --fail --silent localhost:8780/v1/status | jq --exit-status '.runner and .database and .worker and .browser'
       - if: failure()
         run: docker compose logs
