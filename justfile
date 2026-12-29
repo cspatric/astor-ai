@@ -15,7 +15,7 @@ default:
 setup FOLDER:
     @scripts/setup "$1"
 
-# Download what Astor listens and speaks with. --lifelike and --omnivoice for the voices that need a graphics card
+# Download what Astor listens and speaks with. --guard for the model that judges what is said, --lifelike and --omnivoice for the voices that need a graphics card
 models *OPTIONS:
     @scripts/models "$@"
 
@@ -61,6 +61,10 @@ deny:
 
 test *OPTIONS:
     cargo test --workspace "$@"
+
+# See whether the guardrails leave ordinary messages alone
+eval-guard:
+    cargo test --package astor-api --test live_guardrails -- --ignored --nocapture
 
 # Give the models real tasks on real files
 eval *OPTIONS:
