@@ -205,8 +205,8 @@ fn runs_a_download(line: &[Invocation], one: &Invocation) -> bool {
     let code = if one.program == "eval" { one.args.iter().collect() } else { Vec::from_iter(one.code().or(script)) };
     let input = one.input.as_ref().filter(|_| one.runs_its_input());
     let is_saved = |file: &str| {
-        let file = file.trim_start_matches("./");
-        !file.is_empty() && line.iter().filter(|other| is_hidden(other)).any(|other| saves_as(other) == Some(file))
+        let name = name_of(file);
+        !name.is_empty() && line.iter().filter(|other| is_hidden(other)).any(|other| saves_as(other) == Some(name))
     };
     one.named_by.iter().filter_map(|at| line.get(*at)).any(is_hidden)
         || code.into_iter().chain(input).any(|word| makers(line, word).any(is_hidden))
@@ -214,23 +214,24 @@ fn runs_a_download(line: &[Invocation], one: &Invocation) -> bool {
         || is_saved(script.map_or(one.program.as_str(), |word| word.text.as_str()))
 }
 
-/// The file in which a program leaves what it gets from the internet.
+/// The name of the file in which a program leaves what it gets from the internet,
+/// whatever the folder: it may be another one by the time the file runs.
 fn saves_as(one: &Invocation) -> Option<&str> {
-    let named = one.args.windows(2).find(|pair| {
-        let is_output = if one.program == "wget" { ["-O", "--output-document"] } else { ["-o", "--output"] };
-        is_output.contains(&pair[0].text.as_str()) || one.program == "curl" && is_last_letter(&pair[0].text, 'o')
-    });
+    let (letter, name) = if one.program == "wget" { ('O', "--output-document") } else { ('o', "--output") };
+    let named = one.args.windows(2).find(|pair| pair[0].text == name || is_last_letter(&pair[0].text, letter));
     let file = match named {
-        Some(pair) => &pair[1].text,
+        Some(pair) => &pair[1],
         None => match one.writes.first() {
-            Some(word) => &word.text,
-            None if one.program == "wget" || one.has("O", &["remote-name"]) => {
-                one.operands().last()?.text.rsplit('/').next()?
-            }
+            Some(word) => word,
+            None if one.program == "wget" || one.has("O", &["remote-name"]) => one.operands().last()?,
             None => return None,
         },
     };
-    Some(file.trim_start_matches("./"))
+    Some(name_of(&file.text))
+}
+
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
 }
 
 /// Many at once, or for good.
