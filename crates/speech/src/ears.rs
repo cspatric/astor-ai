@@ -199,8 +199,7 @@ impl Ear {
                 None => return Err(error.into()),
             },
         };
-        // Noise can come out as a lone punctuation mark.
-        Ok(if text.contains(char::is_alphanumeric) { text.trim().to_owned() } else { String::new() })
+        Ok(clean(&text).to_owned())
     }
 
     /// Whether the speaker sounds done, going by the intonation.
@@ -219,6 +218,15 @@ impl Ear {
         }
         Ok(said)
     }
+}
+
+/// What was said, out of what a transcriber writes.
+fn clean(text: &str) -> &str {
+    // Qwen3-ASR has two marks for the end, and the library only stops at the other
+    // one: what comes next is about something else.
+    let text = text.split("<|endoftext|>").next().unwrap_or_default().trim();
+    // Noise can come out as a lone punctuation mark.
+    if text.contains(char::is_alphanumeric) { text } else { "" }
 }
 
 fn load(file: &Path) -> anyhow::Result<Model> {
@@ -267,6 +275,13 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_was_said_is_kept() {
+        for (written, heard) in [(" Hi. ", "Hi."), ("…", ""), ("In the mor<|endoftext|>Human Rights", "In the mor")] {
+            assert_eq!(clean(written), heard);
+        }
+    }
 
     #[test]
     fn a_long_recording_is_read_in_parts_cut_at_silences() {
