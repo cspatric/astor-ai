@@ -16,7 +16,7 @@ use crate::{
         budget::Budget,
         change::NewChange,
         conversation::Conversation,
-        diff,
+        diagram, diff,
         guardrails::{Category, Warning},
         message::{Block, Call, ChangeSummary, Defect, Message, ResultDetails},
         output,
@@ -142,6 +142,9 @@ impl ToolExecutor {
                  with the first part, then add the rest with edit_file."
                     .to_owned(),
             ),
+            Some(Defect::CutOff) if access == Access::Show => {
+                Some("the call was cut off before it ended, so nothing was drawn. Draw a smaller one.".to_owned())
+            }
             _ => {
                 let (mode, web_access) = (scene.conversation.mode, scene.settings.web_access);
                 self.tools.validate(mode, web_access, &call.name, &call.input).err()
@@ -177,6 +180,7 @@ impl ToolExecutor {
         work.emit(RunEvent::ToolStart { tool_use_id: call.id.clone() });
         let (outcome, mut details) = match (call.name.as_str(), &self.web) {
             (tool::RUN_COMMAND, _) => self.run_command(work, call, request, budget).await?,
+            (tool::DRAW_DIAGRAM, _) => (show_diagram(call), ResultDetails::default()),
             (tool::WEB_SEARCH | tool::WEB_FETCH, Some(web)) => {
                 let appetite =
                     internet::Appetite { effort: conversation.effort, max_bytes: budget.tool_output_bytes() };
@@ -241,6 +245,13 @@ impl ToolExecutor {
         let details = ResultDetails { exit_code: ending.code, timed_out: ending.timed_out, ..ResultDetails::default() };
         Ok((ToolOutcome { content, is_error: ending.code != Some(0), change: None }, details))
     }
+}
+
+/// The page draws it from the call, so there is nothing to do but to say so.
+fn show_diagram(call: &Call) -> ToolOutcome {
+    let shown = diagram::show(call.input.get("mermaid").and_then(Value::as_str).unwrap_or_default());
+    let (Ok(content) | Err(content)) = shown;
+    ToolOutcome { content: content.to_owned(), is_error: shown.is_err(), change: None }
 }
 
 /// The call did not run, and the model is told why so that it can do better.

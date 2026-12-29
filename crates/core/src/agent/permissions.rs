@@ -100,7 +100,7 @@ impl PermissionManager {
     fn warning(&self, scene: &Scene, call: &Call, access: Access, file: Option<&str>) -> Option<Warning> {
         let guardrails = &scene.settings.guardrails;
         let mut found = guardrails::objections(call, file);
-        if access != Access::Read && self.gave_orders(&scene.thread) {
+        if !matches!(access, Access::Read | Access::Show) && self.gave_orders(&scene.thread) {
             found.push(Reason::AfterHiddenOrders);
         }
         found.extend(internet::objections(call, &scene.thread));
@@ -201,7 +201,7 @@ fn is_allowed(call: &Call, commands: &[String]) -> bool {
 
 /// `file` is the one that an edit would change.
 fn rule(mode: Mode, access: Access, call: &Call, file: Option<&str>, allowed_commands: &[String]) -> Rule {
-    if matches!(access, Access::Read | Access::Web) {
+    if matches!(access, Access::Read | Access::Web | Access::Show) {
         return Rule::Allow;
     }
     if mode == Mode::Plan {
@@ -241,6 +241,8 @@ mod tests {
             (Mode::Auto, Access::Execute, Rule::Allow),
             (Mode::Plan, Access::Web, Rule::Allow),
             (Mode::Ask, Access::Web, Rule::Allow),
+            (Mode::Plan, Access::Show, Rule::Allow),
+            (Mode::Ask, Access::Show, Rule::Allow),
         ];
         for (mode, access, expected) in table {
             let call = call(json!({"command": "npm test"}));

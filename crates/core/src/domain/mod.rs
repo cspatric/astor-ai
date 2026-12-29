@@ -9,6 +9,7 @@ pub mod addresses;
 pub mod budget;
 pub mod change;
 pub mod conversation;
+pub mod diagram;
 pub mod diff;
 pub mod effort;
 pub mod guardrails;

@@ -15,3 +15,4 @@ so and the old one stays.
 10. [The internet has a container of its own](0010-the-internet-has-a-container-of-its-own.md)
 11. [Guardrails stand outside of the models](0011-guardrails-stand-outside-of-the-models.md)
 12. [Thinking has a budget](0012-thinking-has-a-budget.md)
+13. [A diagram is a call](0013-a-diagram-is-a-call.md)

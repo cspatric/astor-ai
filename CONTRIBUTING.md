@@ -29,7 +29,8 @@ Run them when you change a prompt, a tool, or a dialect, and say what the result
 
 **A tool.** Its name goes in `crates/protocol`. What the model reads about it, and who has to agree before it runs, in
 `crates/core/src/domain/tools.rs`. What it does, in `crates/runner/src/tools`, or in
-`crates/core/src/agent/internet.rs` if it looks something up on the internet.
+`crates/core/src/agent/internet.rs` if it looks something up on the internet. One that only shows something, such as
+`draw_diagram`, needs neither: whoever shows the conversation does it, from the call.
 
 **A search engine.** If SearXNG [knows it](https://docs.searxng.org/user/configured_engines.html), its name goes in
 `docker/searxng/settings.yml`. Something else than SearXNG is an `Engine`, in `crates/browser/src`.

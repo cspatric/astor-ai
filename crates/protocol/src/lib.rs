@@ -16,6 +16,7 @@ pub mod tool {
     pub const SEARCH_FILES: &str = "search_files";
     pub const FIND_FILES: &str = "find_files";
     pub const RUN_COMMAND: &str = "run_command";
+    pub const DRAW_DIAGRAM: &str = "draw_diagram";
     /// As Anthropic calls its own, which do the same.
     pub const WEB_SEARCH: &str = "web_search";
     pub const WEB_FETCH: &str = "web_fetch";

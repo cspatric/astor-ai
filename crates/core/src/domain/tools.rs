@@ -20,6 +20,8 @@ pub enum Access {
     Execute,
     /// Reaches the internet, and changes nothing there.
     Web,
+    /// Puts something before the user, and touches nothing else.
+    Show,
 }
 
 /// Every tool there is. What is not here does not exist for the agent, whatever
@@ -31,7 +33,7 @@ impl ToolRegistry {
         Self(tools.into_iter().collect())
     }
 
-    /// The ones that the runner knows how to carry out.
+    /// The ones that take the runner, or nothing at all.
     pub fn builtin() -> Self {
         Self::new(builtin())
     }
@@ -49,7 +51,7 @@ impl ToolRegistry {
     /// `web_access` is what the user decided about the internet.
     pub fn offered(&self, mode: Mode, web_access: bool) -> Arc<[Tool]> {
         let is_offered = |access| match access {
-            Access::Read => true,
+            Access::Read | Access::Show => true,
             Access::Web => web_access,
             Access::Edit | Access::Execute => mode != Mode::Plan,
         };
@@ -131,7 +133,7 @@ fn web() -> [(Tool, Access); 2] {
     ]
 }
 
-fn builtin() -> [(Tool, Access); 8] {
+fn builtin() -> [(Tool, Access); 9] {
     let time_limit =
         format!("Time limit in seconds: {DEFAULT_COMMAND_SECONDS} by default, {LONGEST_COMMAND_SECONDS} at most.");
     [
@@ -213,6 +215,13 @@ fn builtin() -> [(Tool, Access); 8] {
             }),
             json!(["command"]),
         ),
+        tool(
+            Access::Show,
+            tool::DRAW_DIAGRAM,
+            "Draw a diagram for the user to see: a flowchart, a sequence, classes, states, tables, a timeline, a mind map, a pie chart. The app draws it at once. Not for a picture of something, such as an animal: that goes in an .svg file.",
+            json!({"mermaid": {"type": "string", "description": "The diagram in Mermaid, with each text in double quotes. No colors or styles: the app chooses them."}}),
+            json!(["mermaid"]),
+        ),
     ]
 }
 
@@ -231,9 +240,9 @@ mod tests {
     #[test]
     fn plan_mode_offers_no_way_to_write() {
         let tools = ToolRegistry::builtin().with_web();
-        let reads = |tool: &Tool| matches!(tools.access(&tool.name), Some(Access::Read | Access::Web));
-        assert!(tools.offered(Mode::Plan, true).iter().all(reads));
-        assert_eq!((tools.offered(Mode::Plan, true).len(), tools.offered(Mode::Ask, true).len()), (6, 10));
+        let writes = |tool: &Tool| matches!(tools.access(&tool.name), Some(Access::Edit | Access::Execute));
+        assert!(!tools.offered(Mode::Plan, true).iter().any(writes));
+        assert_eq!((tools.offered(Mode::Plan, true).len(), tools.offered(Mode::Ask, true).len()), (7, 11));
         assert_eq!(tools.access("fly"), None);
     }
 

@@ -163,8 +163,8 @@ works out what comes next. That decision is a pure function, [`Progress::next`](
 ## The agent
 
 A run asks the model for an answer, does what it calls for, shows it the results, and repeats until the model stops
-calling. The model has ten tools: read, list, find, search, edit, write, delete, run a command, and the two of
-[the internet](#the-internet).
+calling. The model has eleven tools: read, list, find, search, edit, write, delete, run a command,
+[draw a diagram](decisions/0013-a-diagram-is-a-call.md), and the two of [the internet](#the-internet).
 
 - **Permission** depends on the mode of the conversation: `plan` only looks, `ask` asks before every edit and command,
   `accept_edits` asks before commands and before edits to what editors run by themselves, and `auto` asks only when a

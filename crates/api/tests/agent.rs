@@ -368,6 +368,23 @@ async fn a_model_that_only_says_what_it_will_do_is_told_to_do_it_once() {
 }
 
 #[tokio::test]
+async fn a_diagram_is_shown_without_asking_anybody() {
+    let app = TestApp::new().await;
+    let draw = |mermaid: &str| Reply::call("draw_diagram", &[("mermaid", mermaid)]);
+    let chat = app.conversation("plan").await;
+    let replies = [draw("+---+\n| A |\n+---+"), draw("flowchart TD\n    A --> B"), Reply::text("There it is.")];
+    app.model.will_reply(replies);
+    let events = app.exchange(&chat, "draw me an if").await;
+    assert_eq!(status(&events), "completed");
+    assert_eq!(of_kind(&events, "approval_requested"), [] as [&Value; 0]);
+    let results = of_kind(&events, "tool_result");
+    let [wrong, right] = results.as_slice() else { panic!("{results:?}") };
+    assert_eq!((&wrong["result"]["is_error"], &right["result"]["is_error"]), (&json!(true), &json!(false)));
+    assert!(app.model.turns()[1].contains("not a diagram in Mermaid"));
+    assert!(app.model.turns()[2].contains("The user is looking at the diagram"));
+}
+
+#[tokio::test]
 async fn read_only_mode_cannot_write() {
     let app = TestApp::new().await;
     app.model.will_reply([write_flower(), Reply::text("I cannot.")]);

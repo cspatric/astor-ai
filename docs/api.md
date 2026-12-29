@@ -102,9 +102,10 @@ When something is [declined](#guardrails), the `stop_reason` is `refusal`, and `
 `explanation`, and the `stage`: `input` for what was asked, and `output` for what was being answered.
 
 The model has these tools: `read_file`, `list_directory`, `find_files`, `search_files`, `edit_file`, `write_file`,
-`delete_file`, and `run_command`. Where there is a browser, and `web_access` is on in the
+`delete_file`, `run_command`, and `draw_diagram`, which takes the diagram in [Mermaid](https://mermaid.js.org). Drawing
+it is up to whoever shows the conversation. Where there is a browser, and `web_access` is on in the
 [settings](#models-folders-and-settings), it also has `web_search`, which takes a `query`, and `web_fetch`, which takes
-the `url` of a page and the `offset` to go on from. They change nothing, so every mode has them.
+the `url` of a page and the `offset` to go on from. These three change nothing, so every mode has them.
 
 ## Messages and answers
 
@@ -309,7 +310,7 @@ A warning has a `category` and a `reason`:
 | `GET` | `/v1/models/{id}` | One of them |
 | `POST` | `/v1/models/unload` | Takes the one in `model` out of memory, and the voice with it. Answers `204` |
 | `GET` | `/v1/providers` | Who serves them: `id`, `name`, `is_remote`, `is_answering`, and how many `models` |
-| `GET` | `/v1/tools` | What the agent can use: `name`, `description`, `input_schema`, and `access`, which is `read`, `edit`, `run`, or `web` |
+| `GET` | `/v1/tools` | What the agent can use: `name`, `description`, `input_schema`, and `access`, which is `read`, `edit`, `run`, `web`, or `show` |
 | `GET` | `/v1/workspaces` | The folders inside `path`, or inside the one that you allowed: `path`, `parent`, and `folders`, each with `name`, `path`, and `is_project` |
 | `GET` | `/v1/workspaces/files` | Up to 12 files of a `workspace` that match `query` |
 | `GET` | `/v1/settings` | |
