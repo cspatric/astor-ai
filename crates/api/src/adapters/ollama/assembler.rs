@@ -265,7 +265,7 @@ fn coerce(text: &str, schema: Option<&Value>) -> Value {
 
 /// Names other agents use for the same tools. Models trained on many of them
 /// mix the names up, and the intent is clear.
-const TOOL_ALIASES: [(&str, &[&str]); 8] = [
+const TOOL_ALIASES: [(&str, &[&str]); 10] = [
     ("read_file", &["read", "cat", "open_file", "view", "view_file", "read_many_files"]),
     ("write_file", &["write", "create_file", "create_new_file", "write_to_file", "save_file", "overwrite_file"]),
     (
@@ -287,9 +287,11 @@ const TOOL_ALIASES: [(&str, &[&str]); 8] = [
     ("search_files", &["grep", "grep_search", "search", "search_file_content", "ripgrep"]),
     ("find_files", &["glob", "find", "file_search", "glob_search"]),
     ("run_command", &["bash", "shell", "run_shell_command", "execute_command", "run_terminal_command", "terminal"]),
+    ("web_search", &["websearch", "search_web", "google_web_search", "google_search", "internet_search"]),
+    ("web_fetch", &["webfetch", "fetch", "fetch_url", "fetch_webpage", "fetch_url_content", "read_url", "open_url"]),
 ];
 
-const PARAM_ALIASES: [(&str, &[&str]); 6] = [
+const PARAM_ALIASES: [(&str, &[&str]); 8] = [
     (
         "path",
         &[
@@ -314,6 +316,8 @@ const PARAM_ALIASES: [(&str, &[&str]); 6] = [
     ("new_string", &["new_str", "new_text", "new", "replace", "new_content", "newString", "replacement"]),
     ("command", &["cmd", "script", "bash_command"]),
     ("pattern", &["query", "regex", "glob_pattern", "search_pattern", "search_term"]),
+    ("query", &["q", "search_query", "search_term", "keywords"]),
+    ("url", &["uri", "link", "address"]),
 ];
 
 fn tool_name(tools: &[Tool], raw: &str) -> Option<String> {
@@ -375,6 +379,7 @@ mod tests {
                 json!({"path": {"type": "string"}, "old_string": {"type": "string"},
                        "new_string": {"type": "string"}, "replace_all": {"type": "boolean"}}),
             ),
+            tool("web_fetch", json!({"url": {"type": "string"}, "offset": {"type": "integer"}})),
         ]
         .into()
     }
@@ -440,6 +445,11 @@ mod tests {
             only_call(&done),
             ("edit_file", &json!({"path": "info.md", "new_string": "flower", "old_string": "a\nb"}))
         );
+
+        let done = assemble(
+            "<tool_call>\n<function=WebFetch>\n<parameter=link>\nhttps://a.example\n</parameter>\n</function>\n</tool_call>",
+        );
+        assert_eq!(only_call(&done), ("web_fetch", &json!({"url": "https://a.example"})));
     }
 
     #[test]
