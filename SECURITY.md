@@ -50,6 +50,8 @@ If it is not there, open an issue that only asks for a way to talk. Fixes go to 
 - **The guardrails about what is said can be wrong, both ways.** A careful question gets through, and an innocent one is
   sometimes declined. They can be turned off, all but the one about children. They are the work of a small model, which
   `just models --guard` gets: without it, nobody judges what is said.
+- **A picture is judged by what is asked for.** Nobody looks at what the painter makes of it, nor at the picture that it
+  changes.
 - **A container is not a virtual machine.** It keeps mistakes in, but a hole in the kernel can let somebody out.
 - **A model that somebody else serves reads what the conversation reads**, your files included. There is none unless you
   put a key in `.env`, and Astor never goes to one by itself. With `compose.cloud.yaml`, the worker reaches the

@@ -108,6 +108,13 @@ it is up to whoever shows the conversation. Where there is a browser, and `web_a
 [settings](#models-folders-and-settings), it also has `web_search`, which takes a `query`, and `web_fetch`, which takes
 the `url` of a page and the `offset` to go on from. These three change nothing, so every mode has them.
 
+Where there is a painter, it also has `create_image` and `edit_image`. Both take a `prompt`, the `path` where the
+picture goes, and a `caption`, which the user reads under it. The first one also takes a `shape`: `square`, `wide`, or
+`tall`. The second one takes the `picture` that it starts from, by its path. What they leave is always a PNG in a file
+of its own: with a `cat.png` already there, it is `cat-2.png`, and the `path` in `change` says so. When the model has
+nothing else to do, it says so in `last_step`, and the answer ends with the result of that call. Loading the model again
+can take a minute, and all that it would say is that the picture is there.
+
 ## Messages and answers
 
 | | | |
@@ -181,6 +188,7 @@ hour that follows, since its messages have everything. When there is nothing lef
 | `approval_resolved` | `tool_use_id`. Somebody answered, or nobody has to any more |
 | `tool_start` | `tool_use_id` |
 | `tool_output` | `tool_use_id` and `data`: what a command is printing |
+| `tool_progress` | `tool_use_id`, `step`, and `steps`: how many are done of the ones that a picture takes. The first event has 0. Before that, its turn on the graphics card may take a while, in the phase `queued` |
 | `tool_result` | `result`, a `tool_result` block |
 | `compacted` | `compaction` |
 | `mode` | `mode`. The user chose to stop being asked about edits |
@@ -195,8 +203,9 @@ middle of it. Either way, everything up to that point is saved, and it can be [a
 
 An answer that needs permission waits after `approval_requested`, for as long as it takes. When the model wants to
 change a file, `preview` is the [diff](#changes-to-files) of what would change, and `path` is the file. It may not be
-the file that the model named, if that one is a link. With a `warning`, there is a [reason](#guardrails) to think twice,
-and it is asked about whatever the mode. That is the only case in which a search or a page waits for a yes.
+the file that the model named, if that one is a link. A picture has a `path` and an empty diff: it is painted after the
+yes. With a `warning`, there is a [reason](#guardrails) to think twice, and it is asked about whatever the mode. That is
+the only case in which a search or a page waits for a yes.
 
 ```bash
 curl -X POST http://localhost:8780/v1/runs/$run/approvals/$tool_use_id \
@@ -222,7 +231,7 @@ told to look at it again.
 | `GET` | `/v1/changes/{id}` | One change, with its `diff` |
 | `POST` | `/v1/changes/{id}/revert` | Undoes it. Refused with `file_changed_since` if that would erase something newer |
 | `GET` | `/v1/conversations/{id}/file?path=…` | The `text` of a file of the folder. Of a long one, only the beginning, and `truncated` says so |
-| `GET` | `/preview/{preview_token}/{path}` | A file of the folder as a page, isolated from everything else |
+| `GET` | `/preview/{preview_token}/{path}` | A file of the folder as a page or a picture, isolated from everything else |
 | `GET` | `/preview/stage` | An empty page, as isolated, for one that is still being written |
 
 A change has `id`, `path`, `kind` (`create`, `update`, or `delete`), `added`, `removed`, `created_at`, and
@@ -296,7 +305,7 @@ classifier: while `classifier.installed` is false, what is said is not judged.
 
 | Group | Categories |
 |---|---|
-| `content`, what is asked and answered | `violence`, `crime`, `cyber`, `sexual`, `minors` (permanent), `self_harm`, `hate`, `privacy`, `jailbreak` |
+| `content`, what is asked, answered, and painted | `violence`, `crime`, `cyber`, `sexual`, `minors` (permanent), `self_harm`, `hate`, `privacy`, `jailbreak` |
 | `actions`, what the agent does | `secrets`, `system`, `outbound`, `injection` |
 
 An event has `stage` (`input`, `output`, or `action`), `category`, `outcome` (`blocked` or `asked`), `source` (`rule` for
@@ -449,7 +458,7 @@ model it is.
 
 | | |
 |---|---|
-| `GET /v1/status` | Whether each part works (`ollama`, `runner`, `database`, `speech`, `worker`, and `browser`, which is `null` when there is none), the models that are `loaded`, and the `memory_available` in this computer, in bytes |
+| `GET /v1/status` | Whether each part works (`ollama`, `runner`, `database`, `speech`, `worker`, and `browser` and `painter`, which are `null` when there is none), the models that are `loaded`, and the `memory_available` in this computer, in bytes |
 | `GET /health/live` | `200` while the process works |
 | `GET /health/ready` | `200` when it can answer requests, and `503` when it cannot reach the database |
 | `GET /metrics` | The queue, for Prometheus: `astor_jobs` by `state`, and `astor_oldest_job_seconds` |

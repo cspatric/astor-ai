@@ -25,6 +25,7 @@ written in Rust.
   checked from the outside, so a model without any limits gets the same ones. You choose which apply.
 - **A voice.** You can talk to it and interrupt it. On a computer with an NVIDIA card, it breathes and changes its tone
   as a person does; on any other, a lighter voice takes its place.
+- **Pictures.** With that card, it also paints what you describe, and changes the pictures in your folder.
 - **The shape of the Claude API.** Content blocks, events, tools, stop reasons, and errors follow the Messages API, so
   its SDKs work with your local models, and Claude fits behind the same door as they do.
 - **Made for small computers.** It was built on a laptop with a 6 GB graphics card, which the model and the voice share.
@@ -126,6 +127,21 @@ You can also give it a voice from a recording of 5 to 15 seconds, of someone who
 just voice emma "Emma" en-GB recording.wav "Everything that is said in the recording, word for word."
 ```
 
+### Pictures
+
+With the same card and toolkit, and room on a fast disk:
+
+```bash
+just models --painter    # 33 GB
+just up-painter
+```
+
+"Draw me a poster of a jazz festival" then leaves a new file in the folder, and "make the sky of beach.png pink", a
+changed copy. On a card of 6 GB, a picture takes about a minute and a half, and a change to one, two minutes. Nothing
+else fits in there meanwhile, so the model that you talk to leaves the memory, and comes back for the next message.
+
+The API and the worker get the address of the painter in `PAINTER_URL`. Without it, everything else works.
+
 [toolkit]: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
 
 ### More languages to listen to
@@ -147,6 +163,7 @@ flowchart LR
     worker -->|takes jobs, saves each step| db
     worker -->|tools| runner
     worker -->|searches, pages| browser
+    worker -.->|pictures| painter
     api -->|folders, undo| runner
     api --> speech
   end
@@ -164,19 +181,21 @@ flowchart LR
 | `browser` | Searches the internet, and turns its pages into text | Open anything on your computer or network, or reach the rest of Astor |
 | `search` | Asks the search engines for the browser | Reach the rest of Astor |
 | `speech` | Turns speech into text and text into speech | Reach the internet |
+| `painter` | Makes a picture from words, or from another one, if you install it | Reach the internet, or see your folder |
 | `db` | Keeps conversations, memories, settings, and the queue | Reach the internet |
 
-The code is a workspace of seven crates, whose dependencies only point inwards:
+The code is a workspace of eight crates, whose dependencies only point inwards:
 
 ```
 crates/
   core/       the rules, the use cases, the agent, and the traits they need: no HTTP, no SQL
   store/      those traits on Postgres, and the queue; the only crate that knows SQL
   api/        the program: HTTP on one side; the models and the other services on the other
-  protocol/   what the program says to the runner and to the browser, and what they answer
+  protocol/   what the program says to the runner, the browser, and the painter, and what they answer
   runner/     the tools: read, write, edit, search, run
   browser/    the internet: searches, and pages as Markdown
   speech/     ears and voices
+  painter/    pictures
 ```
 
 [docs/architecture.md](docs/architecture.md) follows a message from the moment it is sent, and explains what happens
@@ -212,6 +231,7 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 - One answer is written at a time: there is one graphics card. Others wait in line, and nothing is lost.
 - It reads what a site sends, without running its scripts, so some pages say little. It does not read PDFs, nor sites
   that ask programs to stay away.
+- It misspells some of the words that it paints in a picture, above all the ones with a tilde, such as "João".
 - It is for one person. There are no accounts.
 
 ## License
@@ -222,4 +242,6 @@ voices run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
 [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use. Searches go through
 [SearXNG](https://github.com/searxng/searxng), which runs in a container of its own, under AGPL 3.0, with nothing changed
-but its settings.
+but its settings. Pictures come from Qwen-Image and Qwen-Image-Edit, with the Lightning weights of lightx2v and with
+Qwen2.5-VL, all under Apache 2.0, and run on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp),
+under MIT.

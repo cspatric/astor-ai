@@ -11,7 +11,7 @@ call a port, in [`crates/core/src/ports`](../crates/core/src/ports). The crates 
 ```mermaid
 flowchart TB
   subgraph api [api: the program]
-    http[http: the API gateway] ~~~ adapters[adapters: Ollama, Claude, Chat Completions, runner, browser, speech]
+    http[http: the API gateway] ~~~ adapters[adapters: Ollama, Claude, Chat Completions, runner, browser, speech, painter]
   end
   subgraph core [core: the rules]
     conversations[ConversationService] ~~~ runtime[AgentRuntime]
@@ -30,6 +30,7 @@ flowchart TB
   core --> protocol[protocol]
   runner[runner: the tools] --> protocol
   browser[browser: the internet] --> protocol
+  painter[painter: pictures] --> protocol
   speech[speech: ears and voices]
 ```
 
@@ -154,7 +155,7 @@ Jobs are rows, taken with `for update skip locked`, so any number of workers can
 | The database goes away | Workers stop at the first write that fails, and try again when it returns |
 | Ollama or the runner goes away | The run fails and says so, and can be answered again |
 | Ollama takes a drawing for a loop, and gives up | Astor asks the model to go on from there, up to 12 times in an answer. What Astor itself takes for a loop ends there, and what was written stays |
-| The browser goes away, or a site does not answer | The model is told what happened, so that it says so instead of guessing. Everything else keeps working |
+| The browser or the painter goes away, or a site does not answer | The model is told what happened, so that it says so instead of guessing. Everything else keeps working |
 | The speech service goes away | Everything else keeps working |
 
 The agent can be picked up anywhere because its loop keeps nothing in memory: at every turn, it reads the thread and
@@ -164,7 +165,8 @@ works out what comes next. That decision is a pure function, [`Progress::next`](
 
 A run asks the model for an answer, does what it calls for, shows it the results, and repeats until the model stops
 calling. The model has eleven tools: read, list, find, search, edit, write, delete, run a command,
-[draw a diagram](decisions/0013-a-diagram-is-a-call.md), and the two of [the internet](#the-internet).
+[draw a diagram](decisions/0013-a-diagram-is-a-call.md), and the two of [the internet](#the-internet). Where there is a
+painter, there are two more, to make and to change [pictures](#painting).
 
 - **Permission** depends on the mode of the conversation: `plan` only looks, `ask` asks before every edit and command,
   `accept_edits` asks before commands and before edits to what editors run by themselves, and `auto` asks only when a
@@ -371,6 +373,23 @@ in order: the one chosen, the other lifelike one, and the light one, which works
 
 The model and the voice share the graphics card. Ollama fits a model into whatever room it finds, so before a model
 is loaded, the voice is asked to claim its room. Then both stay, and neither has to leave when the other works.
+
+## Painting
+
+`painter` is a separate program too, and an optional one. What it paints with is several times larger than the graphics
+card, so it does not share it with anybody. [Decision 16](decisions/0016-a-picture-is-painted-alone.md) has the numbers.
+
+- **It waits for its turn**, in the line where the answers wait for theirs. Then every model of Ollama leaves, and the
+  voice too, and only then does it paint. Whoever loads a model next, in this process or in another, first asks whether
+  it is done. Both are in the adapters, [`painter.rs`](../crates/api/src/adapters/painter.rs) and
+  [`ollama`](../crates/api/src/adapters/ollama/mod.rs).
+- **It is a new process for each picture**, started by [`engine.rs`](../crates/painter/src/engine.rs). That is what
+  gives all the memory back, and what makes it stop at once.
+- **The model says everything beforehand**: what to paint, what to write under it, and whether there is anything else to
+  do. If there is not, the run ends with the picture, and nobody loads the model again only to say that it is there.
+- **What it asks for is judged first**, as if the user had said it. Nobody looks at what comes out.
+- **The file goes through the runner**, which puts it beside what is there, never in its place, and can undo it. The
+  painter sees no folder.
 
 ## Growing
 

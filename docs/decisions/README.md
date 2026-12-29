@@ -16,4 +16,5 @@ so and the old one stays.
 11. [Guardrails stand outside of the models](0011-guardrails-stand-outside-of-the-models.md)
 12. [Thinking has a budget](0012-thinking-has-a-budget.md)
 13. [A diagram is a call](0013-a-diagram-is-a-call.md)
+16. [A picture is painted alone](0016-a-picture-is-painted-alone.md)
 17. [Two transcribers share the languages](0017-two-transcribers-share-the-languages.md)
