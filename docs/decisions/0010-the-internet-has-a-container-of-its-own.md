@@ -15,19 +15,27 @@ the browser connects to exactly the one that it looked at. Each redirect is look
 to the time of the whole request, to the size once unpacked, and to how much of a page is parsed. What people cannot see
 is left out, because it is where a page hides what it wants to tell a model.
 
-[SearXNG](https://docs.searxng.org) runs next to it. It asks several search engines at the same time, without an account
-or a key, and one that fails does not leave the others without an answer. It asks four of them:
+[SearXNG](https://docs.searxng.org) runs next to it, and asks the search engines without an account or a key. It has
+five for the web and two for the news:
 
 | Engine | Why |
 |---|---|
-| Google, as other sites embed it | The best results, in any language |
+| Google, as other sites embed it | The best results, in any language, for a few searches in a row |
 | DuckDuckGo | Nearly as good, and it does not depend on Google |
+| Brave | An index of its own, for a few searches in a row |
 | Keenable | Made for programs, and it knows the dates |
-| Bing News | What happened today. It weighs half of the others |
+| Yahoo | It goes on answering when the others have had enough |
+| Bing News and Yahoo News | What happened today. They weigh half of the others |
 
-This was measured at the end of 2026, from a home. Of 40 searches, one every 10 to 24 seconds, half were answered in
-0.7 seconds, and all of them in 3. Google and DuckDuckGo never failed. Sites such as GitHub and MDN come up in general
-searches already, so asking them too only brought noise.
+A model searches in bursts, which is what a robot does, so the engines take it for one and stop answering. When each
+search went to all of them, four engines had enough after four searches in twenty seconds. So the browser asks two of
+them each time, and one for the news, starting with those that it has left alone the longest. One that does not answer
+rests for a minute, then for two, and so on up to half an hour, while another takes its place in the same search. What
+was found in the last ten minutes is not looked for again.
+
+This was measured at the end of 2026, from a home. Of eleven searches in half a minute, all found something, half of
+them in less than a second, even though four of the engines refused at some point. Sites such as GitHub and MDN come up
+in general searches already, so asking them too only brought noise.
 
 Pages become Markdown, which says the same in far fewer words than HTML. The parser is the one of Servo, and what comes
 after it is ours.

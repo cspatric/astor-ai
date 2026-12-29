@@ -8,9 +8,9 @@ use astor_browser::{Limits, Searxng};
 use astor_protocol::web::{Found, SearchRequest, SearchResults};
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::Query,
     http::StatusCode,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::get,
 };
 use serde_json::{Value, json};
@@ -18,31 +18,61 @@ use support::{Names, Service};
 use tokio::net::TcpListener;
 
 type Question = Vec<(String, String)>;
+type Script = Arc<dyn Fn(&[&str]) -> Response + Send + Sync>;
 
-/// Answers all questions with the same thing, and remembers them.
+/// Answers as it is told to, by the names of the engines that are asked, and
+/// remembers the questions.
 struct Engines {
     service: Service,
     questions: Arc<Mutex<Vec<Question>>>,
 }
 
+fn value<'a>(question: &'a Question, name: &str) -> &'a str {
+    question.iter().find(|(key, _)| key == name).map_or("", |(_, value)| value)
+}
+
 impl Engines {
-    async fn answering(answer: impl IntoResponse + Clone + Send + Sync + 'static) -> Self {
+    /// There are five for the web and one for the news.
+    async fn new(script: impl Fn(&[&str]) -> Response + Send + Sync + 'static) -> Self {
         let questions: Arc<Mutex<Vec<Question>>> = Arc::default();
-        let ask = async move |State(questions): State<Arc<Mutex<Vec<Question>>>>, Query(question): Query<Question>| {
-            questions.lock().unwrap().push(question);
-            answer.clone()
+        let (memory, script): (_, Script) = (questions.clone(), Arc::new(script));
+        let ask = async move |Query(question): Query<Question>| {
+            let answer = script(&value(&question, "engines").split(',').collect::<Vec<_>>());
+            memory.lock().unwrap().push(question);
+            answer
         };
-        let routes = Router::new().route("/search", get(ask)).with_state(questions.clone());
+        let web = ["one", "two", "three", "four", "five"].map(|name| (name, "general", true));
+        let listed = web.into_iter().chain([("today", "news", true), ("off", "general", false)]);
+        let engines =
+            listed.map(|(name, kind, on)| json!({ "name": name, "enabled": on, "categories": [kind, "web"] }));
+        let config = json!({ "engines": engines.collect::<Vec<_>>(), "version": "x" });
+        let routes = Router::new().route("/search", get(ask)).route("/config", get(async || Json(config)));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let engine = Searxng::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         tokio::spawn(async { axum::serve(listener, routes).await.unwrap() });
         Self { service: Service::new(engine, Names::default(), Limits::default()), questions }
     }
 
+    async fn answering(answer: impl IntoResponse + Clone + Send + Sync + 'static) -> Self {
+        Self::new(move |_| answer.clone().into_response()).await
+    }
+
     async fn search(&self, query: &str, language: Option<&str>) -> Result<Vec<Found>, (u16, String)> {
         let request = SearchRequest { query: query.into(), language: language.map(str::to_owned), limit: 5 };
         self.service.ask("/v1/search", &request).await.map(|found: SearchResults| found.results)
     }
+
+    /// The engines of each question so far.
+    fn asked(&self) -> Vec<String> {
+        self.questions.lock().unwrap().iter().map(|question| value(question, "engines").to_owned()).collect()
+    }
+}
+
+/// Some pages about anything, and who did not answer.
+fn pages(count: usize, unresponsive: &[&str]) -> Response {
+    let pages: Vec<_> = (0..count).map(|n| json!({ "url": format!("https://a.example/{n}"), "title": "A" })).collect();
+    let unresponsive: Vec<_> = unresponsive.iter().map(|name| json!([name, "CAPTCHA"])).collect();
+    results(&json!(pages), &json!(unresponsive)).into_response()
 }
 
 fn results(results: &Value, unresponsive: &Value) -> Json<Value> {
@@ -93,9 +123,9 @@ async fn the_question_goes_in_the_words_of_whoever_asked() {
         ("x", Some("brazilian"), "x", "all"),
     ] {
         assert_eq!(engines.search(query, language).await, Ok(vec![]), "finding nothing is an answer too");
-        let question = engines.questions.lock().unwrap().pop().unwrap();
-        let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        assert_eq!(question, [pair("q", sent), pair("format", "json"), pair("language", tag)]);
+        let question = engines.questions.lock().unwrap()[0].clone();
+        assert_eq!((value(&question, "q"), value(&question, "language")), (sent, tag));
+        engines.questions.lock().unwrap().clear();
     }
     let (status, words) = engines.search(" \n", None).await.unwrap_err();
     assert!(status == 400 && words.contains("what to search for"), "{status} {words}");
@@ -103,11 +133,40 @@ async fn the_question_goes_in_the_words_of_whoever_asked() {
 }
 
 #[tokio::test]
+async fn each_search_goes_to_the_engines_that_have_waited_the_longest() {
+    let engines = Engines::new(|_| pages(9, &[])).await;
+    for query in ["a", "b", "c", "d"] {
+        assert_eq!(engines.search(query, None).await.unwrap().len(), 5);
+    }
+    assert_eq!(engines.asked(), ["one,two,today", "three,four,today", "five,one,today", "two,three,today"]);
+    for query in ["b", "B", " b "] {
+        assert_eq!(engines.search(query, None).await.unwrap().len(), 5);
+    }
+    assert_eq!(engines.asked().len(), 4, "what was found lately is not looked for again");
+}
+
+#[tokio::test]
+async fn others_take_the_place_of_those_that_do_not_answer() {
+    let engines = Engines::new(|asked| match asked {
+        ["one", ..] => pages(0, &["one", "two", "today"]),
+        ["three", "four"] => pages(2, &["four"]),
+        _ => pages(9, &[]),
+    })
+    .await;
+    assert_eq!(engines.search("a", None).await.unwrap().len(), 5);
+    assert_eq!(engines.asked(), ["one,two,today", "three,four", "five"], "until there are enough results");
+    assert_eq!(engines.search("b", None).await.unwrap().len(), 5);
+    assert_eq!(engines.asked()[3..], ["three,five"], "the others are resting");
+}
+
+#[tokio::test]
 async fn engines_that_fail_are_not_taken_for_silence() {
-    let blocked = results(&json!([]), &json!([["one", "too many requests"], ["two", "timeout"]]));
-    let (status, words) = Engines::answering(blocked).await.search("film", None).await.unwrap_err();
-    assert_eq!(status, 503);
-    assert!(words.contains("one: too many requests, two: timeout") && words.contains("do not guess"), "{words}");
+    let engines = Engines::new(|asked| pages(0, asked)).await;
+    let (status, words) = engines.search("film", None).await.unwrap_err();
+    assert!(status == 503 && words.contains("do not search again") && words.contains("do not guess"), "{words}");
+    assert_eq!(engines.asked(), ["one,two,today", "three,four", "five"]);
+    assert_eq!(engines.search("films", None).await.unwrap_err().0, 503);
+    assert_eq!(engines.asked().len(), 3, "a moment later, nobody is asked at all");
 
     for (status, body) in [(403, "Forbidden"), (200, "<p>Under maintenance."), (200, r#"{"error":"no"}"#)] {
         let broken = Engines::answering((StatusCode::from_u16(status).unwrap(), body)).await;

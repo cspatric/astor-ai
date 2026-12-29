@@ -15,6 +15,7 @@ mod reach;
 mod read;
 mod recent;
 mod robots;
+mod roster;
 mod search;
 mod searxng;
 mod text;

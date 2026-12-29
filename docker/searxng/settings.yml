@@ -1,20 +1,32 @@
 # What is different from the defaults of SearXNG: an answer for programs, and few
-# engines, which answer without a key and without taking us for a robot. Why
-# these: docs/decisions/0010-the-internet-has-a-container-of-its-own.md
+# engines, which answer without a key. Why these, and why the browser asks only
+# some of them each time: docs/decisions/0010-the-internet-has-a-container-of-its-own.md
 
 use_default_settings:
   engines:
-    keep_only: [google cse, duckduckgo, keenable, bing news]
+    keep_only: [google cse, duckduckgo, keenable, brave, yahoo, bing news, yahoo news]
 
 search:
   safe_search: 1
   autocomplete: ""
   formats: [json]
+  # The browser lets an engine rest when it does not answer, and for longer each
+  # time. Here it is only so that nobody knocks twice on the same door.
+  suspended_times:
+    SearxEngineAccessDenied: 60
+    SearxEngineCaptcha: 60
+    SearxEngineTooManyRequests: 60
 
 engines:
   - name: keenable
     disabled: false
-  # Only news, so that it adds to every search, and decides none.
+  - name: brave
+    disabled: false
+  - name: yahoo
+    disabled: false
+  # Only news, so that they add to a search, and decide none.
   - name: bing news
-    categories: [general]
+    weight: 0.5
+  - name: yahoo news
+    inactive: false
     weight: 0.5
