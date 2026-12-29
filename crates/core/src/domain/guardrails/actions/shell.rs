@@ -196,7 +196,7 @@ fn assignment(word: &Word) -> Option<(&str, &str)> {
 /// included, in the order in which they are found.
 pub fn read(line: &str) -> Vec<Invocation> {
     let mut found = Found::default();
-    Reader { rest: line, depth: 0, found: &mut found, documents: Vec::new() }.commands(None);
+    Reader { rest: line, depth: 0, found: &mut found, documents: Vec::new() }.commands(None, None);
     found.invocations
 }
 
@@ -266,6 +266,21 @@ impl Draft {
         }
     }
 
+    /// Without quotes around it, what a name stands for may be many words, or none.
+    fn add(&mut self, value: Word) {
+        for (at, piece) in value.text.split(char::is_whitespace).enumerate() {
+            if at > 0 {
+                self.end_word();
+            }
+            if !piece.is_empty() {
+                self.word.get_or_insert_default().text.push_str(piece);
+            }
+        }
+        if !value.made_by.is_empty() {
+            self.word.get_or_insert_default().made_by.extend(value.made_by);
+        }
+    }
+
     fn redirect(&mut self, place: Place) {
         // The digit in `2>` says which output it is about.
         if self.word.as_ref().is_some_and(|word| word.text.bytes().all(|byte| byte.is_ascii_digit())) {
@@ -300,10 +315,12 @@ impl Reader<'_, '_> {
         read(&mut Reader { rest: text, depth: self.depth + 1, found: self.found, documents: Vec::new() })
     }
 
-    /// Goes as far as `end`, and tells which programs there were.
-    fn commands(&mut self, end: Option<char>) -> Range<usize> {
+    /// Goes as far as `end`, and tells which programs there were. The first one may
+    /// read from another that came before.
+    fn commands(&mut self, end: Option<char>, fed_by: Option<usize>) -> Range<usize> {
         let first = self.found.invocations.len();
         let mut draft = Draft::default();
+        draft.parts.fed_by = fed_by;
         if self.depth > DEEPEST {
             self.rest = "";
         }
@@ -312,7 +329,11 @@ impl Reader<'_, '_> {
                 _ if Some(sign) == end => break,
                 ' ' | '\t' | '\r' => draft.end_word(),
                 '\n' => {
+                    // After a pipe, a command may begin in the next line.
+                    let is_new = draft.words.is_empty() && draft.word.is_none();
+                    let fed_by = draft.parts.fed_by.filter(|_| is_new);
                     self.finish(&mut draft);
+                    draft.parts.fed_by = fed_by;
                     for document in mem::take(&mut self.documents) {
                         self.rest = document.split(self.rest).1;
                     }
@@ -328,10 +349,10 @@ impl Reader<'_, '_> {
                 '(' if self.take("(") => {
                     self.until("))");
                 }
-                '(' if draft.word.is_some() && self.take(")") => draft = Draft::default(),
+                '(' if self.take(")") => draft = Draft::default(),
                 '(' => {
                     self.depth += 1;
-                    self.commands(Some(')'));
+                    self.commands(Some(')'), draft.parts.fed_by);
                     self.depth -= 1;
                 }
                 '<' | '>' if self.take("(") => {
@@ -358,6 +379,14 @@ impl Reader<'_, '_> {
                     let end = self.rest.find('\n').unwrap_or(self.rest.len());
                     self.rest = &self.rest[end..];
                 }
+                // In `A=$B`, all that B stands for goes into A.
+                '$' if !self.rest.starts_with(['(', '\'', '"'])
+                    && draft.word.as_ref().and_then(assignment).is_none() =>
+                {
+                    let mut value = Word::default();
+                    self.expansion(&mut value);
+                    draft.add(value);
+                }
                 _ => self.part(sign, draft.word.get_or_insert_default()),
             }
         }
@@ -375,7 +404,7 @@ impl Reader<'_, '_> {
     /// The programs whose output takes the place of the text up to `end`.
     fn nested(&mut self, end: char) -> Range<usize> {
         self.depth += 1;
-        let made_by = self.commands(Some(end));
+        let made_by = self.commands(Some(end), None);
         self.depth -= 1;
         made_by
     }
@@ -388,10 +417,22 @@ impl Reader<'_, '_> {
             }
             '"' => self.quoted(Some('"'), word),
             '\\' => word.text.extend(self.next()),
-            '$' if self.rest.starts_with(['\'', '"']) => {}
+            '$' if self.take("'") => self.escaped(word),
+            '$' if self.rest.starts_with('"') => {}
             '$' => self.expansion(word),
             '`' => word.made_by.extend(self.nested('`')),
             _ => word.text.push(sign),
+        }
+    }
+
+    /// `$'...'`, the only text between single quotes that may have one in it.
+    fn escaped(&mut self, word: &mut Word) {
+        while let Some(sign) = self.next() {
+            match sign {
+                '\'' => break,
+                '\\' if self.rest.starts_with(['\'', '\\']) => word.text.extend(self.next()),
+                _ => word.text.push(sign),
+            }
         }
     }
 
@@ -420,7 +461,10 @@ impl Reader<'_, '_> {
             let (name, rest) = self.rest.split_at(self.rest.find(|sign| !is_part(sign)).unwrap_or(self.rest.len()));
             self.rest = rest;
             if is_enclosed {
-                self.until("}");
+                // What stands for a value that is missing may start programs too.
+                let mut other = Word::default();
+                self.quoted(Some('}'), &mut other);
+                word.made_by.extend(other.made_by);
             }
             match self.found.variables.get(name) {
                 Some(value) => word.text.push_str(value),
@@ -459,12 +503,16 @@ impl Reader<'_, '_> {
         draft.end_word();
         let mut start = 0;
         while let Some(word) = draft.words.get(start) {
-            if !self.name(word) && !GRAMMAR.contains(&word.text.as_str()) {
-                break;
+            match word.text.as_str() {
+                // Its name comes next.
+                "function" => start += 1,
+                text if GRAMMAR.contains(&text) => {}
+                _ if self.name(word) => {}
+                _ => break,
             }
             start += 1;
         }
-        let words = draft.words.split_off(start);
+        let words = draft.words.split_off(start.min(draft.words.len()));
         if !words.is_empty() || !draft.parts.writes.is_empty() || !draft.parts.reads.is_empty() {
             self.record(words, draft.parts);
         }
@@ -508,7 +556,7 @@ impl Reader<'_, '_> {
             return;
         }
         if let Some(script) = script {
-            self.within(&script, |reader| reader.commands(None));
+            self.within(&script, |reader| reader.commands(None, None));
         }
         if let Some(words) = launched {
             self.depth += 1;
@@ -544,6 +592,7 @@ mod tests {
         assert_eq!(plain("for f in *.py; do wc -l \"$f\"; done"), ["for f in *.py", "wc -l $f"]);
         assert_eq!(plain("while true; do ! a; done"), ["true", "a"]);
         assert_eq!(plain("greet() { a; }; greet"), ["a", "greet"]);
+        assert_eq!(plain("greet () { a; }; function other { b; }; function"), ["a", "b"]);
         assert_eq!(plain("  \n ; && "), Vec::<String>::new());
     }
 
@@ -556,11 +605,21 @@ mod tests {
         assert_eq!(plain("a \\\n  b"), ["a b"]);
         assert_eq!(plain("echo $((1 + 2)) ç"), ["echo  ç"]);
         assert_eq!(plain("echo 'never closed; rm"), ["echo never closed; rm"]);
+        assert_eq!(plain(r"echo $'it\'s\n\\' && a"), [r"echo it's\n\", "a"]);
+    }
+
+    #[test]
+    fn a_name_without_quotes_stands_for_any_number_of_words() {
+        assert_eq!(plain("X='a b  c'; $X d; \"$X\" d; e$X"), ["a b c d", "a b  c d", "ea b c"]);
+        assert_eq!(plain("X=; $X a; X=' '; $X b"), ["a", "b"]);
+        assert_eq!(plain("X='sudo -E'; $X a")[1..], ["a"]);
+        assert_eq!(plain("X='a b'; Y=$X; c \"$Y\""), ["c a b"]);
     }
 
     #[test]
     fn knows_what_is_inside_of_other_commands() {
         assert_eq!(plain("echo \"$(whoami)\" `date`"), ["whoami", "date", "echo  "]);
+        assert_eq!(plain("echo ${X:-$(whoami)} \"${Y:-`date`}\""), ["whoami", "date", "echo $X $Y"]);
         assert_eq!(plain("bash -lc 'cd a && b'"), ["bash -lc cd a && b", "cd a", "b"]);
         assert_eq!(plain("eval \"a b\" c")[1..], ["a b c"]);
         assert_eq!(plain("sudo -u ana X=1 rm -r a")[1..], ["rm -r a"]);
@@ -591,6 +650,10 @@ mod tests {
         let texts = |words: &[Word]| words.iter().map(|word| word.text.clone()).collect::<Vec<_>>();
         assert_eq!((texts(&line[1].writes), texts(&line[1].args)), (vec!["/dev/null".into()], vec!["a".into()]));
         assert_eq!((texts(&line[2].writes), texts(&line[2].reads)), (vec!["c".into()], vec!["d".into()]));
+        for line in ["a |\n\n # why\n b", "a | (b; c)", "a | { b; }", "a <<END |\ntext\nEND\nb"] {
+            assert_eq!(read(line)[1].fed_by, Some(0), "{line}");
+        }
+        assert_eq!(read("a\nb")[1].fed_by, None);
         assert_eq!(texts(&read("make &> log")[0].writes), ["log"]);
         assert_eq!(texts(&read("> empty")[0].writes), ["empty"]);
 
