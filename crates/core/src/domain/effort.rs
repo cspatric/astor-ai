@@ -17,11 +17,11 @@ const HIGH: &str = "For this request, take your time and be thorough:
 const MAX: &str = "- Before a plan for changes, compare two ways of doing them and choose the better one.
 - Search for every other place the change affects, such as callers, tests, and documentation, and update them.";
 
-const REVIEW: &str = "Before you finish, review your own work as a demanding senior engineer would. These are all the changes made for this request:
+const REVIEW: &str = "Before you finish, review your own work. These are all the changes made for this request:
 
 {changes}
 
-Compare them with what was asked. Look for bugs, missing cases, broken references, leftovers, and anything asked for that is still missing. Read the code around the changes, or run the tests, if that helps. If something is wrong, fix it by calling functions, and then say in one to three sentences what you corrected. If nothing is wrong, answer with one short sentence saying that you reviewed it and it is right, in the user's language.";
+Compare them with what was asked. Look for bugs, missing cases, broken references, leftovers, and anything asked for that is still missing. Read the code around the changes, or run the tests, if that helps. If something is wrong, fix it by calling functions, and then say in one to three sentences what you corrected. Do not change what already works: no polishing, reordering, or extras that nobody asked for. If nothing is wrong, answer with one short sentence saying that you reviewed it and it is right, in the user's language.";
 
 impl Effort {
     pub fn max_steps(self) -> usize {
