@@ -13,7 +13,7 @@ use astor_protocol::{ChangeKind, FileChange, ToolOutcome};
 use serde::Deserialize;
 use similar::TextDiff;
 
-use super::edit;
+use super::{edit, pictures::can_change};
 use crate::{
     error::ToolError,
     paths::Workspace,
@@ -55,6 +55,12 @@ pub fn read(ws: &Workspace, input: &ReadInput, max_bytes: usize) -> Result<Strin
     if ws.hides(&path) {
         return Err(ToolError::new(format!(
             "{} keeps passwords or keys, so it is not shown. Work without what is in it, or ask the user.",
+            input.path
+        )));
+    }
+    if can_change(&path) {
+        return Err(ToolError::new(format!(
+            "{} is a picture, which cannot be read as text. If you have edit_image, call it without reading this first.",
             input.path
         )));
     }

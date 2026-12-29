@@ -54,12 +54,16 @@ pub fn plan(ws: &Workspace, input: &Input, made: &[u8]) -> Result<Plan, ToolErro
 fn check_original(ws: &Workspace, raw: &str) -> Result<(), ToolError> {
     let path = ws.resolve(raw)?;
     check_file(ws, &path, raw)?;
-    if ends_in(&path, &CHANGEABLE) {
+    if can_change(&path) {
         return Ok(());
     }
     Err(ToolError::new(format!(
         "{raw} cannot be painted over: only .png, .jpg, and .webp can. An .svg is text, so use edit_file."
     )))
+}
+
+pub fn can_change(path: &Path) -> bool {
+    ends_in(path, &CHANGEABLE)
 }
 
 fn ends_in(path: &Path, endings: &[&str]) -> bool {

@@ -481,6 +481,8 @@ mod tests {
         assert_eq!(change("beach.png").change.unwrap().path, "pink.png");
         assert!(change("beech.png").content.contains("Did you mean: beach.png?"));
         assert!(change("logo.svg").content.contains("use edit_file"));
+        assert!(f.call(tool::READ_FILE, json!({ "path": "beach.png" })).content.contains("call it without reading"));
+        assert_eq!(f.call(tool::READ_FILE, json!({ "path": "logo.svg" })).content, "<svg/>");
         let icon = f.call_as(tool::CREATE_IMAGE, json!({ "path": "gear.SVG" }), Mode::Preview);
         assert!(icon.is_error && icon.content.contains("with write_file"));
         // One that the user sent, which others look for.
