@@ -1,6 +1,7 @@
 //! How this application talks to the programs around it.
 
 mod anthropic;
+mod browser;
 mod draft;
 mod endpoint;
 mod lately;
@@ -12,6 +13,7 @@ mod runner;
 pub mod speech;
 
 pub use anthropic::Anthropic;
+pub use browser::Browser;
 pub use endpoint::{Address, Endpoint};
 pub use ollama::Ollama;
 pub use openai::OpenAi;

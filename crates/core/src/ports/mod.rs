@@ -7,6 +7,7 @@ mod model;
 mod runs;
 mod signals;
 mod store;
+mod web;
 mod workspace;
 
 pub use jobs::*;
@@ -15,4 +16,5 @@ pub use model::*;
 pub use runs::*;
 pub use signals::*;
 pub use store::*;
+pub use web::*;
 pub use workspace::*;

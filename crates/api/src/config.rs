@@ -23,6 +23,8 @@ pub struct Config {
     pub runner_token: Secret,
     /// Without it, Astor neither listens nor speaks.
     pub speech_url: Option<Address>,
+    /// Without it, Astor has no internet.
+    pub browser_url: Option<Address>,
     /// More languages in which Astor can learn about its user.
     pub lexicon_dir: Option<PathBuf>,
     pub log_format: LogFormat,
@@ -104,6 +106,7 @@ impl Config {
         let runner_url =
             parse("RUNNER_URL", get("RUNNER_URL").as_deref().unwrap_or("http://127.0.0.1:8790"), &mut wrong);
         let speech_url = get("SPEECH_URL").and_then(|value| parse("SPEECH_URL", &value, &mut wrong));
+        let browser_url = get("BROWSER_URL").and_then(|value| parse("BROWSER_URL", &value, &mut wrong));
         let mut remote = |name: &str| {
             let (url, key) = (format!("{name}_BASE_URL"), get(&format!("{name}_API_KEY")).map(Secret));
             let url = get(&url).and_then(|value| parse(&url, &value, &mut wrong));
@@ -132,6 +135,7 @@ impl Config {
                 runner_url,
                 runner_token,
                 speech_url,
+                browser_url,
                 lexicon_dir: get("LEXICON_DIR").map(PathBuf::from),
                 log_format,
             }),
@@ -163,7 +167,7 @@ mod tests {
     fn only_what_has_no_sensible_default_is_required() {
         let config = read(&[("DATABASE_URL", "postgres://db"), ("RUNNER_TOKEN", "t"), ("SPEECH_URL", "")]).unwrap();
         assert_eq!(config.listen.to_string(), "127.0.0.1:8780");
-        assert_eq!((config.speech_url, config.log_format), (None, LogFormat::Text));
+        assert_eq!((config.speech_url, config.browser_url, config.log_format), (None, None, LogFormat::Text));
         assert_eq!(config.runner_url, Address::Http("http://127.0.0.1:8790".to_owned()));
         assert_eq!(config.allowed_hosts.len(), 3);
         assert_eq!((config.anthropic, config.openai), (None, None));
@@ -191,6 +195,7 @@ mod tests {
             ("LISTEN", "8780"),
             ("OLLAMA_URL", "127.0.0.1:11434"),
             ("SPEECH_URL", "unix:speech.sock"),
+            ("BROWSER_URL", "browser"),
             ("LOG_FORMAT", "xml"),
         ];
         let error = read(&mistakes).unwrap_err().to_string();
@@ -199,6 +204,7 @@ mod tests {
             "LISTEN is \"8780\"",
             "OLLAMA_URL is \"127.0.0.1:11434\": expected http://host:port, https://host, or unix:/path",
             "SPEECH_URL is \"unix:speech.sock\"",
+            "BROWSER_URL is \"browser\"",
             "LOG_FORMAT is \"xml\": expected text or json",
         ] {
             assert!(error.contains(mistake), "{error}");
