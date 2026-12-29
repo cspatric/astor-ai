@@ -13,13 +13,13 @@ use crate::domain::{
     prompt::Role,
 };
 
-/// Longer than any that a person would type, in bytes.
+/// In bytes. What is longer carries more than an address has to.
 const LONGEST: usize = 2000;
 
 /// Reads an address as people write it, with or without `https://`. `None` for
 /// what is not a page of the internet.
 pub fn parse(text: &str) -> Option<Url> {
-    let text = text.trim();
+    let text = Some(text.trim()).filter(|text| text.len() <= LONGEST)?;
     let has_scheme = text.split_once("://").is_some_and(|(scheme, _)| scheme.chars().all(char::is_alphanumeric));
     let url = if has_scheme { Url::parse(text) } else { Url::parse(&format!("https://{text}")) };
     let mut url = url.ok()?;
@@ -38,6 +38,11 @@ pub fn given(thread: &[Message], asked: &Url) -> Option<Url> {
     let mut same = written_by_others(thread).flat_map(addresses).filter(|url| identity(url) == wanted).peekable();
     let first = same.peek().cloned();
     same.find(|url| url == asked).or(first)
+}
+
+/// Whether two addresses are only two ways to write the same one.
+pub fn same_page(one: &Url, other: &Url) -> bool {
+    identity(one) == identity(other)
 }
 
 /// What commands print and files say does not count: the model may have written
@@ -77,8 +82,9 @@ fn addresses(text: &str) -> impl Iterator<Item = Url> {
 fn endings(text: &str) -> impl Iterator<Item = &str> {
     // An honest text needs no more, and a page could make this take for ever.
     const MOST: usize = 8;
+    let text = &text[..text.floor_char_boundary(LONGEST)];
     let end = text.find(|c: char| c.is_whitespace() || c.is_control() || "<>\"`".contains(c)).unwrap_or(text.len());
-    let whole = if end <= LONGEST { &text[..end] } else { "" };
+    let whole = &text[..end];
     let bare = whole.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/').len();
     let closed = whole.match_indices([',', ';', '\'', ')', ']', '}', '|']).map(|(at, _)| at);
     let trailing = (bare..whole.len()).filter(|at| whole.is_char_boundary(*at));
@@ -183,6 +189,14 @@ mod tests {
     }
 
     #[test]
+    fn a_page_cannot_make_the_search_take_for_ever() {
+        let page = format!("{}{} ", "https://a.example,".repeat(60), ".".repeat(900)).repeat(10);
+        let started = std::time::Instant::now();
+        assert_eq!(opened(&typed(&page), "https://example.com"), None);
+        assert!(started.elapsed().as_secs() < 2, "it took {:?}", started.elapsed());
+    }
+
+    #[test]
     fn some_things_only_look_like_the_address_of_a_page() {
         for text in [
             "",
@@ -200,6 +214,7 @@ mod tests {
         ] {
             assert_eq!(parse(text), None, "{text}");
         }
+        assert_eq!(parse(&format!("https://example.com/{}", "hunter2".repeat(300))), None);
         assert_eq!(parse(" example.com/a#b ").map(String::from).as_deref(), Some("https://example.com/a"));
         assert_eq!(parse("https://example.com\\@evil.example/").unwrap().host_str(), Some("example.com"));
     }

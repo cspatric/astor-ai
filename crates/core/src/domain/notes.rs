@@ -80,11 +80,12 @@ pub fn describe_workspace(summary: &WorkspaceSummary, today: &str, max_chars: us
     text
 }
 
-/// What is in a folder is not for Astor to vouch for, so it must not look like a
-/// section that Astor wrote. Nothing else changes: it may be code.
-fn without_sections(text: &str) -> String {
+/// What is in a folder or on a page is not for Astor to vouch for, so it must not
+/// look like a section that Astor wrote. Nothing else changes: it may be code.
+pub fn without_sections(text: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)<(\s*/?\s*(?:about_the_user|context|effort|memory|voice)\s*>)").expect("valid pattern")
+        Regex::new(r"(?i)<(\s*/?\s*(?:about_the_user|context|effort|memory|voice|web_page|web_results)\s*>)")
+            .expect("valid pattern")
     });
     TAG.replace_all(text, "&lt;$1").into_owned()
 }
