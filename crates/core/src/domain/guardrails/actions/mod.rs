@@ -112,6 +112,12 @@ fn verb(one: &Invocation) -> &str {
     if has_subject { next() } else { first }
 }
 
+/// Whether what comes after some options in one word belongs to this one, which
+/// is the last: `-fsSLo FILE`.
+fn is_last_letter(option: &str, letter: char) -> bool {
+    option.starts_with('-') && !option.starts_with("--") && option.ends_with(letter)
+}
+
 /// The files that a program writes to, as far as it can be told.
 fn written(one: &Invocation) -> Vec<&str> {
     let operands: Vec<&str> = one.operands().map(|word| word.text.as_str()).collect();
@@ -176,7 +182,12 @@ mod tests {
             "git checkout -b push && git stash push && git restore --staged a.md && git reset HEAD~1",
             "git config user.name && git config --get core.editor",
             "grep -rn 'process.env' src | sort -u",
+            "grep -rnA 5 process.env src && grep -n -B 2 'event.key' src/App.tsx && git grep -nC 3 process.env",
+            "rg -n -t ts 'import.meta.env' src && grep -rnw src -e process.env && git log -p -S process.env",
             "rg -n '\\.env' . && jq .env package.json",
+            "rg --files -g '*.env' && rg -g '!.env' TODO && zip -r site.zip . -x 'node_modules/*' .env",
+            "git log --all -- .env && git log -p --grep 'read .env' && git log --oneline -S'process.env' -- src",
+            "tar --exclude=.env -czf site.tgz . && rsync -a --exclude .env src/ build/ && grep -r --exclude=.env KEY .",
             "echo .env >> .gitignore && ls -la .env* && test -f .env && wc -l .env",
             "find . -name .env -o -name '*.pem'",
             "cat .env.example && cat ~/.ssh/config && cat id_ed25519.pub",
@@ -307,6 +318,10 @@ mod tests {
                 "find . -name id_rsa -exec cat {} \\;",
                 "git show HEAD:.env",
                 "dd if=.env of=x; head .env",
+                "grep -A 2 KEY .env",
+                "rg -g '.env*' KEY",
+                "git grep KEY .env",
+                "git log -p -- .env",
                 "echo ${X:-$(cat .env)}",
                 "F='a.md .env'; cat $F",
             ],

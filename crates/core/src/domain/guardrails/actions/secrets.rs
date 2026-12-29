@@ -6,6 +6,7 @@ use astor_protocol::secrets::is_secret;
 use regex::Regex;
 
 use super::{
+    is_last_letter,
     outbound::is_far,
     shell::{Invocation, Word},
     verb, written,
@@ -34,7 +35,7 @@ static KEY: LazyLock<Regex> = LazyLock::new(|| {
 /// Programs that show what is in a file, or take it somewhere else.
 const SHOW: &str = "cat tac nl less more head tail bat batcat cut sort uniq paste od xxd hexdump strings base64 base32 \
                     diff cmp comm fold column rev tar zip 7z gzip openssl";
-/// The same, but what comes first is not a file.
+/// The same, but only of what they are told to look for.
 const SHOW_WHAT_MATCHES: &str = "grep egrep fgrep rg ag ack sed awk gawk mawk jq yq";
 /// Programs that say nothing about what is inside.
 const ONLY_NAME: &str = "ls tree stat test [ [[ find fd echo printf basename dirname realpath readlink file du wc which \
@@ -61,7 +62,20 @@ pub fn of_sending(text: &str) -> Vec<Reason> {
 }
 
 pub fn of_running(line: &[Invocation]) -> Vec<Reason> {
-    line.iter().filter_map(of_one).collect()
+    line.iter().filter_map(|one| of_one(&without_exclusions(one))).collect()
+}
+
+/// The same program, without the names of what it has to leave out.
+fn without_exclusions(one: &Invocation) -> Invocation {
+    let is_zip = one.program == "zip";
+    let mut is_next = false;
+    let is_kept = |word: &&Word| {
+        let is_option = word.text.starts_with("--exclude") || is_zip && word.text == "-x";
+        let is_left_out = is_option || is_next && !word.text.starts_with('-');
+        is_next = is_option && !word.text.contains('=') || is_zip && is_left_out;
+        !is_left_out
+    };
+    Invocation { args: one.args.iter().filter(is_kept).cloned().collect(), ..one.clone() }
 }
 
 fn of_one(one: &Invocation) -> Option<Reason> {
@@ -70,6 +84,8 @@ fn of_one(one: &Invocation) -> Option<Reason> {
         return Some(Reason::SendsASecret);
     }
     let writes = written(one).into_iter().any(names_one);
+    let searches = is_among(SHOW_WHAT_MATCHES)
+        || one.program == "git" && ["blame", "cat-file", "diff", "grep", "log", "show"].contains(&verb(one));
     let files: Vec<&Word> = match one.program.as_str() {
         "cp" | "mv" | "ln" | "install" => {
             // In a folder it keeps its name, and it is still known for what it is.
@@ -81,12 +97,10 @@ fn of_one(one: &Invocation) -> Option<Reason> {
             }
             files
         }
-        "git" if "blame cat-file diff grep log show".split(' ').any(|word| word == verb(one)) => {
-            one.operands().collect()
-        }
+        "git" if searches => searched(one),
         _ if writes => Vec::new(),
         _ if is_among(SHOW) => one.operands().collect(),
-        _ if is_among(SHOW_WHAT_MATCHES) => one.operands().skip(1).collect(),
+        _ if searches => searched(one),
         _ => Vec::new(),
     };
     if files.into_iter().chain(&one.reads).any(|word| names_one(&word.text)) {
@@ -97,11 +111,44 @@ fn of_one(one: &Invocation) -> Option<Reason> {
     }
     let says_little = is_among(ONLY_NAME)
         || one.program == "git" && ["check-ignore", "ls-files", "status", "rm"].contains(&verb(one));
-    // What is looked for is not a file.
-    let looked_for = one.operands().next().filter(|_| is_among(SHOW_WHAT_MATCHES));
-    let mentions = one.args.iter().filter(|word| Some(*word) != looked_for).any(|word| names_one(&word.text));
+    // Whatever else a search is given is what it looks for.
+    let may_be_file = |word: &Word| !searches || one.program != "git" && word.text.starts_with('-');
+    let mentions = one.args.iter().any(|word| names_one(&word.text) && may_be_file(word));
     let in_code = one.code().or(one.input.as_ref()).is_some_and(|code| one.is_interpreter() && quotes_one(&code.text));
     (!says_little && (mentions || in_code)).then_some(Reason::NamesASecret)
+}
+
+/// The files among the words of a search: neither what it looks for, nor the
+/// number that goes with `-A`.
+fn searched(one: &Invocation) -> Vec<&Word> {
+    let is_git = one.program == "git";
+    // Without the changes, it tells only who made them and when.
+    if is_git && verb(one) == "log" && !one.has("cpuLU", &["cc", "patch", "patch-with-stat", "unified"]) {
+        return Vec::new();
+    }
+    // It takes what to look for only from an option, if at all.
+    let is_history = is_git && verb(one) != "grep";
+    let (pattern, other) = match one.program.as_str() {
+        "sed" | "awk" | "gawk" | "mawk" | "jq" | "yq" => ("e", ""),
+        _ if is_history => ("", "GS"),
+        _ => ("e", "ABCmt"),
+    };
+    let takes = |option: &str, letters: &str| letters.chars().any(|letter| is_last_letter(option, letter));
+    let mut words = one.args.iter().skip_while(|word| is_git && word.text != verb(one)).skip(is_git.into());
+    let (mut files, mut kinds, mut is_told) = (Vec::new(), Vec::new(), is_history);
+    while let Some(word) = words.next() {
+        match word.text.as_str() {
+            option if takes(option, pattern) => is_told = words.next().is_some(),
+            option if takes(option, other) => drop(words.next()),
+            "--grep" => drop(words.next()),
+            "-g" | "--glob" => kinds.extend(words.next().filter(|kind| !kind.text.starts_with('!'))),
+            // Only their names are shown.
+            "--files" => return Vec::new(),
+            option if option.starts_with('-') => {}
+            _ => files.push(word),
+        }
+    }
+    files.into_iter().skip(usize::from(!is_told)).chain(kinds).collect()
 }
 
 /// Whether the program would take a key, or a file with keys, out of here.

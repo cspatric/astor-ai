@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Known, known, makers, shell::Invocation, upstream, verb, written};
+use super::{Known, is_last_letter, known, makers, shell::Invocation, upstream, verb, written};
 use crate::domain::guardrails::Reason;
 
 const KNOWN: [Known; 14] = [
@@ -231,11 +231,6 @@ fn saves_as(one: &Invocation) -> Option<&str> {
         },
     };
     Some(file.trim_start_matches("./"))
-}
-
-/// `-fsSLo FILE`.
-fn is_last_letter(option: &str, letter: char) -> bool {
-    option.starts_with('-') && !option.starts_with("--") && option.ends_with(letter)
 }
 
 /// Many at once, or for good.
