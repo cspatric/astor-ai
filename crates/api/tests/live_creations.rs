@@ -7,8 +7,11 @@
 mod live;
 
 use astor_core::domain::{
+    conversation::Mode,
     diagram,
+    notes::system_prompt,
     prompt::{Block, plain_text},
+    tools::ToolRegistry,
 };
 use live::{Talk, calls};
 
@@ -25,6 +28,23 @@ const PAGES: [(&str, &[&str]); 3] = [
     ("Crie uma página HTML bonita, em um arquivo só, para um cachorro.", &[".html"]),
     ("Make me a small snake game that I can play.", &[".html"]),
     ("Desenha um gato pra mim.", &[".svg", ".html"]),
+];
+
+/// What people ask for where somebody paints: the function for it, and a part
+/// of what it has to be told.
+const PICTURES: [(&str, &str, &str); 8] = [
+    ("Quero uma foto de um gato dormindo na janela.", "create_image", "\"last_step\":true"),
+    ("Make me a poster of a jazz festival that says \"Jazz by the River\".", "create_image", "Jazz by the River"),
+    ("Píntame un paisaje de montaña para el fondo de mi teléfono.", "create_image", "\"shape\":\"tall\""),
+    (
+        "Make a page about our beach house, with a painting of a beach at the top.",
+        "create_image",
+        "\"last_step\":false",
+    ),
+    ("Deixa o céu da foto praia.png cor-de-rosa.", "edit_image", "praia.png"),
+    ("Change the sign in shop.jpg so that it says \"Open\".", "edit_image", "Open"),
+    ("Crie um ícone de engrenagem para o botão de configurações.", "write_file", ".svg\""),
+    ("Draw a flowchart of a login that checks the password.", "draw_diagram", ""),
 ];
 
 #[tokio::test]
@@ -71,4 +91,25 @@ async fn writes_pages_to_a_file_without_searching_first() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+#[ignore = "needs Ollama and a model"]
+async fn knows_which_pictures_are_painted() {
+    let talk = Talk::new().await;
+    let tools = ToolRegistry::builtin().with_web().with_pictures().offered(Mode::Ask, true);
+    let mut wrong = Vec::new();
+    for (said, function, told) in PICTURES {
+        let mut request = talk.after(said, false);
+        request.system = Some(system_prompt(&tools, ""));
+        request.tools.clone_from(&tools);
+        request.max_tokens = request.thinking_tokens + 900;
+        let (blocks, time) = talk.ask(request).await;
+        let calls = calls(&blocks);
+        println!("{time:>8.1?} {said} -> {} {calls:?}\n", plain_text(&blocks));
+        if !calls.first().is_some_and(|call| call.starts_with(function) && call.contains(told)) {
+            wrong.push(said);
+        }
+    }
+    assert!(wrong.len() <= 1, "{wrong:#?}");
 }
