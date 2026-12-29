@@ -24,6 +24,11 @@ pub fn shorten(text: &str, max: usize) -> String {
     format!("{}\n[... {omitted} characters omitted ...]\n{}", &text[..head], &text[tail..])
 }
 
+/// What somebody said, for a model that is asked about it.
+pub fn quote(who: &str, text: &str, max: usize) -> String {
+    format!("{who}:\n\"\"\"\n{}\n\"\"\"", shorten(text.trim(), max))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

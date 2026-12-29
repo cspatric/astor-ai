@@ -8,6 +8,7 @@ use crate::domain::{
     model::{LoadedModel, Model},
     prompt::{Block, Message, Refusal, StopReason, Tool, Usage},
     run::Phase,
+    sorter::Sorter,
 };
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
@@ -112,6 +113,26 @@ pub struct Request {
     /// How long the model stays in memory after this, for the next request. When
     /// it is zero, whoever serves the models decides.
     pub linger: Duration,
+}
+
+impl Request {
+    /// Has the same model, just as it is in memory, sort a message that is still
+    /// to be added. With another window, it would load again.
+    #[must_use]
+    pub fn sorting(&self, sorter: &Sorter) -> Self {
+        Self {
+            model: self.model.clone(),
+            context_window: self.context_window,
+            system: Some(sorter.system.to_owned()),
+            max_tokens: 32,
+            temperature: Some(0.0),
+            format: Some(sorter.format()),
+            urgency: self.urgency,
+            purpose: Purpose::Chore,
+            linger: self.linger,
+            ..Self::default()
+        }
+    }
 }
 
 /// The answer as it is being written.
