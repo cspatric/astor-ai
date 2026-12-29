@@ -36,12 +36,14 @@ impl fmt::Display for Address {
 }
 
 impl Address {
-    /// Whether what goes there stays here.
+    /// Whether what goes there stays here. The last of these names is how
+    /// containers call the computer that they run on.
     pub fn is_on_this_computer(&self) -> bool {
         let Self::Http(url) = self else { return true };
         let url = Url::parse(url).ok();
         let host = url.as_ref().and_then(Url::host_str).unwrap_or_default().trim_matches(['[', ']']);
-        host == "localhost" || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
+        ["localhost", "host.docker.internal"].contains(&host)
+            || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
     }
 }
 
