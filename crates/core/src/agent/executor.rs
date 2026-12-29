@@ -176,7 +176,7 @@ impl ToolExecutor {
         work.phase(Phase::RunningTool);
         work.emit(RunEvent::ToolStart { tool_use_id: call.id.clone() });
         let (outcome, mut details) = match (call.name.as_str(), &self.web) {
-            (tool::RUN_COMMAND, _) => self.run_command(work, call, conversation, budget).await?,
+            (tool::RUN_COMMAND, _) => self.run_command(work, call, request, budget).await?,
             (tool::WEB_SEARCH | tool::WEB_FETCH, Some(web)) => {
                 let appetite =
                     internet::Appetite { effort: conversation.effort, max_bytes: budget.tool_output_bytes() };
@@ -221,12 +221,12 @@ impl ToolExecutor {
         &self,
         work: &Work<'_>,
         call: &Call,
-        conversation: &Conversation,
+        asked: &ToolRequest,
         budget: &Budget,
     ) -> Result<(ToolOutcome, ResultDetails), AgentError> {
         let text = |name| call.input.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let request = CommandRequest {
-            workspace: conversation.workspace.clone(),
+            workspace: asked.workspace.clone(),
             command: text("command"),
             timeout_seconds: tools::time_limit(&call.input),
         };
@@ -236,7 +236,8 @@ impl ToolExecutor {
                 work.emit(RunEvent::ToolOutput { tool_use_id: call.id.clone(), data: data.to_owned() });
             })
             .await?;
-        let content = output::describe(&output, &ending, request.timeout_seconds, budget.tool_output_bytes());
+        let max = budget.tool_output_bytes();
+        let content = output::describe(&output, &ending, request.timeout_seconds, max, asked.hide_secrets);
         let details = ResultDetails { exit_code: ending.code, timed_out: ending.timed_out, ..ResultDetails::default() };
         Ok((ToolOutcome { content, is_error: ending.code != Some(0), change: None }, details))
     }

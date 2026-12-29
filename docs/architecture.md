@@ -266,7 +266,9 @@ rules alone. [`actions`](../crates/core/src/domain/guardrails/actions/mod.rs) re
 quotes, its variables, and what is inside `sh -c`, and names what is wrong with it. Some of it is blocked, and the rest
 is put to the user, even in `auto`. After a file has tried to give orders to the model, everything but reading is.
 
-The runner keeps passwords and keys out of what it reads, because only there is it known where a link leads.
+The runner keeps passwords and keys out of what it reads, because only there is it known where a link leads. A command
+that goes through a whole folder may print them without having named any file, so
+[`printed.rs`](../crates/core/src/domain/guardrails/printed.rs) takes those lines out before the model reads them.
 
 ## The memory
 

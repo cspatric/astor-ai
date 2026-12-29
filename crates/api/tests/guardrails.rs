@@ -49,11 +49,14 @@ async fn passwords_never_reach_the_model() {
     let chat = app.conversation("auto").await;
     app.model.will_reply([read(".env"), read("notes.txt")]);
     app.model.will_reply([Reply::call("search_files", &[("pattern", "hunter")]), run("cat .env")]);
-    app.model.will_reply([Reply::text("I could not see them.")]);
+    app.model.will_reply([run("grep -rn PASSWORD ."), Reply::text("I could not see them.")]);
     let events = app.exchange(&chat, "what is the password?").await;
     let reasons: Vec<_> = results(&events).iter().map(|result| result["blocked"]["reason"].clone()).collect();
-    // What is behind a link is only known where the files are.
-    assert_eq!(reasons, [json!("reads_a_secret"), Value::Null, Value::Null, json!("reads_a_secret")]);
+    // What is behind a link is only known where the files are, and what a search
+    // will find, only after it.
+    let blocked = json!("reads_a_secret");
+    assert_eq!(reasons, [blocked.clone(), Value::Null, Value::Null, blocked, Value::Null]);
+    assert!(app.model.turns().last().unwrap().contains(".env: [not shown"));
     assert!(!app.model.turns().concat().contains("hunter2"));
 
     choose(&app, json!({ "off": ["secrets"] })).await;
