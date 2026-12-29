@@ -6,7 +6,7 @@ use astor_core::domain::model::Model;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::dialect::Dialect;
+use super::dialect::{Dialect, Sampling};
 
 const DEFAULT_CONTEXT: u32 = 8192;
 const LONGEST_ANSWER: u32 = 8192;
@@ -38,6 +38,8 @@ struct Details {
 pub struct Described {
     pub model: Model,
     pub dialect: Dialect,
+    /// What has to be said each time, since the model does not say it.
+    pub sampling: Sampling,
 }
 
 impl Described {
@@ -62,6 +64,8 @@ impl Described {
             show.parameter("num_ctx").and_then(|tokens| tokens.parse().ok()).unwrap_or(DEFAULT_CONTEXT);
         let max_context_window =
             number("context_length").and_then(|tokens| u32::try_from(tokens).ok()).unwrap_or(context_window);
+        let Sampling { temperature, top_p, top_k } = dialect.sampling();
+        let is_unsaid = |name| show.parameter(name).is_none();
         Some(Self {
             model: Model {
                 id: tag.name.clone(),
@@ -77,6 +81,11 @@ impl Described {
                 ..Model::default()
             },
             dialect,
+            sampling: Sampling {
+                temperature: temperature.filter(|_| is_unsaid("temperature")),
+                top_p: top_p.filter(|_| is_unsaid("top_p")),
+                top_k: top_k.filter(|_| is_unsaid("top_k")),
+            },
         })
     }
 }
@@ -106,7 +115,7 @@ fn label(title: &str, quantization: &str) -> String {
 mod tests {
     use serde_json::json;
 
-    use super::*;
+    use super::{super::dialect::Reasoning, *};
 
     fn read(name: &str, parameters: &str, model_info: &Value) -> Option<Described> {
         let tag = Tag { name: name.into(), digest: "d".into(), size: 7 };
@@ -116,9 +125,10 @@ mod tests {
     }
 
     /// As Ollama has it for a model that came from Hugging Face.
-    fn coder_next() -> Value {
+    fn next_thinking() -> Value {
         json!({
-            "general.architecture": "qwen3next", "general.base_model.0.name": "Qwen3 Coder Next",
+            "general.architecture": "qwen3next", "general.base_model.0.name": "Qwen3 Next 80B A3B Thinking",
+            "general.basename": "Qwen3-Next-80B-A3B-Thinking", "general.finetune": "Thinking",
             "qwen3next.block_count": 48, "qwen3next.context_length": 262_144, "qwen3next.attention.head_count_kv": 2,
             "qwen3next.attention.key_length": 256, "qwen3next.attention.value_length": 256
         })
@@ -126,24 +136,36 @@ mod tests {
 
     #[test]
     fn a_model_from_hugging_face_is_known_for_what_it_is() {
-        let found = read("anything:latest", "", &coder_next()).unwrap();
-        assert_eq!((found.model.label.as_str(), found.dialect), ("Qwen3 Coder Next", Dialect::CoderNext));
+        let found = read("anything:latest", "", &next_thinking()).unwrap();
+        assert_eq!(found.model.label, "Qwen3 Next 80B Thinking");
         assert_eq!((found.model.context_window, found.model.max_context_window), (8192, 262_144));
         assert_eq!(found.model.context_bytes_per_token, 12 * 2 * 512 * 2, "one layer in four");
-        let parameters = "top_p                          0.8\nnum_ctx    16384\nstop    \"<|im_end|>\"";
-        assert_eq!(read("anything:latest", parameters, &coder_next()).unwrap().model.context_window, 16_384);
+        assert_eq!(found.sampling, Sampling { temperature: Some(0.6), top_p: Some(0.95), top_k: Some(20) });
+    }
+
+    #[test]
+    fn what_the_model_says_about_itself_comes_first() {
+        let parameters =
+            "top_p                          0.8\nnum_ctx    16384\ntemperature    0.7\nstop    \"<|im_end|>\"";
+        let found = read("anything:latest", parameters, &next_thinking()).unwrap();
+        assert_eq!(found.model.context_window, 16_384);
+        assert_eq!(found.sampling, Sampling { temperature: None, top_p: None, top_k: Some(20) });
+        let coder = json!({ "general.architecture": "qwen3next", "general.base_model.0.name": "Qwen3 Coder Next" });
+        let found = read("anything:latest", "", &coder).unwrap();
+        assert_eq!(found.sampling, Sampling::default());
     }
 
     #[test]
     fn without_a_name_of_its_own_a_model_goes_by_the_one_it_was_given() {
-        let named = |name: &str, architecture| read(name, "", &json!({ "general.architecture": architecture }));
-        for (name, label) in [
-            ("qwen3-coder:30b", "qwen3 coder 30b"),
-            ("hf.co/x/Qwen3-Coder-30B-A3B-Instruct-GGUF:IQ2_XXS", "Qwen3 Coder 30B"),
+        let nameless = |name: &str| read(name, "", &json!({ "general.architecture": "qwen3moe" })).unwrap();
+        for (name, label, dialect) in [
+            ("qwen3:30b-a3b-thinking", "qwen3 30b thinking", Dialect::General(Reasoning::Always)),
+            ("hf.co/x/Qwen3-30B-A3B-GGUF:IQ2_XXS", "Qwen3 30B", Dialect::General(Reasoning::Either)),
+            ("qwen3-coder:30b", "qwen3 coder 30b", Dialect::Coder),
         ] {
-            let found = named(name, "qwen3moe").unwrap();
-            assert_eq!((found.model.label.as_str(), found.dialect), (label, Dialect::Coder), "{name}");
+            let found = nameless(name);
+            assert_eq!((found.model.label.as_str(), found.dialect), (label, dialect), "{name}");
         }
-        assert!(named("coder", "llama").is_none());
+        assert!(read("thinking-coder", "", &json!({ "general.architecture": "llama" })).is_none());
     }
 }

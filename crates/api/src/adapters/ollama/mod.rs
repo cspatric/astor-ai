@@ -11,6 +11,7 @@ mod dialect;
 mod parser;
 mod prompt;
 mod repetition;
+mod thought;
 
 use std::{
     collections::HashMap,
@@ -36,7 +37,6 @@ use tokio_util::sync::CancellationToken;
 use self::{
     assembler::{Assembled, Assembler},
     card::{Described, Tag},
-    parser::Syntax,
 };
 use super::{
     Endpoint, Seat,
@@ -85,6 +85,8 @@ struct Options<'a> {
     temperature: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     top_p: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_k: Option<u32>,
     repeat_penalty: f32,
     stop: Vec<&'a str>,
 }
@@ -157,12 +159,12 @@ impl Ollama {
 
     async fn stream(
         &self,
+        Described { model, dialect, sampling }: &Described,
         request: &Request,
         answer: &mut Answer,
         on_written: OnWritten<'_>,
     ) -> Result<StopReason, ModelError> {
-        let Described { model, dialect } = self.lookup(&request.model).await?;
-        let prompt = dialect.render(request.system.as_deref(), &request.tools, &request.messages);
+        let prompt = dialect.render(request.system.as_deref(), &request.tools, &request.messages) + &answer.raw;
         let loaded = self.loaded().await?;
         if loaded.iter().any(|loaded| loaded.name == model.id) {
             on_written(Written::Phase(Phase::ReadingPrompt));
@@ -192,8 +194,9 @@ impl Ollama {
             options: Options {
                 num_ctx: request.context_window,
                 num_predict: request.max_tokens,
-                temperature: request.temperature,
-                top_p: request.top_p,
+                temperature: request.temperature.or(sampling.temperature),
+                top_p: request.top_p.or(sampling.top_p),
+                top_k: sampling.top_k,
                 // Editing means copying text verbatim, which a penalty works against.
                 repeat_penalty: 1.0,
                 stop,
@@ -210,7 +213,7 @@ impl Ollama {
                 return Err(ModelError::Upstream(error));
             }
             if !chunk.response.is_empty() {
-                if answer.raw.is_empty() {
+                if answer.usage.output_tokens == 0 {
                     on_written(Written::Phase(Phase::Writing));
                 }
                 answer.push(&chunk.response, on_written);
@@ -242,6 +245,7 @@ fn is_called(model: &str, name: &str) -> bool {
 /// What has been written so far.
 struct Answer {
     assembler: Assembler,
+    /// All that comes after the prompt, just as the model has it.
     raw: String,
     usage: Usage,
 }
@@ -286,13 +290,19 @@ impl LanguageModel for Ollama {
         cancel: &CancellationToken,
         on_written: OnWritten<'_>,
     ) -> Result<Completion, ModelError> {
+        let found = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Ok(Completion::cancelled()),
+            found = self.lookup(&request.model) => found?,
+        };
         let may_quote = prompt::shows_calls(request.system.as_deref(), &request.messages);
-        let assembler = Assembler::new(request.tools.clone(), Syntax::Tags, may_quote);
-        let mut answer = Answer { assembler, raw: String::new(), usage: Usage::default() };
+        let assembler = Assembler::new(request.tools.clone(), found.dialect.calls(), may_quote);
+        let raw = found.dialect.opening(false).to_owned();
+        let mut answer = Answer { assembler, raw, usage: Usage::default() };
         let stop = tokio::select! {
             biased;
             () = cancel.cancelled() => StopReason::Cancelled,
-            stop = self.stream(&request, &mut answer, on_written) => stop?,
+            stop = self.stream(&found, &request, &mut answer, on_written) => stop?,
         };
         Ok(answer.finish(stop, on_written))
     }
