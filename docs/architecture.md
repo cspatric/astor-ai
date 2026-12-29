@@ -177,10 +177,13 @@ calling. The model has ten tools: read, list, find, search, edit, write, delete,
 - **Going in circles is noticed.** The same call may run three times with no file changed in between. The fourth time,
   the model gets a warning instead, and the fifth ends the run.
 - **An announcement is not an answer.** Small models say what they are going to do, and end their turn there. So after a
-  short message that calls nothing and is not a question, a model on this computer is asked which function it was about
-  to call. That goes at the end of what it has just read, and the reply is one word, so it costs little. If it names
-  one, it is told to go on, once in each run. Neither the question nor the reminder is kept: two answers in a row in the
-  thread are what shows the next worker that it was done.
+  short message that calls nothing and is not a question, a model on this computer is asked what kind of message it was.
+  It is asked apart from the conversation: in the middle of it, with every function at hand, the smaller Qwen3-Coder
+  found one to call after any answer, even "56". The question costs about a second, and Ollama still has the conversation
+  read for the next message. If it was an announcement, the model is told to go on, once in each run. Neither the
+  question nor the reminder is kept: two answers in a row in the thread are what shows the next worker that it was done.
+  Of the 14 announcements in `live_asides.rs`, in four languages, each of the two Qwen3-Coder missed one, and neither
+  took any of the 18 answers for one.
 
 ### The context window
 

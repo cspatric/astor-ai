@@ -2,18 +2,22 @@
 //! There is no telling from the words, which can be in any language, so the
 //! model itself is asked.
 
-use serde::Deserialize;
-use serde_json::{Value, json};
+use crate::domain::{
+    message::{Message, visible_text},
+    sorter::Sorter,
+    text::quote,
+};
 
-use crate::domain::prompt::Tool;
-
-/// Goes at the end of what the model has just read and written, which costs
-/// little, and never becomes part of the conversation.
-pub const QUESTION: &str = "Read your last message again. If all it does is announce what you are going to do now, reply with the name of the function that does it. If it answers, says what was done, or leaves the decision to the user, reply with none.";
+/// Asked apart from the conversation. In the middle of it, with every function
+/// at hand, a small model finds one to call after any answer. And with only two
+/// kinds to choose from, a larger one took instructions for plans of its own.
+pub const ANSWERS: Sorter = Sorter {
+    system: "You sort the last message of an assistant's turn. Reply with announcement if it says that the assistant itself is about to do something now, such as looking something up, reading a file, or making something, even if it begins with a courtesy or asks for a moment. Reply with answer if it answers, explains, or tells the person what to do. Reply with report if it tells what was done, or what cannot be done. Reply with request if it first asks the person for something, such as a choice, an approval, or more details, or if it makes an offer. Reply with courtesy if there is nothing in it but thanks, a greeting, or a goodbye.",
+    kinds: &[ANNOUNCEMENT, "answer", "report", "request", "courtesy"],
+};
+const ANNOUNCEMENT: &str = "announcement";
 
 pub const REMINDER: &str = "You said what you were going to do, and your turn ended before you did it. Do it now by calling the function. Do not say it again.";
-
-const NOTHING: &str = "none";
 
 /// Whether an answer that called nothing is worth asking about. Announcements
 /// are short, and a question leaves the turn to the user.
@@ -24,26 +28,25 @@ pub fn is_possible(answer: &str) -> bool {
     !end.is_empty() && !end.ends_with(marks) && answer.chars().count() <= LONGEST
 }
 
-/// The form of the reply: the name of a function, or none.
-pub fn format(tools: &[Tool]) -> Value {
-    let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).chain([NOTHING]).collect();
-    let function = json!({ "type": "string", "enum": names });
-    json!({ "type": "object", "properties": { "function": function }, "required": ["function"] })
+/// What the model has to judge: the last request, and how the turn ended.
+pub fn question(thread: &[Message]) -> Option<String> {
+    let request = thread.iter().rfind(|message| message.is_request())?;
+    let (said, answered) = (visible_text(&request.content), visible_text(&thread.last()?.content));
+    Some(format!("{}\n\n{}", quote("The person says", &said, 1800), quote("The assistant replies", &answered, 1800)))
 }
 
-/// Whether the reply says that something is still to be done.
-pub fn is_pending(reply: &str) -> bool {
-    #[derive(Deserialize)]
-    struct Reply {
-        function: String,
-    }
-    serde_json::from_str(reply).is_ok_and(|Reply { function }| function != NOTHING)
+/// Whether something is still to be done after an answer of this kind.
+pub fn is_pending(kind: &str) -> bool {
+    kind == ANNOUNCEMENT
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{conversation::Mode, tools::ToolRegistry};
+    use crate::domain::{
+        prompt::Role,
+        thread::tests::{message, text},
+    };
 
     #[test]
     fn only_a_short_answer_that_asks_nothing_may_be_a_promise() {
@@ -61,13 +64,17 @@ mod tests {
     }
 
     #[test]
-    fn the_reply_names_a_function_or_none() {
-        let format = format(&ToolRegistry::builtin().offered(Mode::Plan, true));
-        let names = format["properties"]["function"]["enum"].as_array().unwrap();
-        assert_eq!((names.first(), names.last()), (Some(&json!("read_file")), Some(&json!("none"))));
-        assert!(is_pending(r#"{"function": "read_file"}"#));
-        for reply in [r#"{"function": "none"}"#, r#"{"function": "read"#, "read_file", ""] {
-            assert!(!is_pending(reply), "{reply}");
-        }
+    fn the_question_has_what_was_asked_and_how_the_turn_ended() {
+        let thread = [
+            message(Role::User, vec![text("hi")]),
+            message(Role::Assistant, vec![text("Hello.")]),
+            message(Role::User, vec![text("what is in it?")]),
+            message(Role::Assistant, vec![text("Let me look.")]),
+        ];
+        let asked =
+            "The person says:\n\"\"\"\nwhat is in it?\n\"\"\"\n\nThe assistant replies:\n\"\"\"\nLet me look.\n\"\"\"";
+        assert_eq!(question(&thread).as_deref(), Some(asked));
+        assert_eq!(question(&thread[1..2]), None);
+        assert_eq!(ANSWERS.kinds.iter().filter(|kind| is_pending(kind)).count(), 1);
     }
 }

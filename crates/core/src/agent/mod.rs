@@ -35,6 +35,7 @@ use crate::{
         promise,
         prompt::{self, Role, StopReason, plain_text},
         run::{Delta, Ending, Phase, Run, RunEvent, RunKind, RunStatus},
+        sorter::Sorter,
         text::shorten,
         title,
         tools::ToolRegistry,
@@ -47,6 +48,10 @@ use crate::{
     recorder::Recorder,
     stop::{Reason, Stop},
 };
+
+/// For the model to sort a message. The answer is there already, and does not
+/// end while this goes on.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -347,23 +352,25 @@ impl AgentRuntime {
         Ok(self.save(work, message).await?)
     }
 
-    /// Whether the model says, when asked, that it has yet to do what its last
-    /// message announces. The remote ones keep their word, and charge for the
-    /// question.
+    /// Whether the last message only announces something, which is yet to be
+    /// done. The remote models keep their word, and charge for the question.
     async fn only_promised(&self, work: &Work<'_>, scene: &Scene, budget: &Budget) -> bool {
-        /// The answer is there already, and does not end while this goes on.
-        const PATIENCE: Duration = Duration::from_secs(10);
         if scene.model.is_remote {
             return false;
         }
-        // At the end of what the model has just read, like the title.
-        let mut request = self.context.request(scene, scene.compaction(), budget);
-        request.messages.push(prompt::Message::user(promise::QUESTION));
-        let format = Some(promise::format(&request.tools));
-        let purpose = Purpose::Chore;
-        let request = Request { format, max_tokens: 32, temperature: Some(0.0), purpose, ..request };
+        let Some(question) = promise::question(&scene.thread) else { return false };
+        let request = self.context.request(scene, scene.compaction(), budget);
+        let sorting = request.sorting(&promise::ANSWERS);
+        self.sort(work, sorting, question, &promise::ANSWERS).await.is_some_and(promise::is_pending)
+    }
+
+    /// Asks the model which kind of message this is, with nothing else of the
+    /// conversation. Ollama keeps what it had read of that, so whoever goes on
+    /// with it does not wait for it to be read again.
+    async fn sort(&self, work: &Work<'_>, sorting: Request, about: String, by: &Sorter) -> Option<&'static str> {
+        let request = Request { messages: vec![prompt::Message::user(about)], ..sorting };
         let reply = timeout(PATIENCE, self.model.complete(request, work.stop.token(), &mut |_| {})).await;
-        matches!(reply, Ok(Ok(reply)) if promise::is_pending(&plain_text(&reply.blocks)))
+        by.kind(&plain_text(&reply.ok()?.ok()?.blocks))
     }
 
     /// Loads the model and has it read the conversation ahead of time, so that

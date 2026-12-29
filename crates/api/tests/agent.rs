@@ -269,7 +269,7 @@ async fn a_model_that_only_says_what_it_will_do_is_told_to_do_it_once() {
     let promise = || Reply::text("Let me read the file.");
     let read = || Reply::call("read_file", &[("path", "info.md")]);
     let answer = || Reply::text("It has old content.");
-    *app.model.promise.lock().unwrap() = Some("read_file");
+    *app.model.only_promises.lock().unwrap() = true;
     for (replies, told_at) in [
         (vec![promise(), read(), answer()], 1),
         (vec![read(), promise(), read(), answer()], 2),
