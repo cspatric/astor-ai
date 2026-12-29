@@ -8,6 +8,7 @@ use std::{
 
 use astor_core::domain::{
     memory::{COMPARE, PICK},
+    promise,
     thread::SUMMARIZE,
     title,
 };
@@ -77,6 +78,8 @@ pub struct Model {
     pub linger: Mutex<Option<u64>>,
     /// What goes wrong with the next summary.
     pub summary: Mutex<Option<Summary>>,
+    /// What it only said that it would call, which it admits when asked.
+    pub promise: Mutex<Option<&'static str>>,
     /// Names of the models in memory, as `/api/ps` reports them.
     pub loaded: Mutex<Vec<String>>,
     /// What it answers about the user, and what it was asked.
@@ -112,9 +115,11 @@ impl Model {
         self.questions.lock().unwrap().clone()
     }
 
-    /// Everything it was asked in conversations, leaving out the titles.
+    /// Everything it was asked in conversations, leaving out the titles and
+    /// whether it only promised something.
     pub fn turns(&self) -> Vec<String> {
-        self.prompts.lock().unwrap().iter().filter(|prompt| !prompt.contains(title::REQUEST)).cloned().collect()
+        let is_aside = |prompt: &str| prompt.contains(title::REQUEST) || prompt.contains(promise::QUESTION);
+        self.prompts.lock().unwrap().iter().filter(|prompt| !is_aside(prompt)).cloned().collect()
     }
 
     pub fn forget(&self) {
@@ -197,6 +202,9 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
         Reply::text(&opinion.unwrap_or_else(|| json!({ "facts": [] })).to_string())
     } else if prompt.contains(title::REQUEST) {
         Reply::text("A better title")
+    } else if prompt.contains(promise::QUESTION) {
+        assert!(body["format"].is_object());
+        Reply::text(&json!({ "function": model.promise.lock().unwrap().unwrap_or("none") }).to_string())
     } else if prompt.contains(SUMMARIZE) {
         match model.summary.lock().unwrap().take() {
             Some(Summary::Fails) => return (StatusCode::INTERNAL_SERVER_ERROR, "{}").into_response(),

@@ -21,6 +21,7 @@ mod patterns;
 mod plain;
 pub mod problem;
 pub mod progress;
+pub mod promise;
 pub mod prompt;
 pub mod run;
 pub mod settings;

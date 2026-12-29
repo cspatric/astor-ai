@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::domain::{
     conversation::Effort,
-    message::{Block, Call, Message, ResultDetails},
+    message::{Block, Call, Message, ResultDetails, visible_text},
+    promise,
     prompt::{Role, StopReason},
 };
 
@@ -21,6 +22,9 @@ pub enum Step {
     Act,
     /// Have the model go over its own changes.
     Review,
+    /// Find out whether the model only said what it was going to do, and have it
+    /// go on if so.
+    Confirm,
     Finish,
 }
 
@@ -38,17 +42,24 @@ pub struct Progress {
     settled: bool,
     /// The model wrote last.
     answered: bool,
+    /// What it wrote may only say what it is going to do.
+    may_be_a_promise: bool,
     repeats: HashMap<String, usize>,
 }
 
 impl Progress {
     pub fn of(thread: &[Message], run: Uuid) -> Self {
         let mut progress = Self::default();
+        // Being told to keep a promise leaves two answers in a row.
+        let mut reminded = false;
         for message in thread.iter().filter(|message| message.run_id == Some(run)) {
+            let had_answered = progress.answered;
             progress.answered = message.role == Role::Assistant;
             if progress.answered {
+                reminded |= had_answered;
                 progress.steps += 1;
                 progress.settled = message.stop_reason == Some(StopReason::EndTurn);
+                progress.may_be_a_promise = !reminded && promise::is_possible(&visible_text(&message.content));
                 progress.pending = message.calls().collect();
                 continue;
             }
@@ -77,6 +88,8 @@ impl Progress {
             Step::Act
         } else if self.settled && !self.unreviewed.is_empty() && self.reviews < effort.reviews() {
             Step::Review
+        } else if self.settled && self.may_be_a_promise {
+            Step::Confirm
         } else {
             Step::Finish
         }
@@ -169,5 +182,27 @@ mod tests {
         thread.push(of_run(run, Role::User, vec![Block::Review { changes: "+a".into() }]));
         let progress = Progress::of(&thread, run);
         assert_eq!((progress.reviews, progress.unreviewed.len()), (1, 0));
+    }
+
+    #[test]
+    fn a_promise_is_looked_for_until_the_model_is_told_to_keep_one() {
+        let run = Uuid::now_v7();
+        let said = |words: &str, stop_reason| Message {
+            stop_reason: Some(stop_reason),
+            ..of_run(run, Role::Assistant, vec![text(words)])
+        };
+        let next = |thread: &[&Message]| {
+            let thread: Vec<Message> = thread.iter().copied().cloned().collect();
+            Progress::of(&thread, run).next(Effort::Medium)
+        };
+        let promise = said("I will look.", StopReason::EndTurn);
+        let calls = of_run(run, Role::Assistant, vec![call("t1")]);
+        let results = of_run(run, Role::User, vec![result("t1")]);
+        assert_eq!(next(&[&promise]), Step::Confirm);
+        assert_eq!(next(&[&said("Shall I look?", StopReason::EndTurn)]), Step::Finish);
+        assert_eq!(next(&[&said("I will", StopReason::Cancelled)]), Step::Finish);
+        assert_eq!(next(&[&calls, &results, &promise]), Step::Confirm, "it can happen halfway too");
+        assert_eq!(next(&[&promise, &promise]), Step::Finish);
+        assert_eq!(next(&[&promise, &calls, &results, &promise]), Step::Finish, "once is enough");
     }
 }

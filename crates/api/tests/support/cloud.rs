@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use astor_core::domain::{promise, title};
 use axum::{
     Json, Router,
     extract::State,
@@ -84,7 +85,7 @@ impl Cloud {
         self.replies.lock().unwrap().push_back((status, body.to_string()));
     }
 
-    /// The conversations it was asked to go on with, leaving out the titles.
+    /// The conversations it was asked to go on with, and nothing else about them.
     pub fn asked(&self) -> Vec<Value> {
         self.asked.lock().unwrap().clone()
     }
@@ -95,8 +96,9 @@ impl Cloud {
 }
 
 async fn answer(State(cloud): Shared, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if body.to_string().contains(&json!(astor_core::domain::title::REQUEST).to_string()) {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    let asked = body.to_string();
+    if [title::REQUEST, promise::QUESTION].iter().any(|aside| asked.contains(&json!(aside).to_string())) {
+        return StatusCode::BAD_REQUEST.into_response();
     }
     headers["authorization"].to_str().unwrap().clone_into(&mut cloud.key.lock().unwrap());
     cloud.asked.lock().unwrap().push(body);

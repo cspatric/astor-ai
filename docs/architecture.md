@@ -175,6 +175,11 @@ calling. The model has ten tools: read, list, find, search, edit, write, delete,
   rounds of the model reviewing its own diff.
 - **Going in circles is noticed.** The same call may run three times with no file changed in between. The fourth time,
   the model gets a warning instead, and the fifth ends the run.
+- **An announcement is not an answer.** Small models say what they are going to do, and end their turn there. So after a
+  short message that calls nothing and is not a question, a model on this computer is asked which function it was about
+  to call. That goes at the end of what it has just read, and the reply is one word, so it costs little. If it names
+  one, it is told to go on, once in each run. Neither the question nor the reminder is kept: two answers in a row in the
+  thread are what shows the next worker that it was done.
 
 ### The context window
 

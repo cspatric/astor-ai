@@ -2,6 +2,7 @@
 
 mod support;
 
+use astor_core::domain::promise::REMINDER;
 use serde_json::{Value, json};
 use support::{
     Setup, TestApp, eventually,
@@ -247,6 +248,30 @@ async fn repeating_a_command_is_a_loop_unless_files_change() {
     assert_eq!(status(&app.exchange(&chat, "fix it").await), "completed");
     app.model.will_reply((0..9).map(|_| test()));
     assert_eq!(status(&app.exchange(&chat, "again").await), "failed");
+}
+
+#[tokio::test]
+async fn a_model_that_only_says_what_it_will_do_is_told_to_do_it_once() {
+    let app = TestApp::new().await;
+    let promise = || Reply::text("Let me read the file.");
+    let read = || Reply::call("read_file", &[("path", "info.md")]);
+    let answer = || Reply::text("It has old content.");
+    *app.model.promise.lock().unwrap() = Some("read_file");
+    for (replies, told_at) in [
+        (vec![promise(), read(), answer()], 1),
+        (vec![read(), promise(), read(), answer()], 2),
+        // This one never does it.
+        (vec![promise(), promise()], 1),
+    ] {
+        app.model.forget();
+        let expected: Vec<bool> = (0..replies.len()).map(|turn| turn == told_at).collect();
+        app.model.will_reply(replies);
+        let chat = app.conversation("ask").await;
+        assert_eq!(status(&app.exchange(&chat, "what is in info.md?").await), "completed");
+        let told: Vec<bool> = app.model.turns().iter().map(|turn| turn.contains(REMINDER)).collect();
+        assert_eq!(told, expected);
+        assert!(!app.get(&chat).await.to_string().contains(REMINDER), "nobody wrote that");
+    }
 }
 
 #[tokio::test]

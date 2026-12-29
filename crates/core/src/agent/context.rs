@@ -32,6 +32,8 @@ pub(super) struct Scene {
     pub thread: Vec<Message>,
     pub model: Model,
     pub settings: Settings,
+    /// Said to the model after the thread, for one step only, and never kept.
+    pub aside: Option<&'static str>,
 }
 
 impl Scene {
@@ -54,7 +56,8 @@ impl ContextManager {
     pub(super) fn request(&self, scene: &Scene, compaction: Option<&Compaction>, budget: &Budget) -> Request {
         let tools = self.tools.offered(scene.conversation.mode, scene.settings.web_access);
         let system = system_prompt(&tools, &scene.settings.custom_instructions);
-        let messages = prompt(&scene.thread, compaction, &scene.model.id);
+        let mut messages = prompt(&scene.thread, compaction, &scene.model.id);
+        messages.extend(scene.aside.map(prompt::Message::user));
         Request {
             model: scene.model.id.clone(),
             context_window: scene.model.context_window,

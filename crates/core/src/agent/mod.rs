@@ -10,8 +10,12 @@ mod executor;
 mod internet;
 mod permissions;
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
+use tokio::time::timeout;
 use uuid::Uuid;
 
 pub use context::ContextManager;
@@ -28,6 +32,7 @@ use crate::{
         guardrails::Rulebooks,
         message::{Block, NewMessage},
         progress::{Progress, Step},
+        promise,
         prompt::{self, Role, StopReason, plain_text},
         run::{Delta, Ending, Phase, Run, RunEvent, RunKind, RunStatus},
         text::shorten,
@@ -193,7 +198,11 @@ impl AgentRuntime {
                     }
                 }
                 Step::Review => self.review(work, &scene, &progress.unreviewed, &budget).await?,
-                Step::Finish => return Ok(RunStatus::Completed),
+                Step::Confirm if self.only_promised(work, &scene, &budget).await => {
+                    let scene = Scene { aside: Some(promise::REMINDER), ..scene };
+                    self.ask(work, &scene, &mut budget).await?;
+                }
+                Step::Confirm | Step::Finish => return Ok(RunStatus::Completed),
             }
             earlier = Some(budget);
         }
@@ -207,7 +216,7 @@ impl AgentRuntime {
             Some(leaf) => self.messages.thread(leaf).await?,
             None => Vec::new(),
         };
-        Ok(Scene { conversation, thread, model, settings })
+        Ok(Scene { conversation, thread, model, settings, aside: None })
     }
 
     /// Does what the last message asked for, and saves the results as one
@@ -330,6 +339,25 @@ impl AgentRuntime {
         let changes = shorten(&change::as_patch(changes), budget.tool_output_bytes());
         let message = NewMessage::from_user(scene.conversation.active_leaf_id, vec![Block::Review { changes }]);
         Ok(self.save(work, message).await?)
+    }
+
+    /// Whether the model says, when asked, that it has yet to do what its last
+    /// message announces. The remote ones keep their word, and charge for the
+    /// question.
+    async fn only_promised(&self, work: &Work<'_>, scene: &Scene, budget: &Budget) -> bool {
+        /// The answer is there already, and does not end while this goes on.
+        const PATIENCE: Duration = Duration::from_secs(10);
+        if scene.model.is_remote {
+            return false;
+        }
+        // At the end of what the model has just read, like the title.
+        let mut request = self.context.request(scene, scene.compaction(), budget);
+        request.messages.push(prompt::Message::user(promise::QUESTION));
+        let format = Some(promise::format(&request.tools));
+        let purpose = Purpose::Chore;
+        let request = Request { format, max_tokens: 32, temperature: Some(0.0), purpose, ..request };
+        let reply = timeout(PATIENCE, self.model.complete(request, work.stop.token(), &mut |_| {})).await;
+        matches!(reply, Ok(Ok(reply)) if promise::is_pending(&plain_text(&reply.blocks)))
     }
 
     /// Loads the model and has it read the conversation ahead of time, so that
