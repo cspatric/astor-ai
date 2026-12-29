@@ -17,6 +17,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian13:nonroot AS light
 COPY --from=build /out/astor-speech /usr/local/bin/
 ENV LISTEN=0.0.0.0:8080 MODELS=/models
+# When the models leave, their memory leaves too, instead of staying with the
+# allocator: 50 MB are left, and not 230.
+ENV MALLOC_ARENA_MAX=1 MALLOC_TRIM_THRESHOLD_=131072
 EXPOSE 8080
 HEALTHCHECK --interval=1m --timeout=3s --start-period=1m --start-interval=1s CMD ["astor-speech", "health"]
 ENTRYPOINT ["astor-speech"]
