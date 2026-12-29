@@ -45,5 +45,8 @@ ENTRYPOINT ["astor-runner"]
 # --- The eyes on the web: no shell either, and nothing worth stealing. ---
 FROM gcr.io/distroless/cc-debian13:nonroot AS browser
 COPY --from=build /out/astor-browser /usr/local/bin/
+# A page made to hurt can take a hundred megabytes for a moment. With these, the
+# allocator gives them back, instead of keeping some for each thread.
+ENV MALLOC_ARENA_MAX=1 MALLOC_TRIM_THRESHOLD_=131072
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s CMD ["astor-browser", "health"]
 ENTRYPOINT ["astor-browser"]
