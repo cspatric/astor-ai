@@ -18,7 +18,7 @@ FROM gcr.io/distroless/cc-debian13:nonroot AS light
 COPY --from=build /out/astor-speech /usr/local/bin/
 ENV LISTEN=0.0.0.0:8080 MODELS=/models
 EXPOSE 8080
-HEALTHCHECK --interval=15s --timeout=3s --start-period=10s CMD ["astor-speech", "health"]
+HEALTHCHECK --interval=1m --timeout=3s --start-period=1m --start-interval=1s CMD ["astor-speech", "health"]
 ENTRYPOINT ["astor-speech"]
 
 # --- Only what the voices for a graphics card need, out of everything in CUDA. ---

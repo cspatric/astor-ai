@@ -31,8 +31,8 @@ written in Rust.
 
 ## Getting started
 
-You need Linux, [Docker](https://docs.docker.com/engine/install/) with Compose, [just](https://just.systems), and
-[Ollama](https://ollama.com/download) with one of the models that Astor speaks to: Qwen3 Coder (about 16 GB of free
+You need Linux, [Docker](https://docs.docker.com/engine/install/) 25 or later with Compose, [just](https://just.systems),
+and [Ollama](https://ollama.com/download) with one of the models that Astor speaks to: Qwen3 Coder (about 16 GB of free
 memory) or Qwen3 Coder Next (about 48 GB, or 20 GB for the smallest quantizations).
 
 ```bash

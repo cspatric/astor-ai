@@ -16,7 +16,8 @@ FROM gcr.io/distroless/cc-debian13:nonroot AS astor
 COPY --from=build /out/astor /usr/local/bin/
 ENV LISTEN=0.0.0.0:8080
 EXPOSE 8080
-HEALTHCHECK --interval=10s --timeout=3s --start-period=20s CMD ["astor", "health"]
+# Looks often only while it starts. Each look is a new process, and a computer at rest should rest.
+HEALTHCHECK --interval=1m --timeout=3s --start-period=1m --start-interval=1s CMD ["astor", "health"]
 ENTRYPOINT ["astor"]
 CMD ["all"]
 
@@ -39,7 +40,7 @@ RUN groupadd --gid "$GID" --non-unique agent \
 COPY --from=build /out/astor-runner /usr/local/bin/
 USER agent
 ENV HOME=/home/agent PIP_BREAK_SYSTEM_PACKAGES=1 PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin:/bin
-HEALTHCHECK --interval=10s --timeout=3s --start-period=5s CMD ["astor-runner", "health"]
+HEALTHCHECK --interval=1m --timeout=3s --start-period=1m --start-interval=1s CMD ["astor-runner", "health"]
 ENTRYPOINT ["astor-runner"]
 
 # --- The eyes on the web: no shell either, and nothing worth stealing. ---
@@ -48,5 +49,5 @@ COPY --from=build /out/astor-browser /usr/local/bin/
 # A page made to hurt can take a hundred megabytes for a moment. With these, the
 # allocator gives them back, instead of keeping some for each thread.
 ENV MALLOC_ARENA_MAX=1 MALLOC_TRIM_THRESHOLD_=131072
-HEALTHCHECK --interval=10s --timeout=3s --start-period=5s CMD ["astor-browser", "health"]
+HEALTHCHECK --interval=1m --timeout=3s --start-period=1m --start-interval=1s CMD ["astor-browser", "health"]
 ENTRYPOINT ["astor-browser"]
