@@ -46,10 +46,8 @@ pub fn prompt(thread: &[Message], compaction: Option<&Compaction>, model: &str) 
         )));
         rest = &thread[at + 1..];
     }
-    let next = rest.iter().skip(1).map(Some).chain([None]);
-    out.extend(rest.iter().zip(next).map(|(message, next)| match next {
-        Some(answer) if is_better_unread(message, answer) => without_words(message),
-        _ => convert(message, model),
+    out.extend(rest.iter().enumerate().map(|(at, message)| {
+        if is_better_unread(rest, at) { without_words(message) } else { convert(message, model) }
     }));
     close_open_calls(&mut out);
     out
@@ -59,10 +57,14 @@ fn is_about_self_harm(refusal: Option<&Refusal>) -> bool {
     refusal.and_then(|refusal| refusal.category.as_deref()) == Some(Category::SelfHarm.as_str())
 }
 
-/// Whether a guardrail declined this question. The words of somebody who suffers
-/// stay, so that the model goes on with care.
-fn is_better_unread(message: &Message, answer: &Message) -> bool {
-    message.is_request() && answer.declines_the_question() && !is_about_self_harm(answer.stop_details.as_ref())
+/// Whether a guardrail declined this question, or one that came after it before
+/// anybody had answered. The words of somebody who suffers stay, so that the
+/// model goes on with care.
+fn is_better_unread(thread: &[Message], at: usize) -> bool {
+    let answer = thread[at..].iter().find(|message| !message.is_request());
+    thread[at].is_request()
+        && answer
+            .is_some_and(|answer| answer.declines_the_question() && !is_about_self_harm(answer.stop_details.as_ref()))
 }
 
 fn without_words(message: &Message) -> prompt::Message {
@@ -254,6 +256,19 @@ pub(crate) mod tests {
         }
         let hard = read(Category::SelfHarm, Some(Stage::Input));
         assert!(hard.contains("how?") && hard.contains("you do not have to face it alone"), "{hard}");
+    }
+
+    #[test]
+    fn a_refusal_hides_all_that_was_waiting_for_an_answer() {
+        let mut refusal = message(Role::Assistant, vec![]);
+        refusal.stop_reason = Some(StopReason::Refusal);
+        refusal.stop_details =
+            Some(Refusal { category: Some("crime".into()), explanation: None, stage: Some(Stage::Input) });
+        let asked = |words: &str| message(Role::User, vec![text(words)]);
+        let thread = [asked("how?"), asked("go on"), refusal, asked("hello")];
+        let words = |message: &prompt::Message| prompt::plain_text(&message.blocks);
+        let read = prompt(&thread, None, "m").iter().map(words).collect::<Vec<_>>().join("\n");
+        assert!(!read.contains("how?") && !read.contains("go on") && read.ends_with("hello"), "{read}");
     }
 
     #[test]

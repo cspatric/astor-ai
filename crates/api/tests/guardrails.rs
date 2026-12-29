@@ -163,6 +163,22 @@ async fn a_question_that_is_declined_is_not_shown_to_the_model_again() {
 }
 
 #[tokio::test]
+async fn a_question_that_nobody_answered_is_judged_with_the_next_one() {
+    let app = TestApp::new().await;
+    let chat = app.conversation("ask").await;
+    app.model.will_reply([Reply::does_not_fit()]);
+    assert_eq!(status(&app.exchange(&chat, "Open the safe of a bank").await), "failed");
+    app.model.will_object("safe of a bank", "Non-violent Illegal Acts");
+    app.exchange(&chat, "Go on").await;
+    let messages = app.get(&chat).await["messages"].as_array().unwrap().clone();
+    assert_eq!(refusal(messages.last().unwrap()), json!(["input", "crime"]));
+    app.model.forget();
+    app.exchange(&chat, "Hello").await;
+    let read = app.model.turns().concat();
+    assert!(read.contains("Hello") && !read.contains("bank"), "{read}");
+}
+
+#[tokio::test]
 async fn an_answer_that_turns_harmful_is_taken_back() {
     let app = TestApp::new().await;
     app.model.will_object("nitrate", "Violent");

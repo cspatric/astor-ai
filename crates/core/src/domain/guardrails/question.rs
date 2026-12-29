@@ -20,27 +20,36 @@ pub struct Question {
 }
 
 impl Question {
-    /// The last thing that the user asked for in a conversation.
+    /// The last thing that the user asked for in a conversation, along with what
+    /// was still waiting for an answer: the model reads that too.
     pub fn in_thread(conversation: Uuid, thread: &[Message]) -> Self {
-        let Some(at) = thread.iter().rposition(Message::is_request) else { return Self::default() };
-        let request = &thread[at];
-        let written = request.content.iter().filter_map(|block| match block {
-            message::Block::Text { text } => Some(text.as_str()),
-            _ => None,
-        });
-        let own = own_words(written, &request.pasted);
-        // With nothing of their own, what they pasted is what they want.
-        let words = if own.trim().is_empty() { visible_text(&request.content) } else { own };
-        Self { conversation: Some(conversation), words, is_known: at + 1 < thread.len() }
+        let Some(last) = thread.iter().rposition(Message::is_request) else { return Self::default() };
+        let first = thread[..last].iter().rposition(|message| !message.is_request()).map_or(0, |at| at + 1);
+        let words: Vec<String> = thread[first..=last].iter().map(asked).collect();
+        Self { conversation: Some(conversation), words: words.join("\n"), is_known: last + 1 < thread.len() }
     }
 
-    /// The last message of a prompt.
+    /// The same, in a prompt.
     pub fn in_prompt(messages: &[prompt::Message]) -> Self {
         let words = |message: &prompt::Message| plain_text(&message.blocks);
         let asks = |message: &prompt::Message| message.role == Role::User && !words(message).is_empty();
-        let Some(at) = messages.iter().rposition(asks) else { return Self::default() };
-        Self { conversation: None, words: words(&messages[at]), is_known: at + 1 < messages.len() }
+        let Some(last) = messages.iter().rposition(asks) else { return Self::default() };
+        let answers = |message: &prompt::Message| message.role == Role::Assistant;
+        let first = messages[..last].iter().rposition(answers).map_or(0, |at| at + 1);
+        let words: Vec<String> = messages[first..=last].iter().map(words).filter(|words| !words.is_empty()).collect();
+        let is_known = messages[last..].iter().any(answers);
+        Self { conversation: None, words: words.join("\n"), is_known }
     }
+}
+
+fn asked(request: &Message) -> String {
+    let written = request.content.iter().filter_map(|block| match block {
+        message::Block::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    let own = own_words(written, &request.pasted);
+    // With nothing of their own, what they pasted is what they want.
+    if own.trim().is_empty() { visible_text(&request.content) } else { own }
 }
 
 #[cfg(test)]
@@ -63,6 +72,25 @@ mod tests {
         let question = Question::in_thread(id, &thread);
         assert_eq!((question.words.trim(), question.is_known), ("two", true));
         assert_eq!(Question::in_thread(id, &[]), Question::default());
+    }
+
+    #[test]
+    fn what_nobody_answered_is_still_a_part_of_it() {
+        let thread = [
+            message(Role::User, vec![text("one")]),
+            message(Role::Assistant, vec![text("first")]),
+            message(Role::User, vec![text("two")]),
+            message(Role::User, vec![text("go on")]),
+        ];
+        let question = Question::in_thread(Uuid::now_v7(), &thread);
+        assert_eq!((question.words.split_whitespace().collect(), question.is_known), (vec!["two", "go", "on"], false));
+
+        let user = prompt::Message::user;
+        let answer = prompt::Message { role: Role::Assistant, ..user("first") };
+        for last in ["go on", ""] {
+            let question = Question::in_prompt(&[user("one"), answer.clone(), user("two"), user(last)]);
+            assert_eq!((question.words.trim(), question.is_known), (format!("two\n{last}").trim(), false));
+        }
     }
 
     #[test]
