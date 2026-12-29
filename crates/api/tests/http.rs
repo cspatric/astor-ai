@@ -155,6 +155,24 @@ async fn previews_need_the_token_and_run_isolated() {
 }
 
 #[tokio::test]
+async fn a_page_beside_its_conversation_has_company() {
+    let app = TestApp::new().await;
+    std::fs::write(app.path("index.html"), "<!doctype html><h1>hi</h1>").unwrap();
+    std::fs::write(app.path("style.css"), "h1 { color: teal }").unwrap();
+    let chat = app.conversation("ask").await;
+    let token = app.get(&chat).await["preview_token"].as_str().unwrap().to_owned();
+    let get = async |path: &str| app.http.get(format!("{}/preview/{path}", app.url)).send().await.unwrap();
+    let page = get(&format!("{token}/index.html?beside=true")).await.text().await.unwrap();
+    assert!(page.starts_with("<!doctype html><script>") && page.ends_with("</script><h1>hi</h1>"), "{page}");
+    assert_eq!(get(&format!("{token}/style.css?beside=true")).await.text().await.unwrap(), "h1 { color: teal }");
+
+    // What is not in a file yet goes to a page as isolated as the others.
+    let stage = get("stage").await;
+    assert!(stage.headers()["content-security-policy"].to_str().unwrap().starts_with("sandbox allow-scripts"));
+    assert!(stage.text().await.unwrap().contains("document.write"));
+}
+
+#[tokio::test]
 async fn speaks_the_messages_api() {
     let app = TestApp::with(Setup { worker: false, ..Setup::default() }).await;
     let tool = json!({ "name": "weather", "description": "d", "input_schema": {

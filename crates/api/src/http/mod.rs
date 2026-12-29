@@ -125,6 +125,7 @@ pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
         .route("/v1/status", get(system::status))
         .layer(middleware::from_fn(guard::same_origin));
     let router = api
+        .route("/preview/stage", get(preview::stage))
         .route("/preview/{token}/{*path}", get(preview::show))
         .fallback(error::unknown_route)
         .method_not_allowed_fallback(error::wrong_method)
