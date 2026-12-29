@@ -8,7 +8,7 @@
 
 use serde_json::Value;
 
-use super::{CALL, CALL_END, Form, MAX_NAME, Parser, Piece, State, Step, Vocabulary, could_become};
+use super::{CALL, CALL_END, Form, LIST, MAX_NAME, Parser, Piece, State, Step, Vocabulary, could_become};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stage {
@@ -37,7 +37,47 @@ enum Miss {
 }
 
 impl<V: Vocabulary> Parser<V> {
+    /// Whether the tag of the list, which is there in the text, has a call in it.
+    pub(super) fn call_in_list(&mut self, at: usize, ended: bool) -> Step {
+        match head(&self.buffer[at + LIST.len()..]) {
+            Ok((name, _)) if self.vocabulary.is_tool(name) => {
+                self.emit_text_until(at);
+                self.drop_whitespace();
+                self.buffer.drain(..LIST.len());
+                (self.marked, self.listed, self.clean) = (true, true, false);
+                self.on_to(Stage::Head)
+            }
+            Err(Miss::Unclear) if !ended => {
+                self.emit_text_until(at);
+                Step::NeedMore
+            }
+            _ => {
+                self.emit_text_until(at + 1);
+                Step::Continue
+            }
+        }
+    }
+
+    /// A call that began with the tag of the list also ends with it, right after a
+    /// brace. From here on, that is the right tag.
+    fn right_the_end(&mut self) {
+        /// Without the last letter, which may not be here yet.
+        const LIST_END: &str = "</tools";
+        let mut from = 0;
+        while let Some(at) = self.buffer[from..].find(LIST_END).map(|found| from + found) {
+            let before = self.buffer[..at].trim_end();
+            let before = if before.is_empty() { self.json.trim_end() } else { before };
+            if before.ends_with('}') {
+                self.buffer.replace_range(at..at + LIST_END.len(), CALL_END.trim_end_matches('>'));
+            }
+            from = at + 1;
+        }
+    }
+
     pub(super) fn in_json(&mut self, stage: Stage, ended: bool) -> Step {
+        if self.listed {
+            self.right_the_end();
+        }
         match stage {
             Stage::Head => self.json_head(ended),
             Stage::Argument => self.json_argument(ended),
@@ -510,6 +550,27 @@ mod tests {
             let twice = [write("x"), write("x")].concat();
             assert_eq!(parse(&tagged(&format!("{whole}{between}{whole}"))), (twice, false), "{between}");
         }
+    }
+
+    #[test]
+    fn some_take_the_tag_of_the_list_for_the_one_of_a_call() {
+        let listed = |json: &str| format!("Here it is.\n<tools>\n{json}\n</tools>\nDone.");
+        let around = |call: Vec<Piece>| {
+            [vec![Piece::Text("Here it is.".into())], call, vec![Piece::Text("\nDone.".into())]].concat()
+        };
+        assert_eq!(parse(&listed(&written("x"))), (around(write("x")), false));
+        let quoted = written(r#"<b class="a">{</tools>}</b>"#);
+        assert_eq!(parse(&listed(&quoted)), (around(write(r#"<b class="a">{</tools>}</b>"#)), false));
+        let twice = format!("{}\n{}", written("x"), written("y"));
+        assert_eq!(parse(&listed(&twice)), (around([write("x"), write("y")].concat()), false));
+        assert_eq!(parse(&format!("<tools>{}", written("x"))), (write("x"), false));
+        // It may be about something else.
+        for text in
+            ["<tools>\n  <hammer/>\n</tools>", r#"<tools>{"name": "hammer", "arguments": {}}</tools>"#, "a <tools"]
+        {
+            assert_eq!(parse(text), (vec![Piece::Text(text.into())], true), "{text}");
+        }
+        assert_eq!(parse_as(Syntax::Tags, "<tools>").0, [Piece::Text("<tools>".into())]);
     }
 
     #[test]

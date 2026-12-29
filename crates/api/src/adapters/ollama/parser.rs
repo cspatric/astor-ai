@@ -71,6 +71,8 @@ pub trait Vocabulary {
 
 const CALL: &str = "<tool_call>";
 const CALL_END: &str = "</tool_call>";
+/// The list of functions comes in this one, and some take it for the one above.
+const LIST: &str = "<tools>";
 const FUNCTION: &str = "<function=";
 const FUNCTION_END: &str = "</function>";
 const PARAM: &str = "<parameter=";
@@ -83,6 +85,8 @@ pub struct Parser<V> {
     buffer: String,
     state: State,
     marked: bool,
+    /// The current call began with the tag of the list.
+    listed: bool,
     tool: String,
     seen: Vec<String>,
     /// Bytes of the current parameter already scanned and known to be content.
@@ -107,6 +111,7 @@ impl<V: Vocabulary> Parser<V> {
             buffer: String::new(),
             state: State::Text,
             marked: false,
+            listed: false,
             tool: String::new(),
             seen: Vec::new(),
             scanned: 0,
@@ -188,16 +193,23 @@ impl<V: Vocabulary> Parser<V> {
             self.clean = false;
             return Step::Continue;
         }
+        let list =
+            self.buffer.find(LIST).filter(|at| self.syntax == Syntax::Json && call.is_none_or(|call| *at < call));
+        if let Some(at) = list {
+            return self.call_in_list(at, ended);
+        }
         if let Some(at) = call {
             self.emit_text_until(at);
             self.drop_whitespace();
             self.buffer.drain(..CALL.len());
             self.marked = true;
+            self.listed = false;
             self.state = State::Call;
             return Step::Continue;
         }
         if !ended {
-            let keep = held_back(&self.buffer, &[CALL, FUNCTION]);
+            let tags = if self.syntax == Syntax::Json { &[CALL, FUNCTION, LIST][..] } else { &[CALL, FUNCTION] };
+            let keep = held_back(&self.buffer, tags);
             self.emit_text_until(self.buffer.len() - keep);
         }
         Step::NeedMore
