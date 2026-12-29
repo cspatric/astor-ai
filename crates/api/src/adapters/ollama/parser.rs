@@ -1,8 +1,32 @@
-//! Incremental parser for the Qwen3-Coder tool-call syntax.
+//! Incremental parser for the tool calls of the Qwen3 models.
 //!
 //! Text arrives in arbitrary slices, and heavily quantized models drop closing
 //! tags. The parser emits as soon as it is sure, holds back only what could
 //! still turn into a tag, and accepts the slips it has seen in practice.
+
+mod json;
+
+use self::json::Stage;
+
+/// How a model was taught to write its calls. It may slip into the other one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    /// `<function=read_file><parameter=path>a.md</parameter></function>`
+    Tags,
+    /// `{"name": "read_file", "arguments": {"path": "a.md"}}`
+    Json,
+}
+
+/// How a value is written, which says what of it is not part of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// Between tags, most of the time with a line break on each side.
+    Tagged,
+    /// A text of JSON, already without quotes and escapes.
+    Text,
+    /// Any other value, in JSON.
+    Json,
+}
 
 /// What the parser recognized, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +39,7 @@ pub enum Piece {
     },
     ParamStart {
         name: String,
+        form: Form,
     },
     ParamText(String),
     ParamEnd,
@@ -22,7 +47,7 @@ pub enum Piece {
     CallEnd {
         closed: bool,
     },
-    /// A whole call in the JSON syntax used by other Qwen models.
+    /// A whole call in JSON, which was not written in the usual order.
     JsonCall(String),
     /// Something between tool-call tags that could not be understood.
     Garbage(String),
@@ -32,7 +57,7 @@ pub enum Piece {
 enum State {
     Text,
     Call,
-    Json,
+    Json(Stage),
     Function,
     Param,
     AfterFunction,
@@ -54,6 +79,7 @@ const MAX_NAME: usize = 80;
 
 pub struct Parser<V> {
     vocabulary: V,
+    syntax: Syntax,
     buffer: String,
     state: State,
     marked: bool,
@@ -61,6 +87,8 @@ pub struct Parser<V> {
     seen: Vec<String>,
     /// Bytes of the current parameter already scanned and known to be content.
     scanned: usize,
+    /// All of the current call, when it is in JSON.
+    json: String,
     clean: bool,
     out: Vec<Piece>,
 }
@@ -72,15 +100,17 @@ enum Step {
 }
 
 impl<V: Vocabulary> Parser<V> {
-    pub fn new(vocabulary: V) -> Self {
+    pub fn new(vocabulary: V, syntax: Syntax) -> Self {
         Self {
             vocabulary,
+            syntax,
             buffer: String::new(),
             state: State::Text,
             marked: false,
             tool: String::new(),
             seen: Vec::new(),
             scanned: 0,
+            json: String::new(),
             clean: true,
             out: Vec::new(),
         }
@@ -103,10 +133,7 @@ impl<V: Vocabulary> Parser<V> {
         match std::mem::replace(&mut self.state, State::Text) {
             State::Text => self.text(rest.trim_end()),
             State::Call => self.garbage(&rest),
-            State::Json => {
-                self.clean = false;
-                self.out.push(Piece::JsonCall(rest));
-            }
+            State::Json(stage) => self.json_ended(stage, rest),
             State::Function => {
                 self.clean = false;
                 self.out.push(Piece::CallEnd { closed: false });
@@ -127,7 +154,7 @@ impl<V: Vocabulary> Parser<V> {
             let step = match self.state {
                 State::Text => self.in_text(ended),
                 State::Call => self.in_call(ended),
-                State::Json => self.in_json(),
+                State::Json(stage) => self.in_json(stage, ended),
                 State::Function => self.in_function(ended),
                 State::Param => self.in_param(ended),
                 State::AfterFunction => self.after_function(ended),
@@ -182,7 +209,8 @@ impl<V: Vocabulary> Parser<V> {
             return Step::NeedMore;
         }
         if self.buffer.starts_with('{') {
-            self.state = State::Json;
+            self.clean &= self.syntax == Syntax::Json;
+            self.state = State::Json(Stage::Head);
             return Step::Continue;
         }
         if self.buffer.starts_with(CALL_END) {
@@ -222,16 +250,6 @@ impl<V: Vocabulary> Parser<V> {
         Step::NeedMore
     }
 
-    fn in_json(&mut self) -> Step {
-        let Some(end) = self.buffer.find(CALL_END) else { return Step::NeedMore };
-        let json = self.buffer[..end].trim().to_owned();
-        self.buffer.drain(..end + CALL_END.len());
-        self.clean = false;
-        self.out.push(Piece::JsonCall(json));
-        self.state = State::Text;
-        Step::Continue
-    }
-
     fn in_function(&mut self, ended: bool) -> Step {
         self.drop_whitespace();
         if self.buffer.is_empty() || (!ended && could_become(&self.buffer, &[PARAM, FUNCTION_END, CALL_END])) {
@@ -240,7 +258,8 @@ impl<V: Vocabulary> Parser<V> {
         if let Some(rest) = self.buffer.strip_prefix(PARAM) {
             if let Some((name, end)) = tag_name(rest) {
                 self.buffer.drain(..PARAM.len() + end);
-                self.start_param(name);
+                self.start_param(name, Form::Tagged);
+                self.state = State::Param;
                 return Step::Continue;
             }
             if !ended && self.buffer.len() < MAX_NAME {
@@ -359,17 +378,21 @@ impl<V: Vocabulary> Parser<V> {
     fn start_function(&mut self, name: String, consumed: usize) {
         self.drop_whitespace();
         self.buffer.drain(..consumed);
-        self.seen.clear();
-        self.tool.clone_from(&name);
-        self.out.push(Piece::CallStart { name, marked: self.marked });
+        self.clean &= self.syntax == Syntax::Tags;
+        self.start_call(name);
         self.state = State::Function;
     }
 
-    fn start_param(&mut self, name: String) {
+    fn start_call(&mut self, name: String) {
+        self.seen.clear();
+        self.tool.clone_from(&name);
+        self.out.push(Piece::CallStart { name, marked: self.marked });
+    }
+
+    fn start_param(&mut self, name: String, form: Form) {
         self.seen.push(name.clone());
         self.scanned = 0;
-        self.out.push(Piece::ParamStart { name });
-        self.state = State::Param;
+        self.out.push(Piece::ParamStart { name, form });
     }
 
     /// Whitespace stays buffered until text follows it, so none trails a reply.
@@ -420,7 +443,7 @@ fn held_back(text: &str, tags: &[&str]) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     struct Words;
@@ -430,7 +453,7 @@ mod tests {
             ["read_file", "write_file", "read", "edit"].contains(&name)
         }
         fn is_param(&self, _: &str, param: &str) -> bool {
-            ["path", "content", "file", "name", "new_content", "old_content"].contains(&param)
+            ["path", "content", "limit", "file", "name", "new_content", "old_content"].contains(&param)
         }
     }
 
@@ -448,8 +471,8 @@ mod tests {
         out
     }
 
-    fn parse_in_slices(input: &str, size: usize) -> (Vec<Piece>, bool) {
-        let mut parser = Parser::new(Words);
+    fn parse_in_slices(syntax: Syntax, input: &str, size: usize) -> (Vec<Piece>, bool) {
+        let mut parser = Parser::new(Words, syntax);
         let chars: Vec<char> = input.chars().collect();
         let mut pieces = Vec::new();
         for slice in chars.chunks(size) {
@@ -459,19 +482,28 @@ mod tests {
         (merged(pieces), parser.is_clean())
     }
 
-    fn parse(input: &str) -> (Vec<Piece>, bool) {
-        let whole = parse_in_slices(input, usize::MAX);
+    pub fn parse_as(syntax: Syntax, input: &str) -> (Vec<Piece>, bool) {
+        let whole = parse_in_slices(syntax, input, usize::MAX);
         for size in [1, 2, 3, 7, 16] {
-            assert_eq!(parse_in_slices(input, size), whole, "sliced by {size}: {input}");
+            assert_eq!(parse_in_slices(syntax, input, size), whole, "sliced by {size}: {input}");
         }
         whole
     }
 
+    fn parse(input: &str) -> (Vec<Piece>, bool) {
+        parse_as(Syntax::Tags, input)
+    }
+
     fn call(name: &str, params: &[(&str, &str)], closed: bool) -> Vec<Piece> {
+        let params: Vec<_> = params.iter().map(|(name, value)| (*name, Form::Tagged, *value)).collect();
+        call_with(name, &params, closed)
+    }
+
+    pub fn call_with(name: &str, params: &[(&str, Form, &str)], closed: bool) -> Vec<Piece> {
         let mut out = vec![Piece::CallStart { name: name.into(), marked: true }];
-        for (name, value) in params {
-            out.push(Piece::ParamStart { name: (*name).into() });
-            out.push(Piece::ParamText((*value).into()));
+        for (name, form, value) in params {
+            out.push(Piece::ParamStart { name: (*name).into(), form: *form });
+            out.extend((!value.is_empty()).then(|| Piece::ParamText((*value).into())));
             out.push(Piece::ParamEnd);
         }
         out.push(Piece::CallEnd { closed });
@@ -546,15 +578,24 @@ mod tests {
     }
 
     #[test]
-    fn json_calls_and_garbage() {
-        let json = "{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}";
-        assert_eq!(parse(&format!("<tool_call>\n{json}\n</tool_call>")).0, vec![Piece::JsonCall(json.into())]);
+    fn garbage() {
         assert_eq!(parse("<tool_call>\n???\n</tool_call>").0, vec![Piece::Garbage("???".into())]);
     }
 
     #[test]
+    fn a_model_may_slip_into_the_syntax_of_another() {
+        let json = "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}\n</tool_call>";
+        let expected = call_with("read_file", &[("path", Form::Text, "a")], true);
+        assert_eq!(parse_as(Syntax::Tags, json), (expected.clone(), false));
+        assert_eq!(parse_as(Syntax::Json, json), (expected, true));
+        let tags = "<tool_call>\n<function=read_file>\n<parameter=path>\na\n</parameter>\n</function>\n</tool_call>";
+        let expected = call("read_file", &[("path", "\na\n")], true);
+        assert_eq!(parse_as(Syntax::Json, tags), (expected, false));
+    }
+
+    #[test]
     fn streams_content_before_the_call_ends() {
-        let mut parser = Parser::new(Words);
+        let mut parser = Parser::new(Words, Syntax::Tags);
         parser.push("<tool_call>\n<function=write_file>\n<parameter=content>\n");
         let pieces = parser.push("line 1\nline 2\nlin");
         assert_eq!(merged(pieces), vec![Piece::ParamText("\nline 1\nline 2\nlin".into())]);

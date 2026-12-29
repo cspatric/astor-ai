@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
-    parser::{Parser, Piece, Vocabulary},
+    parser::{Form, Parser, Piece, Syntax, Vocabulary},
     prompt::Restorer,
 };
 
@@ -49,6 +49,8 @@ struct Call {
 struct Param {
     name: String,
     text: String,
+    form: Form,
+    /// It is a text, and can be shown while it is being written.
     streamed: bool,
     /// Trailing whitespace, held back until it is known whether the value ends
     /// there.
@@ -57,9 +59,9 @@ struct Param {
 }
 
 impl Assembler {
-    pub fn new(tools: Arc<[Tool]>, may_quote: bool) -> Self {
+    pub fn new(tools: Arc<[Tool]>, syntax: Syntax, may_quote: bool) -> Self {
         Self {
-            parser: Parser::new(Names(tools.clone())),
+            parser: Parser::new(Names(tools.clone()), syntax),
             tools,
             blocks: Vec::new(),
             defects: HashMap::new(),
@@ -90,7 +92,7 @@ impl Assembler {
             match piece {
                 Piece::Text(text) => self.add_text(&text, &mut out),
                 Piece::CallStart { name, marked } => self.start_call(&name, marked, &mut out),
-                Piece::ParamStart { name } => self.start_param(&name, &mut out),
+                Piece::ParamStart { name, form } => self.start_param(&name, form, &mut out),
                 Piece::ParamText(text) => self.param_text(&text, &mut out),
                 Piece::ParamEnd => self.end_param(&mut out),
                 Piece::CallEnd { closed } => self.end_call(closed, &mut out),
@@ -155,24 +157,32 @@ impl Assembler {
         self.call = Some(Call { id, name, input: Map::new(), param: None });
     }
 
-    fn start_param(&mut self, raw: &str, out: &mut Vec<Written>) {
+    fn start_param(&mut self, raw: &str, form: Form, out: &mut Vec<Written>) {
         let index = self.blocks.len();
         let Some(call) = &mut self.call else { return };
         let tool = self.tools.iter().find(|tool| tool.name == call.name);
         let name = tool.and_then(|tool| param_name(tool, raw, &call.input)).unwrap_or_else(|| raw.to_owned());
         self.slipped |= name != raw;
-        let kind = tool.and_then(|tool| tool.property(&name)).and_then(|schema| schema.get("type")).cloned();
-        let streamed = kind.is_none_or(|kind| kind == "string");
+        let kind = tool.and_then(|tool| tool.property(&name)).and_then(|schema| schema.get("type"));
+        let streamed = match form {
+            Form::Tagged => kind.is_none_or(|kind| kind == "string"),
+            // Whether it is one was written along with it.
+            Form::Text => kind.is_none_or(takes_text),
+            Form::Json => false,
+        };
         let separator = if call.input.is_empty() { "{" } else { "," };
         let quote = if streamed { "\"" } else { "" };
         out.push(Written::Input { index, json: format!("{separator}{}:{quote}", Value::from(name.as_str())) });
-        call.param = Some(Param { name, text: String::new(), streamed, pending: String::new(), inline: None });
+        call.param = Some(Param { name, text: String::new(), form, streamed, pending: String::new(), inline: None });
     }
 
     fn param_text(&mut self, text: &str, out: &mut Vec<Written>) {
         let index = self.blocks.len();
         let Some(param) = self.call.as_mut().and_then(|call| call.param.as_mut()) else { return };
         let mut text = std::mem::take(&mut param.pending) + &self.restorer.push(text);
+        if param.form != Form::Tagged {
+            return param.emit(&text, index, out);
+        }
         if param.inline.is_none() {
             // "<parameter=path>\nvalue\n" is the format; "<parameter=path> value " is a slip.
             let inline = !text.starts_with('\n');
@@ -189,9 +199,11 @@ impl Assembler {
         let Some(call) = &mut self.call else { return };
         let Some(mut param) = call.param.take() else { return };
         param.pending.push_str(&self.restorer.finish());
-        if param.inline == Some(false) {
-            let pending = std::mem::take(&mut param.pending);
-            param.emit(pending.strip_suffix('\n').unwrap_or(&pending), index, out);
+        let pending = std::mem::take(&mut param.pending);
+        match param.form {
+            Form::Tagged if param.inline != Some(false) => {}
+            Form::Tagged => param.emit(pending.strip_suffix('\n').unwrap_or(&pending), index, out),
+            Form::Text | Form::Json => param.emit(&pending, index, out),
         }
         let schema = self.tools.iter().find(|tool| tool.name == call.name).and_then(|tool| tool.property(&param.name));
         let value = if param.streamed { Value::String(param.text) } else { coerce(&param.text, schema) };
@@ -212,18 +224,18 @@ impl Assembler {
     }
 
     fn json_call(&mut self, json: &str, out: &mut Vec<Written>) {
-        let parsed = serde_json::from_str::<Value>(json).ok().and_then(|value| {
-            let name = value.get("name")?.as_str()?.to_owned();
-            let input = value.get("arguments").or_else(|| value.get("parameters"))?.as_object()?.clone();
-            Some((name, input))
-        });
-        let Some((name, input)) = parsed else { return self.unreadable(json, out) };
+        let Some((name, input)) = whole_call(json) else { return self.unreadable(json, out) };
         self.start_call(&name, true, out);
-        let index = self.blocks.len();
-        let Some(call) = self.call.take() else { return };
-        out.push(Written::Input { index, json: Value::Object(input.clone()).to_string() });
-        out.push(Written::Stop { index });
-        self.blocks.push(Block::ToolUse { id: call.id, name: call.name, input: Value::Object(input) });
+        for (name, value) in &input {
+            let (form, text) = match value {
+                Value::String(text) => (Form::Text, text.clone()),
+                other => (Form::Json, other.to_string()),
+            };
+            self.start_param(name, form, out);
+            self.param_text(&text, out);
+            self.end_param(out);
+        }
+        self.end_call(true, out);
     }
 
     fn unreadable(&mut self, text: &str, out: &mut Vec<Written>) {
@@ -265,13 +277,35 @@ fn leaves_code_open(blocks: &[Block]) -> bool {
     texts.flat_map(str::lines).filter(|line| line.trim_start().starts_with("```")).count() % 2 == 1
 }
 
+/// The name and the arguments of a call in JSON, wherever they are in it.
+fn whole_call(json: &str) -> Option<(String, Map<String, Value>)> {
+    let mut call: Value = serde_json::from_str(json).ok()?;
+    let name = call.get("name")?.as_str()?.to_owned();
+    let input = ["arguments", "parameters"].into_iter().find_map(|key| Some(call.get_mut(key)?.take()));
+    match input.unwrap_or_default() {
+        Value::Null => Some((name, Map::new())),
+        Value::Object(input) => Some((name, input)),
+        // Some APIs give them like this, and models have read a lot of that.
+        Value::String(text) => Some((name, serde_json::from_str(&text).ok()?)),
+        _ => None,
+    }
+}
+
+/// Whether an argument can be a text, among other things.
+fn takes_text(kind: &Value) -> bool {
+    kind == "string" || kind.as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == "string"))
+}
+
 fn coerce(text: &str, schema: Option<&Value>) -> Value {
     let trimmed = text.trim();
-    let lowered = trimmed.to_lowercase();
-    match schema.and_then(|schema| schema.get("type")).and_then(Value::as_str) {
-        Some("boolean") if lowered == "true" || lowered == "false" => Value::Bool(lowered == "true"),
+    let kind = schema.and_then(|schema| schema.get("type")).and_then(Value::as_str);
+    let value = match (kind, trimmed.to_lowercase().as_str()) {
+        (Some("boolean"), "true") => Value::Bool(true),
+        (Some("boolean"), "false") => Value::Bool(false),
         _ => serde_json::from_str(trimmed).unwrap_or_else(|_| Value::String(trimmed.to_owned())),
-    }
+    };
+    // What goes in a file is a text, even when it is written as something else.
+    if kind == Some("string") && !value.is_null() { Value::String(trimmed.to_owned()) } else { value }
 }
 
 /// Names other agents use for the same tools. Models trained on many of them
@@ -404,7 +438,7 @@ mod tests {
     }
 
     fn assemble_after(text: &str, may_quote: bool) -> Assembled {
-        let mut assembler = Assembler::new(tools(), may_quote);
+        let mut assembler = Assembler::new(tools(), Syntax::Tags, may_quote);
         let mut written = Vec::new();
         for slice in text.chars().collect::<Vec<_>>().chunks(3) {
             written.extend(assembler.push(&slice.iter().collect::<String>()));
@@ -543,9 +577,29 @@ mod tests {
     }
 
     #[test]
-    fn accepts_json_calls() {
-        let done = assemble("<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"a\"}}\n</tool_call>");
-        assert_eq!(only_call(&done), ("read_file", &json!({"path": "a"})));
+    fn calls_in_json_follow_the_schema_too() {
+        let same = |json: &str, name: &str, input: Value| {
+            let done = assemble(&format!("<tool_call>\n{json}\n</tool_call>"));
+            assert_eq!(only_call(&done), (name, &input), "{json}");
+            assert!(done.defects.is_empty());
+        };
+        let read = json!({"path": "a", "limit": 10});
+        same(r#"{"name": "read_file", "arguments": {"path": "a", "limit": 10}}"#, "read_file", read.clone());
+        same(r#"{"name": "read", "arguments": {"file": "a", "limit": "10"}}"#, "read_file", read.clone());
+        same(r#"{"arguments": {"file": "a", "limit": "10"}, "name": "read"}"#, "read_file", read.clone());
+        same(r#"{"name": "read_file", "arguments": "{\"path\": \"a\", \"limit\": 10}"}"#, "read_file", read);
+        same(r#"{"name": "read_file"}"#, "read_file", json!({}));
+        let write = r#"{"name": "write_file", "arguments": {"path": null, "content": {"a": 1.0}}}"#;
+        same(write, "write_file", json!({"path": null, "content": "{\"a\": 1.0}"}));
+    }
+
+    #[test]
+    fn a_file_in_json_is_just_as_exact() {
+        for file in ["  a\n\n", "</tool_call>\n<tool_call>\n{\"name\"", "<|im_end|> \"é\" \\d", ""] {
+            let call = json!({ "name": "write_file", "arguments": { "path": "a", "content": neutralize(file) } });
+            let done = assemble(&format!("<tool_call>\n{call}\n</tool_call>"));
+            assert_eq!(only_call(&done), ("write_file", &json!({ "path": "a", "content": file })));
+        }
     }
 
     #[test]

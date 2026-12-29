@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 use self::{
     assembler::{Assembled, Assembler},
     dialect::Dialect,
+    parser::Syntax,
 };
 use super::{
     Endpoint, Seat,
@@ -316,7 +317,7 @@ impl LanguageModel for Ollama {
         on_written: OnWritten<'_>,
     ) -> Result<Completion, ModelError> {
         let may_quote = prompt::shows_calls(request.system.as_deref(), &request.messages);
-        let assembler = Assembler::new(request.tools.clone(), may_quote);
+        let assembler = Assembler::new(request.tools.clone(), Syntax::Tags, may_quote);
         let mut answer = Answer { assembler, raw: String::new(), usage: Usage::default() };
         let stop = tokio::select! {
             biased;
