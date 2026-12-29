@@ -181,6 +181,24 @@ async fn a_server_that_numbers_the_calls_of_each_answer_gets_all_of_them_done() 
 }
 
 #[tokio::test]
+async fn calls_that_a_server_does_not_number_are_told_apart() {
+    let (server, url) = Cloud::openai().await;
+    let app = TestApp::with(Setup { openai: Some(&url), ..Setup::default() }).await;
+    let call = |name: Option<&str>, arguments: &str| json!({ "function": { "name": name, "arguments": arguments } });
+    let first = call(Some("write_file"), r#"{"path":"a.md","content":"seed"}"#);
+    let second = call(Some("write_file"), r#"{"path":"b.md","#);
+    server.will_stream(&[
+        delta(&json!({ "tool_calls": [first, second] }), None),
+        delta(&json!({ "tool_calls": [call(None, r#""content":"flower"}"#)] }), None),
+        delta(&json!({}), Some("tool_calls")),
+    ]);
+    server.will_stream(&[delta(&json!({ "content": "Done." }), None), delta(&json!({}), Some("stop"))]);
+    let chat = app.start(json!({ "mode": "auto", "model": "openai//models/coder.gguf" })).await;
+    app.exchange(&chat, "write seed in a.md, and flower in b.md").await;
+    assert_eq!((app.file("a.md").as_str(), app.file("b.md").as_str()), ("seed\n", "flower\n"));
+}
+
+#[tokio::test]
 async fn a_server_of_chat_completions_edits_a_file() {
     let (server, url) = Cloud::openai().await;
     let app = TestApp::with(Setup { openai: Some(&url), ..Setup::default() }).await;

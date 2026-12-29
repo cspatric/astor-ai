@@ -96,7 +96,8 @@ struct Delta {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Call {
-    index: i64,
+    /// Which call of the answer this is a piece of. Some servers do not say.
+    index: Option<i64>,
     id: Option<String>,
     function: Option<Function>,
 }
@@ -312,14 +313,18 @@ impl Answer {
             }
             for call in delta.tool_calls.into_iter().flatten() {
                 let function = call.function.unwrap_or_default();
-                if !self.draft.has(call.index) {
+                // Without a number, a name is what tells that this is another call.
+                let is_another = function.name.as_ref().is_some_and(|name| !name.is_empty());
+                let latest = if is_another { self.calls } else { (self.calls - 1).max(0) };
+                let index = call.index.unwrap_or(latest);
+                if !self.draft.has(index) {
                     self.draft.stop_all(on_written);
                     let id = unlike_others(call.id);
                     let name = function.name.unwrap_or_default();
-                    self.draft.start(call.index, Block::ToolUse { id, name, input: json!({}) }, on_written);
+                    self.draft.start(index, Block::ToolUse { id, name, input: json!({}) }, on_written);
                     self.calls += 1;
                 }
-                self.draft.push(call.index, function.arguments.unwrap_or_default(), on_written);
+                self.draft.push(index, function.arguments.unwrap_or_default(), on_written);
             }
             if let Some(reason) = finish_reason {
                 self.stop = Some(match reason.as_str() {
