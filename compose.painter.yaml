@@ -1,0 +1,22 @@
+# Pictures, for computers with an NVIDIA card and its container toolkit, and the
+# files that `just models --painter` downloads:
+#
+#   docker compose -f compose.yaml -f compose.painter.yaml up
+
+x-client: &client
+  environment: { PAINTER_URL: "http://painter:8080" }
+
+services:
+  api: *client
+  worker: *client
+
+  # Paints. It takes the whole card and gigabytes of memory, and only meanwhile.
+  painter:
+    # Kept apart as the voice is, with the same folder of models.
+    extends: { file: compose.yaml, service: speech }
+    build: { dockerfile: docker/painter.Dockerfile, target: painter }
+    mem_limit: 8g
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]

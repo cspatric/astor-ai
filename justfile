@@ -3,6 +3,7 @@ set positional-arguments
 compose := "docker compose"
 compose_cloud := "docker compose -f compose.yaml -f compose.cloud.yaml"
 compose_gpu := "docker compose -f compose.yaml -f compose.gpu.yaml"
+compose_painter := "docker compose -f compose.yaml -f compose.gpu.yaml -f compose.painter.yaml"
 test_db := "astor-test-db"
 
 export DATABASE_URL := env("DATABASE_URL", "postgres://astor@127.0.0.1:55433/astor")
@@ -15,7 +16,7 @@ default:
 setup FOLDER:
     @scripts/setup "$1"
 
-# Download what Astor listens and speaks with. --languages to understand 16 more languages, --guard for the model that judges what is said, --lifelike and --omnivoice for the voices that need a graphics card
+# Download what Astor listens and speaks with. --languages to understand 16 more languages, --guard for the model that judges what is said, --lifelike and --omnivoice for the voices that need a graphics card, --painter for pictures
 models *OPTIONS:
     @scripts/models "$@"
 
@@ -27,13 +28,17 @@ up:
 up-gpu:
     {{compose_gpu}} up --build --detach --wait
 
+# The same, with somebody who paints on that card too
+up-painter:
+    {{compose_painter}} up --build --detach --wait
+
 # The same, with the models of the providers in .env. What they read leaves this computer
 up-cloud:
     {{compose_cloud}} up --build --detach --wait
 
 # Stop everything. Conversations and memories stay
 down:
-    {{compose}} down
+    {{compose}} down --remove-orphans
 
 logs *SERVICES:
     {{compose}} logs --follow --tail 100 "$@"

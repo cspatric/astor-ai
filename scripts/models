@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Downloads the models that listen and speak. Every file is pinned and checked.
-# usage: scripts/models [--languages] [--guard] [--lifelike] [--omnivoice] [FOLDER]
+# Downloads the models that listen, speak, and paint. Every file is pinned and checked.
+# usage: scripts/models [--languages] [--guard] [--lifelike] [--omnivoice] [--painter] [FOLDER]
 #
 # With --languages, also gets a transcriber that knows 16 more languages, such as
 # Russian, Turkish, and Hindi.
@@ -9,12 +9,13 @@
 # With --lifelike, also gets the voices that breathe, which need a graphics card.
 # With --omnivoice, the ones with the best intonation, for the same card. Their
 # license, CC BY-NC 4.0, does not allow commercial use.
+# With --painter, the ones that make and change pictures, for the same card: 33 GB.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 # Where the settings say, unless they say nothing.
 setting() { sed -n "s/^$1=//p" "$here/.env" 2> /dev/null || true; }
-folder=$(setting MODELS) languages= guard= lifelike= omnivoice=
+folder=$(setting MODELS) languages= guard= lifelike= omnivoice= painter=
 folder=${folder:-models}
 [[ $folder = /* ]] || folder=$here/$folder
 for argument; do
@@ -23,6 +24,7 @@ for argument; do
     --guard) guard=yes ;;
     --lifelike) lifelike=yes ;;
     --omnivoice) omnivoice=yes ;;
+    --painter) painter=yes ;;
     -*) sed -n '3s/^# //p' "$0" >&2; exit 2 ;;
     *) folder=$argument ;;
   esac
@@ -113,5 +115,27 @@ if [ "$omnivoice" ]; then
   fetch voices/omnivoice/codec.gguf \
     c2179e4cf528b19fea22a5be94c34c083877bb5fc28ac0245d2b4299a262dcec $omni/omnivoice-tokenizer-BF16.gguf
   imitate omnivoice
+fi
+
+# Paints on the graphics card: one model for a new picture and one to change
+# another, what makes each of them quick, and what both read and draw with.
+if [ "$painter" ]; then
+  fetch painter/create.gguf d0599c73ce5ac83458497d3758596e6d7ca2a83203fea034de2b65e52dfd8d33 \
+    unsloth/Qwen-Image-2512-GGUF/resolve/899597deea5b6e8593a021684b4571e06b59ebea/qwen-image-2512-Q4_K_S.gguf
+  fetch painter/create-in-4-steps.safetensors \
+    de0d236e54ecf2c43b32447d13478c6eae0d361b1fed48c69675b084fa240d87 \
+    lightx2v/Qwen-Image-2512-Lightning/resolve/4609161e308ce82018a42c2a0c9b107e865bb751/Qwen-Image-2512-Lightning-4steps-V1.0-bf16.safetensors
+  fetch painter/edit.gguf 0eb6f323ab2bcbfee5cca60d2aad59071401a767895ea585c7cf2c72568dda24 \
+    unsloth/Qwen-Image-Edit-2511-GGUF/resolve/52838251db242ddd8e8d0118de36c71006d7c397/qwen-image-edit-2511-Q4_K_S.gguf
+  fetch painter/edit-in-4-steps.safetensors \
+    22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f \
+    lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/107d238d68b8387e32843d0b4a2e24ceb0d3ad86/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors
+  encoder=unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab
+  fetch painter/encoder.gguf \
+    d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503 $encoder/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
+  fetch painter/encoder-vision.gguf \
+    987dd0733033fb5dd9b124d1ca926ae865572e432384eee7618b2eec3e735e17 $encoder/mmproj-F16.gguf
+  fetch painter/vae.safetensors a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f \
+    Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors
 fi
 echo "Everything is in $folder."
