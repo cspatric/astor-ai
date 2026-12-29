@@ -9,7 +9,6 @@ not count.
     python3 evals/run.py --models qwen3-coder:30b --only rename,fix --repeat 3
 """
 
-
 import argparse
 import json
 import shutil
@@ -220,7 +219,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", default="http://127.0.0.1:8780")
     parser.add_argument("--folder", type=Path, help="where to work; must be inside WORKSPACE_ROOT, which is the default")
-    parser.add_argument("--models", help="comma-separated; all installed models by default")
+    parser.add_argument("--models", help="comma-separated; by default, all of those on this computer")
     parser.add_argument("--only", help="comma-separated task names")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--limit", type=float, default=240, help="seconds allowed per task")
@@ -233,8 +232,8 @@ def main() -> int:
     parent = args.folder.expanduser().resolve() if args.folder else Path(client.call("GET", "/v1/workspaces")["path"])
     parent.mkdir(parents=True, exist_ok=True)
     base = Path(tempfile.mkdtemp(prefix=".evaluation-", dir=parent))
-    installed = {model["id"]: model["label"] for model in client.call("GET", "/v1/models")}
-    models = args.models.split(",") if args.models else list(installed)
+    installed = client.call("GET", "/v1/models")["data"]
+    models = args.models.split(",") if args.models else [model["id"] for model in installed if not model["is_remote"]]
     tasks = [task for task in TASKS if not args.only or task.name in args.only.split(",")]
 
     results = []
