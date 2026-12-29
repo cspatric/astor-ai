@@ -413,7 +413,7 @@ of an answer that failed looks the same, without `type`.
 
 | Status | `type` | `code` |
 |---|---|---|
-| 400 | `invalid_request_error` | `invalid_request`, `message_empty`, `conversation_empty`, `not_a_request`, `title_empty`, `workspace_refused`, `workspace_gone`, `instructions_too_long`, `summary_out_of_range`, `context_too_small`, `memory_empty`, `memory_too_long`, `memory_is_secret`, `audio_invalid` |
+| 400 | `invalid_request_error` | `invalid_request`, `message_empty`, `conversation_empty`, `not_a_request`, `title_empty`, `workspace_refused`, `workspace_gone`, `instructions_too_long`, `summary_out_of_range`, `context_too_small`, `memory_empty`, `memory_too_long`, `memory_is_secret`, `guardrail_permanent`, `release_out_of_range`, `audio_invalid` |
 | 403 | `permission_error` | `origin_refused` |
 | 404 | `not_found_error` | `not_found`, `conversation_not_found`, `message_not_found`, `run_not_found`, `approval_not_found`, `change_not_found`, `memory_not_found`, `file_not_found`, `model_missing`, `no_model` |
 | 405 | `invalid_request_error` | `invalid_request` |
