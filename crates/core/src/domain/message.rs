@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::domain::{
     diff::DiffStat,
     guardrails::{Stage, Warning},
-    prompt::{Refusal, Role, StopReason, Usage},
+    prompt::{ImageSource, Refusal, Role, StopReason, Usage},
 };
 
 /// One message of the tree. Editing or asking again adds a sibling, so nothing
@@ -57,6 +57,9 @@ pub enum Block {
     Attachment {
         name: String,
         text: String,
+    },
+    Image {
+        source: ImageSource,
     },
     ToolUse {
         id: String,
@@ -184,7 +187,10 @@ impl Message {
     /// Whether the user wrote it, as opposed to the agent on their behalf.
     pub fn is_request(&self) -> bool {
         self.role == Role::User
-            && self.content.iter().any(|b| matches!(b, Block::Text { .. } | Block::Attachment { .. }))
+            && self
+                .content
+                .iter()
+                .any(|block| matches!(block, Block::Text { .. } | Block::Attachment { .. } | Block::Image { .. }))
     }
 
     /// Whether a guardrail stood between the message before it and the model.

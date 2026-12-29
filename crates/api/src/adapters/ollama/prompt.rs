@@ -52,6 +52,7 @@ pub fn shows_calls(system: Option<&str>, messages: &[Message]) -> bool {
             Block::Thinking { thinking: text, .. } | Block::Text { text } => looks_like_one(text),
             Block::ToolUse { input, .. } => looks_like_one(&input.to_string()),
             Block::ToolResult { content, .. } => looks_like_one(content),
+            Block::Image { .. } => false,
         })
 }
 

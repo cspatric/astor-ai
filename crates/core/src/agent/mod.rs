@@ -313,7 +313,9 @@ impl AgentRuntime {
             }
             prompt::Block::Thinking { thinking, duration_ms } => Block::Thinking { thinking, duration_ms },
             prompt::Block::Text { text } => Block::Text { text },
-            prompt::Block::ToolResult { .. } => unreachable!("only the agent answers calls"),
+            prompt::Block::ToolResult { .. } | prompt::Block::Image { .. } => {
+                unreachable!("only the agent answers calls, and only the user shows pictures")
+            }
         });
         let message = NewMessage {
             role: Role::Assistant,

@@ -21,6 +21,7 @@ pub fn markdown(title: &str, user: &str, thread: &[Message]) -> String {
             let (role, text) = match block {
                 Block::Text { text } => (message.role, text.clone()),
                 Block::Attachment { name, .. } => (Role::User, format!("> `{name}`")),
+                Block::Image { .. } => (Role::User, "> 🖼️".to_owned()),
                 Block::ToolUse { name, input, .. } => (Role::Assistant, called(name, input)),
                 Block::Thinking { .. } | Block::ToolResult { .. } | Block::Review { .. } => continue,
             };

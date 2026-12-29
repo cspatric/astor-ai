@@ -109,6 +109,7 @@ fn convert(message: &Message, model: &str, is_at_it: bool) -> prompt::Message {
         message::Block::Attachment { name, text } => {
             Some(Block::text(format!("<attachment name=\"{name}\">\n{text}\n</attachment>")))
         }
+        message::Block::Image { source } => Some(Block::Image { source: source.clone() }),
         message::Block::ToolUse { id, name, input, .. } => {
             Some(Block::ToolUse { id: id.clone(), name: name.clone(), input: input.clone() })
         }

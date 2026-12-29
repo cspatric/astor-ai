@@ -2,8 +2,13 @@
 
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct as _};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::domain::guardrails::Stage;
+
+/// What a picture takes of the context, in characters: a little over what the
+/// largest one that the page sends does.
+pub const PICTURE_LENGTH: usize = 5_000;
 
 words! {
     pub enum Role {
@@ -24,6 +29,10 @@ pub enum Block {
     Text {
         text: String,
     },
+    /// Something to see, which only the user sends.
+    Image {
+        source: ImageSource,
+    },
     ToolUse {
         id: String,
         name: String,
@@ -37,9 +46,22 @@ pub enum Block {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ImageSource {
+    /// The picture itself.
+    Base64 { media_type: String, data: String },
+    /// One that was sent before, and that is kept: see [`crate::domain::file`].
+    File { file_id: Uuid },
+}
+
 impl Block {
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text { text: text.into() }
+    }
+
+    pub fn picture(media_type: impl Into<String>, data: impl Into<String>) -> Self {
+        Self::Image { source: ImageSource::Base64 { media_type: media_type.into(), data: data.into() } }
     }
 
     pub fn thinking(thinking: impl Into<String>) -> Self {
@@ -68,6 +90,7 @@ impl Message {
             .map(|block| match block {
                 Block::Thinking { thinking, .. } => thinking.len(),
                 Block::Text { text } => text.len(),
+                Block::Image { .. } => PICTURE_LENGTH,
                 Block::ToolUse { input, .. } => input.to_string().len() + 80,
                 Block::ToolResult { content, .. } => content.len() + 40,
             })

@@ -481,7 +481,7 @@ mod tests {
                 Block::ToolUse { input, .. } => {
                     assert_eq!(&serde_json::from_str::<Value>(&streamed).expect(&streamed), input);
                 }
-                Block::Thinking { .. } | Block::ToolResult { .. } => unreachable!(),
+                Block::Thinking { .. } | Block::ToolResult { .. } | Block::Image { .. } => unreachable!(),
             }
         }
         assembled

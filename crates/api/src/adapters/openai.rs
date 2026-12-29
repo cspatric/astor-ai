@@ -6,7 +6,7 @@ use std::time::Duration;
 use astor_core::{
     domain::{
         model::{LoadedModel, Model},
-        prompt::{Block, Message, Refusal, Role, StopReason, Usage},
+        prompt::{Block, ImageSource, Message, Refusal, Role, StopReason, Usage},
         run::Phase,
     },
     ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Request, Written},
@@ -237,12 +237,18 @@ fn can_chat(id: &str) -> bool {
 /// One message of the Messages API may be several here: each result goes alone,
 /// and before anything else that was said.
 fn translate(message: &Message) -> Vec<Value> {
-    let (mut texts, mut calls, mut out) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut texts, mut pictures) = (Vec::new(), Vec::new());
+    let (mut calls, mut out) = (Vec::new(), Vec::new());
     for block in &message.blocks {
         match block {
-            // There is no place for it here.
-            Block::Thinking { .. } => {}
+            // There is no place for a thought here, and whoever asks has already
+            // opened the files.
+            Block::Thinking { .. } | Block::Image { source: ImageSource::File { .. } } => {}
             Block::Text { text } => texts.push(text.as_str()),
+            Block::Image { source: ImageSource::Base64 { media_type, data } } => {
+                let url = format!("data:{media_type};base64,{data}");
+                pictures.push(json!({ "type": "image_url", "image_url": { "url": url } }));
+            }
             Block::ToolUse { id, name, input } => {
                 let function = json!({ "name": name, "arguments": input.to_string() });
                 calls.push(json!({ "id": as_given(id), "type": "function", "function": function }));
@@ -259,6 +265,11 @@ fn translate(message: &Message) -> Vec<Value> {
             out.push(json!({ "role": "assistant", "content": text, "tool_calls": calls }));
         }
         Role::Assistant => out.push(json!({ "role": "assistant", "content": text })),
+        Role::User if !pictures.is_empty() => {
+            let said = (!text.is_empty()).then(|| json!({ "type": "text", "text": text }));
+            let content: Vec<Value> = pictures.into_iter().chain(said).collect();
+            out.push(json!({ "role": "user", "content": content }));
+        }
         Role::User if text.is_empty() && !out.is_empty() => {}
         Role::User => out.push(json!({ "role": "user", "content": text })),
     }

@@ -48,7 +48,7 @@ impl Draft {
                 open.json.push_str(&more);
                 on_written(Written::Input { index, json: more });
             }
-            Block::Thinking { .. } | Block::ToolResult { .. } => {}
+            Block::Thinking { .. } | Block::ToolResult { .. } | Block::Image { .. } => {}
         }
     }
 

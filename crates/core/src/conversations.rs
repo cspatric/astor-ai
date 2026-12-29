@@ -13,7 +13,7 @@ use crate::{
         memory::own_words,
         message::{Block, Message, NewMessage},
         notes::{self, Notes},
-        prompt::Role,
+        prompt::{PICTURE_LENGTH, Role},
         run::{Decision, RunKind},
         settings::Settings,
         title,
@@ -288,6 +288,7 @@ impl ConversationService {
         let budget = Budget::new(&model, settings.summarize_at, conversation.effort);
         let chars = content.iter().map(|block| match block {
             Block::Text { text } | Block::Attachment { text, .. } => text.len(),
+            Block::Image { .. } => PICTURE_LENGTH,
             _ => 0,
         });
         let (tokens, max) = (budget.tokens(chars.sum()), budget.prompt_limit());
@@ -331,6 +332,7 @@ fn tidy(content: Vec<Block>) -> Vec<Block> {
             Block::Attachment { name, text } => {
                 Some(Block::Attachment { name: name.replace(['"', '<', '>'], ""), text })
             }
+            Block::Image { .. } => Some(block),
             _ => None,
         })
         .collect()
