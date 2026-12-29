@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use crate::domain::{
     Kind, Problem,
     conversation::Effort,
+    guardrails::Question,
     message::Defect,
     model::{LoadedModel, Model},
     prompt::{Block, Message, Refusal, StopReason, Tool, Usage},
@@ -77,6 +78,20 @@ pub enum Urgency {
     Background,
 }
 
+/// Why a model is asked for something, which says how that has to be judged.
+#[derive(Debug, Clone, Default)]
+pub enum Purpose {
+    /// To reply to the last message, whoever sent it.
+    #[default]
+    Reply,
+    /// To go on with a conversation. The user may have asked for less than what
+    /// the model reads.
+    Answer(Question),
+    /// Something that Astor needs for itself, such as a title, about what was
+    /// judged when it was said.
+    Chore,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Request {
     pub model: String,
@@ -93,6 +108,7 @@ pub struct Request {
     /// A JSON schema that the answer must follow.
     pub format: Option<serde_json::Value>,
     pub urgency: Urgency,
+    pub purpose: Purpose,
     /// How long the model stays in memory after this, for the next request. When
     /// it is zero, whoever serves the models decides.
     pub linger: Duration,

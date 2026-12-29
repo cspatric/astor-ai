@@ -8,6 +8,7 @@ use crate::{
     domain::{
         budget::{Budget, size},
         conversation::{Compaction, Conversation},
+        guardrails::Question,
         message::Message,
         model::Model,
         notes::system_prompt,
@@ -17,7 +18,7 @@ use crate::{
         thread::{NO_SUMMARY, SUMMARIZE, can_start_tail, cut_point, prompt},
         tools::ToolRegistry,
     },
-    ports::{Conversations, LanguageModel, ModelError, Request},
+    ports::{Conversations, LanguageModel, ModelError, Purpose, Request},
 };
 
 const LONGEST_SUMMARY: u32 = 1200;
@@ -63,6 +64,7 @@ impl ContextManager {
             messages,
             effort: Some(scene.conversation.effort),
             temperature: Some(TEMPERATURE),
+            purpose: Purpose::Answer(Question::in_thread(scene.conversation.id, &scene.thread)),
             linger: scene.settings.linger(),
             ..Request::default()
         }
@@ -99,7 +101,7 @@ impl ContextManager {
         let upto = open[cut - 1].id;
         let mut messages = prompt(&thread[..covered + cut], previous, &full.model);
         messages.push(prompt::Message::user(SUMMARIZE));
-        let request = Request { messages, max_tokens: LONGEST_SUMMARY, ..full };
+        let request = Request { messages, max_tokens: LONGEST_SUMMARY, purpose: Purpose::Chore, ..full };
         let written = match self.model.complete(request, work.stop.token(), &mut |_| {}).await {
             // Too long even to summarize: the only way forward is without it.
             Err(ModelError::ContextOverflow) => String::new(),

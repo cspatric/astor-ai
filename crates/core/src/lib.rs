@@ -7,6 +7,7 @@
 //! - [`memory`]: getting to know the user, and telling new conversations.
 //! - [`jobs`]: background work, and the worker that runs it.
 //! - [`gateway`]: one door to every model, whoever serves it.
+//! - [`guarded`]: what is asked and answered goes through it, both ways.
 //! - [`mod@line`]: who gets to use the graphics card next.
 //!
 //! Drivers and frameworks live in other crates, which depend on this one and
@@ -18,6 +19,7 @@ pub mod conversations;
 pub mod domain;
 pub mod follow;
 pub mod gateway;
+pub mod guarded;
 pub mod jobs;
 pub mod line;
 pub mod memory;

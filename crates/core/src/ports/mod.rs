@@ -2,6 +2,7 @@
 //! small, so that whoever implements or replaces one has little to promise.
 
 mod jobs;
+mod judge;
 mod model;
 mod runs;
 mod signals;
@@ -9,6 +10,7 @@ mod store;
 mod workspace;
 
 pub use jobs::*;
+pub use judge::*;
 pub use model::*;
 pub use runs::*;
 pub use signals::*;
