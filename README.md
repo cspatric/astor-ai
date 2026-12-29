@@ -136,12 +136,14 @@ flowchart LR
     api -->|saves the message and the job| db[(Postgres)]
     worker -->|takes jobs, saves each step| db
     worker -->|tools| runner
+    worker -->|searches, pages| browser
     api -->|folders, undo| runner
     api --> speech
   end
   api & worker --> ollama([Ollama])
   api & worker -.->|only if you add them| cloud([Claude, other servers])
   runner --> files([your folder])
+  browser --> internet([the internet])
 ```
 
 | Piece | What it does | What it cannot do |
@@ -149,18 +151,21 @@ flowchart LR
 | `api` | Answers requests and streams what happens | Run anything itself |
 | `worker` | Runs the agent and the background jobs; start as many as you like | Reach the internet, or touch your files by itself |
 | `runner` | Executes what the model asks for, in your folder and nowhere else | Reach the API or the database |
+| `browser` | Searches the internet, and turns its pages into text | Open anything on your computer or network, or reach the rest of Astor |
+| `search` | Asks the search engines for the browser | Reach the rest of Astor |
 | `speech` | Turns speech into text and text into speech | Reach the internet |
 | `db` | Keeps conversations, memories, settings, and the queue | Reach the internet |
 
-The code is a workspace of six crates, whose dependencies only point inwards:
+The code is a workspace of seven crates, whose dependencies only point inwards:
 
 ```
 crates/
   core/       the rules, the use cases, the agent, and the traits they need: no HTTP, no SQL
   store/      those traits on Postgres, and the queue; the only crate that knows SQL
-  api/        the program: HTTP on one side; the models, the runner, and the speech service on the other
-  protocol/   what the worker and the runner say to each other
+  api/        the program: HTTP on one side; the models and the other services on the other
+  protocol/   what the program says to the runner and to the browser, and what they answer
   runner/     the tools: read, write, edit, search, run
+  browser/    the internet: searches, and pages as Markdown
   speech/     ears and voices
 ```
 
@@ -193,6 +198,8 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 - In Ollama, it speaks the formats of Qwen3 Coder and Qwen3 Coder Next. Another family of models needs a new dialect,
   in [`crates/api/src/adapters/ollama`](crates/api/src/adapters/ollama), or a server of the Chat Completions API.
 - One answer is written at a time: there is one graphics card. Others wait in line, and nothing is lost.
+- It reads what a site sends, without running its scripts, so some pages say little. It does not read PDFs, nor sites
+  that ask programs to stay away.
 - It is for one person. There are no accounts.
 
 ## License
@@ -201,4 +208,5 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 Qwen3-TTS, and Qwen3Guard under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD 2-Clause. The lifelike voices
 run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
 [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under
-[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use.
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use. Searches go through
+[SearXNG](https://github.com/searxng/searxng), which runs unchanged in a container of its own, under AGPL 3.0.

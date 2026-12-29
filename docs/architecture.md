@@ -212,6 +212,20 @@ program. Here it is a small port, [`Web`](../crates/core/src/ports/web.rs), and 
 - **The model knows what day it is.** The date goes with the first message, and with the first one of every other day.
   Without it, a model believes that it is still the day it was trained, and argues about what exists.
 
+On the other side is [`crates/browser`](../crates/browser), which has [a container of its
+own](decisions/0010-the-internet-has-a-container-of-its-own.md). It trusts neither the address that it is given nor what
+is behind it.
+
+- **Only what is public is opened.** [`reach.rs`](../crates/browser/src/reach.rs) decides by the addresses that a name
+  leads to, and the connection goes to those and no others. [`fetch.rs`](../crates/browser/src/fetch.rs) follows each
+  redirect by hand, so it goes through the same, and has the limits of time and size.
+- **What people would not see is left out**, and so is what is about the site and not about the page: menus, banners,
+  notices. [`html`](../crates/browser/src/html) does it before there is any text, because later on nobody can tell which
+  is which. What is left becomes Markdown.
+- **A page can be made to take forever**, so there is a limit to how much of it is parsed, and to how long that takes.
+- **No results means that there are none.** When the search engines fail, that is an error, and the model is told so.
+  Otherwise it would say that something does not exist.
+
 ## The guardrails
 
 ```mermaid

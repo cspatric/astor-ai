@@ -30,6 +30,12 @@ Run them when you change a prompt, a tool, or a dialect, and say what the result
 `crates/core/src/domain/tools.rs`. What it does, in `crates/runner/src/tools`, or in
 `crates/core/src/agent/internet.rs` if it looks something up on the internet.
 
+**A search engine.** If SearXNG [knows it](https://docs.searxng.org/user/configured_engines.html), its name goes in
+`docker/searxng/settings.yml`. Something else than SearXNG is an `Engine`, in `crates/browser/src`.
+
+**A page that is read badly.** Put a small one of the same shape in `crates/browser/tests/pages`, beside the text that a
+person would read there, and name both in `tests/reading.rs`. What decides is in `crates/browser/src/html`.
+
 **A kind of background work.** Write a `Handler` in `crates/core/src/jobs`, a function that makes the job next to the
 others in `mod.rs`, and add it to the worker in `crates/api/src/parts.rs`. A job can come back half done, so it has to
 be safe to do again.
