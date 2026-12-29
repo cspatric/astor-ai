@@ -4,7 +4,7 @@ use std::{ops::Range, sync::LazyLock};
 
 use regex::Regex;
 
-use super::plain::simple;
+use crate::domain::plain::simple;
 
 /// All of a text, cut where sentences end.
 pub fn split(text: &str) -> impl Iterator<Item = &str> {

@@ -6,7 +6,6 @@
 
 mod lexicon;
 mod own_words;
-mod plain;
 mod questions;
 mod sentences;
 mod sieve;

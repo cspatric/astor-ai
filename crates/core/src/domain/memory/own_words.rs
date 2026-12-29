@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 
-use super::{plain::Plain, sentences::split};
+use super::sentences::split;
+use crate::domain::plain::Plain;
 use crate::domain::text::fold;
 
 /// The words that somebody wrote in a message, without what they pasted, quoted

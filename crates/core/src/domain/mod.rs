@@ -16,6 +16,8 @@ pub mod message;
 pub mod model;
 pub mod notes;
 pub mod output;
+mod patterns;
+mod plain;
 pub mod problem;
 pub mod progress;
 pub mod prompt;

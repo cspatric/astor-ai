@@ -6,6 +6,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use super::MemoryKind;
+use crate::domain::patterns::{AnyOf, Mistake, check};
 
 /// The lists of a language: see `lexicon/en.toml`.
 #[derive(Debug, Clone, Deserialize)]
@@ -91,54 +92,6 @@ impl Lexicon {
 
     pub fn examples(&self) -> &[Example] {
         &self.examples
-    }
-}
-
-/// A list with a mistake would catch nothing, or everything, and nobody would
-/// notice.
-#[derive(Debug, thiserror::Error)]
-pub(super) enum Mistake {
-    #[error("this list is empty")]
-    NoEntries,
-    #[error("{0:?} would match anything")]
-    MatchesAnything(String),
-    #[error("{0:?} has neither a `what` nor a `subject`")]
-    AsksNothing(String),
-    #[error(transparent)]
-    Pattern(#[from] regex::Error),
-}
-
-fn check(entries: &[String]) -> Result<(), Mistake> {
-    for entry in entries {
-        if Regex::new(entry)?.is_match(" ") {
-            return Err(Mistake::MatchesAnything(entry.clone()));
-        }
-    }
-    if entries.is_empty() { Err(Mistake::NoEntries) } else { Ok(()) }
-}
-
-/// Whole words that can be anywhere in a text.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(try_from = "Vec<String>")]
-pub(super) struct AnyOf(Regex);
-
-impl TryFrom<Vec<String>> for AnyOf {
-    type Error = Mistake;
-
-    fn try_from(entries: Vec<String>) -> Result<Self, Mistake> {
-        check(&entries)?;
-        Ok(Self(Regex::new(&format!(r"(?i)\b{{start-half}}(?:{})\b{{end-half}}", entries.join("|")))?))
-    }
-}
-
-impl AnyOf {
-    pub fn is_in(&self, text: &str) -> bool {
-        self.0.is_match(text)
-    }
-
-    /// Where each of them is.
-    pub fn all(&self, text: &str) -> impl Iterator<Item = Range<usize>> {
-        self.0.find_iter(text).map(|word| word.range())
     }
 }
 
@@ -240,12 +193,5 @@ mod tests {
             let error = with(list, entries).unwrap_err().to_string();
             assert!(error.contains(&format!("{list} = [")), "{error}");
         }
-    }
-
-    #[test]
-    fn whole_words_are_found_in_any_case_and_next_to_any_sign() {
-        let any = AnyOf::try_from(vec!["Token".to_owned(), r"\$ ?[0-9]+".to_owned()]).unwrap();
-        assert!(["my token", "Token: x", "for $ 50.", "$50"].iter().all(|text| any.is_in(text)));
-        assert!(!["tokens", "a_token", "US$50", "$ and 50"].iter().any(|text| any.is_in(text)));
     }
 }

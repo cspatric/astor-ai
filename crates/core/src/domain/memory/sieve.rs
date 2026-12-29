@@ -8,9 +8,12 @@ use serde::Deserialize;
 
 use super::{
     Fact, LONGEST, Lexicon, SHORTEST,
-    lexicon::{AnyOf, Request},
-    plain::{Plain, bare},
+    lexicon::Request,
     sentences::{quotations, sentences},
+};
+use crate::domain::{
+    patterns::AnyOf,
+    plain::{Plain, bare},
 };
 
 words! {
