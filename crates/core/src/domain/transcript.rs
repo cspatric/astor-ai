@@ -34,7 +34,7 @@ pub fn markdown(title: &str, user: &str, thread: &[Message]) -> String {
 
 /// What a call was about, in a few words.
 fn target(input: &Value) -> &str {
-    ["path", "command", "pattern"].iter().find_map(|key| input.get(key)?.as_str()).unwrap_or_default()
+    ["path", "command", "pattern", "query", "url"].iter().find_map(|key| input.get(key)?.as_str()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -72,6 +72,8 @@ mod tests {
         let text = |text: &str| Block::Text { text: text.into() };
         let call =
             Block::ToolUse { id: "1".into(), name: "read_file".into(), input: json!({"path": "a.md"}), defect: None };
+        let search =
+            Block::ToolUse { id: "2".into(), name: "web_search".into(), input: json!({"query": "a b"}), defect: None };
         let result = Block::ToolResult {
             tool_use_id: "1".into(),
             content: "hidden".into(),
@@ -80,11 +82,11 @@ mod tests {
         };
         let thread = [
             message(Role::User, vec![Block::Attachment { name: "a.md".into(), text: "hidden".into() }, text("Hi")]),
-            message(Role::Assistant, vec![text("Reading."), call]),
+            message(Role::Assistant, vec![text("Reading."), call, search]),
             message(Role::User, vec![result]),
             message(Role::Assistant, vec![text("Done.\n")]),
         ];
-        let expected = "# T\n\n## Ana\n\n> `a.md`\n\nHi\n\n## Astor\n\nReading.\n\n> `read_file` a.md\n\nDone.\n";
+        let expected = "# T\n\n## Ana\n\n> `a.md`\n\nHi\n\n## Astor\n\nReading.\n\n> `read_file` a.md\n\n> `web_search` a b\n\nDone.\n";
         assert_eq!(markdown("T", " Ana ", &thread), expected);
         assert!(markdown("T", "", &thread).contains("## User\n"));
     }

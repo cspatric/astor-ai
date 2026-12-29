@@ -14,7 +14,7 @@ use crate::domain::{
 };
 
 /// Asks the model to condense its own thread.
-pub const SUMMARIZE: &str = "The conversation is getting too long. Write a summary that will replace it, so you can continue the work without the earlier messages. Do not call functions. Do not repeat what is in <about_the_user> or <context>, because you will still have it. Include: what the user asked for and any preferences they stated; what was done, with file paths; decisions made; the current state; and what is left to do. Be specific and brief.";
+pub const SUMMARIZE: &str = "The conversation is getting too long. Write a summary that will replace it, so you can continue the work without the earlier messages. Do not call functions. Do not repeat what is in <about_the_user> or <context>, because you will still have it. Include: what the user asked for and any preferences they stated; what was done and found out, with the paths of files and the addresses of pages; decisions made; the current state; and what is left to do. Be specific and brief.";
 
 /// Takes the place of a summary when even writing one was impossible.
 pub const NO_SUMMARY: &str = "[Earlier messages were removed for lack of space.]";
