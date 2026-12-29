@@ -3,9 +3,10 @@ writes them the same way.
 
     uv run --with jinja2 python -I render.py chat_template.jinja > qwen3.json
     uv run --with jinja2 python -I render.py chat_template.jinja pictures > qwen35.json
+    uv run --with jinja2 python -I render.py chat_template.jinja > glm.json
 
-The templates are the ones of https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Thinking
-and https://huggingface.co/Qwen/Qwen3.5-9B.
+The templates are the ones of https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Thinking,
+https://huggingface.co/Qwen/Qwen3.5-9B, and https://huggingface.co/zai-org/GLM-4.7-Flash.
 """
 
 import json
@@ -164,7 +165,7 @@ def for_the_template(messages):
 def main():
     # As the library of Hugging Face sets it up.
     environment = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
-    environment.filters["tojson"] = lambda value: json.dumps(value, ensure_ascii=False)
+    environment.filters["tojson"] = lambda value, ensure_ascii=False: json.dumps(value, ensure_ascii=ensure_ascii)
     with open(sys.argv[1], encoding="utf-8") as file:
         template = environment.from_string(file.read())
     cases = []

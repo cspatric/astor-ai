@@ -1,0 +1,596 @@
+[
+  {
+    "name": "a question",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello!"
+          }
+        ]
+      }
+    ],
+    "prompt": "[gMASK]<sop><|user|>Hello!<|assistant|><think>"
+  },
+  {
+    "name": "a system prompt",
+    "system": "You are Astor.\nBe brief.",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hi"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Hello."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Olá, tudo bem? 👋"
+          }
+        ]
+      }
+    ],
+    "prompt": "[gMASK]<sop><|system|>You are Astor.\nBe brief.<|user|>Hi<|assistant|></think>Hello.<|user|>Olá, tudo bem? 👋<|assistant|><think>"
+  },
+  {
+    "name": "functions",
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Where it is, such as “notes/café.md”."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      {
+        "name": "save",
+        "description": "Save an event.\nSay \"when\" <always>.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "party",
+                "trip"
+              ]
+            },
+            "guests": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "price": {
+              "type": "number",
+              "default": 1.5
+            },
+            "is_public": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
+            }
+          }
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "What is in a.md?"
+          }
+        ]
+      }
+    ],
+    "prompt": "[gMASK]<sop><|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"read_file\", \"description\": \"Read a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\", \"description\": \"Where it is, such as “notes/café.md”.\"}, \"limit\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"path\"]}}}\n{\"type\": \"function\", \"function\": {\"name\": \"save\", \"description\": \"Save an event.\\nSay \\\"when\\\" <always>.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"kind\": {\"type\": \"string\", \"enum\": [\"party\", \"trip\"]}, \"guests\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}}}}, \"price\": {\"type\": \"number\", \"default\": 1.5}, \"is_public\": {\"type\": [\"boolean\", \"null\"], \"default\": null}}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>What is in a.md?<|assistant|><think>"
+  },
+  {
+    "name": "functions and a system prompt",
+    "system": "You are Astor.",
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Where it is, such as “notes/café.md”."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "What is in a.md?"
+          }
+        ]
+      }
+    ],
+    "prompt": "[gMASK]<sop><|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"read_file\", \"description\": \"Read a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\", \"description\": \"Where it is, such as “notes/café.md”.\"}, \"limit\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"path\"]}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|system|>You are Astor.<|user|>What is in a.md?<|assistant|><think>"
+  },
+  {
+    "name": "in the middle of the work",
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Where it is, such as “notes/café.md”."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "What is in a.md?"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I have to read it.\n\nThen I tell."
+          },
+          {
+            "type": "text",
+            "text": "Let me see."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "read_file",
+            "input": {
+              "path": "a.md"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_1",
+            "content": "a flower\n"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Only a flower. And b.md?"
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_2",
+            "name": "read_file",
+            "input": {
+              "path": "b.md",
+              "limit": 3
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_2",
+            "content": ""
+          }
+        ]
+      }
+    ],
+    "prompt": "[gMASK]<sop><|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"read_file\", \"description\": \"Read a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\", \"description\": \"Where it is, such as “notes/café.md”.\"}, \"limit\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"path\"]}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>What is in a.md?<|assistant|><think>I have to read it.\n\nThen I tell.</think>Let me see.<tool_call>read_file<arg_key>path</arg_key><arg_value>a.md</arg_value></tool_call><|observation|><tool_response>a flower\n</tool_response><|assistant|><think>Only a flower. And b.md?</think><tool_call>read_file<arg_key>path</arg_key><arg_value>b.md</arg_value><arg_key>limit</arg_key><arg_value>3</arg_value></tool_call><|observation|><tool_response></tool_response><|assistant|><think>"
+  },
+  {
+    "name": "several calls at once",
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Where it is, such as “notes/café.md”."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Compare a.md and b.md"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "read_file",
+            "input": {
+              "path": "a.md"
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_2",
+            "name": "read_file",
+            "input": {
+              "path": "b.md"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_1",
+            "content": "one"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_2",
+            "content": "two"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "They differ."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_3",
+            "name": "read_file",
+            "input": {
+              "path": "c.md"
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_4",
+            "name": "read_file",
+            "input": {
+              "path": "d.md"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_3",
+            "content": "three"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_4",
+            "content": "four"
+          },
+          {
+            "type": "text",
+            "text": "Only the first two, please."
+          }
+        ]
+      }
+    ],
+    "prompt": "[gMASK]<sop><|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"read_file\", \"description\": \"Read a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\", \"description\": \"Where it is, such as “notes/café.md”.\"}, \"limit\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"path\"]}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>Compare a.md and b.md<|assistant|></think><tool_call>read_file<arg_key>path</arg_key><arg_value>a.md</arg_value></tool_call><tool_call>read_file<arg_key>path</arg_key><arg_value>b.md</arg_value></tool_call><|observation|><tool_response>one</tool_response><tool_response>two</tool_response><|assistant|></think>They differ.<tool_call>read_file<arg_key>path</arg_key><arg_value>c.md</arg_value></tool_call><tool_call>read_file<arg_key>path</arg_key><arg_value>d.md</arg_value></tool_call><|observation|><tool_response>three</tool_response><tool_response>four</tool_response><|user|>Only the first two, please.<|assistant|><think>"
+  },
+  {
+    "name": "what it thought about an earlier question",
+    "tools": [
+      {
+        "name": "read_file",
+        "description": "Read a file.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Where it is, such as “notes/café.md”."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "What is in a.md?"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "I have to read it."
+          },
+          {
+            "type": "text",
+            "text": "Let me see."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "read_file",
+            "input": {
+              "path": "a.md"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_1",
+            "content": "a flower"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "Only a flower."
+          },
+          {
+            "type": "text",
+            "text": "A flower."
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "And in b.md?"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": "The other one."
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_2",
+            "name": "read_file",
+            "input": {
+              "path": "b.md"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_2",
+            "content": "a tree"
+          }
+        ]
+      }
+    ],
+    "prompt": "[gMASK]<sop><|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"read_file\", \"description\": \"Read a file.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"path\": {\"type\": \"string\", \"description\": \"Where it is, such as “notes/café.md”.\"}, \"limit\": {\"type\": \"integer\", \"minimum\": 1}}, \"required\": [\"path\"]}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>What is in a.md?<|assistant|></think>Let me see.<tool_call>read_file<arg_key>path</arg_key><arg_value>a.md</arg_value></tool_call><|observation|><tool_response>a flower</tool_response><|assistant|></think>A flower.<|user|>And in b.md?<|assistant|><think>The other one.</think><tool_call>read_file<arg_key>path</arg_key><arg_value>b.md</arg_value></tool_call><|observation|><tool_response>a tree</tool_response><|assistant|><think>"
+  },
+  {
+    "name": "arguments of every kind",
+    "tools": [
+      {
+        "name": "save",
+        "description": "Save an event.\nSay \"when\" <always>.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "party",
+                "trip"
+              ]
+            },
+            "guests": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "price": {
+              "type": "number",
+              "default": 1.5
+            },
+            "is_public": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "default": null
+            }
+          }
+        }
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Save it"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "save",
+            "input": {
+              "kind": "trip",
+              "guests": [
+                {
+                  "name": "Zoë"
+                },
+                {}
+              ],
+              "price": 2.5,
+              "is_public": false,
+              "notes": []
+            }
+          },
+          {
+            "type": "tool_use",
+            "id": "toolu_2",
+            "name": "save",
+            "input": {
+              "note": "\"a\" \\ b\n\tc <b> & 'd' ✓ \u001f",
+              "where": null,
+              "more": {}
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_1",
+            "content": "saved"
+          },
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_2",
+            "content": "saved"
+          }
+        ]
+      }
+    ],
+    "prompt": "[gMASK]<sop><|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"type\": \"function\", \"function\": {\"name\": \"save\", \"description\": \"Save an event.\\nSay \\\"when\\\" <always>.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"kind\": {\"type\": \"string\", \"enum\": [\"party\", \"trip\"]}, \"guests\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}}}}, \"price\": {\"type\": \"number\", \"default\": 1.5}, \"is_public\": {\"type\": [\"boolean\", \"null\"], \"default\": null}}}}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>Save it<|assistant|></think><tool_call>save<arg_key>kind</arg_key><arg_value>trip</arg_value><arg_key>guests</arg_key><arg_value>[{\"name\": \"Zoë\"}, {}]</arg_value><arg_key>price</arg_key><arg_value>2.5</arg_value><arg_key>is_public</arg_key><arg_value>false</arg_value><arg_key>notes</arg_key><arg_value>[]</arg_value></tool_call><tool_call>save<arg_key>note</arg_key><arg_value>\"a\" \\ b\n\tc <b> & 'd' ✓ \u001f</arg_value><arg_key>where</arg_key><arg_value>null</arg_value><arg_key>more</arg_key><arg_value>{}</arg_value></tool_call><|observation|><tool_response>saved</tool_response><tool_response>saved</tool_response><|assistant|><think>"
+  }
+]

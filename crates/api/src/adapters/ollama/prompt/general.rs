@@ -10,7 +10,7 @@ use serde_json::{Serializer, json, ser::Formatter};
 
 use super::{super::thought, joined_text, neutralize};
 
-const TOOLS: &str = "# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>";
+pub(super) const TOOLS: &str = "# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>";
 const CALL_FORMAT: &str = "\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>";
 
 pub fn render(out: &mut String, system: Option<&str>, tools: &[Tool], messages: &[Message]) {

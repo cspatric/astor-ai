@@ -63,7 +63,7 @@ does, and add it to `others` in `crates/api/src/parts.rs`. `tests/providers.rs` 
 
 **A family of models.** Write a dialect in `crates/api/src/adapters/ollama`: `dialect.rs` says how to know its models,
 `prompt` writes what they read, and `parser` reads the calls that they write. Test the prompt against the template that
-the model comes with, as `tests/templates` does for Qwen3.
+the model comes with, as `tests/templates` does for Qwen3 and GLM.
 
 ## How we write
 

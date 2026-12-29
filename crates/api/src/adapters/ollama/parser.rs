@@ -1,10 +1,11 @@
-//! Incremental parser for the tool calls of the Qwen3 models.
+//! Incremental parser for the tool calls of the models.
 //!
 //! Text arrives in arbitrary slices, and heavily quantized models drop closing
 //! tags. The parser emits as soon as it is sure, holds back only what could
 //! still turn into a tag, and accepts the slips it has seen in practice.
 
 mod json;
+mod pairs;
 
 use self::json::Stage;
 
@@ -15,6 +16,8 @@ pub enum Syntax {
     Tags,
     /// `{"name": "read_file", "arguments": {"path": "a.md"}}`
     Json,
+    /// `read_file<arg_key>path</arg_key><arg_value>a.md</arg_value>`
+    Pairs,
 }
 
 /// How a value is written, which says what of it is not part of it.
@@ -22,6 +25,8 @@ pub enum Syntax {
 pub enum Form {
     /// Between tags, most of the time with a line break on each side.
     Tagged,
+    /// Between tags, with nothing around it.
+    Exact,
     /// A text of JSON, already without quotes and escapes.
     Text,
     /// Any other value, in JSON.
@@ -61,6 +66,10 @@ enum State {
     Function,
     Param,
     AfterFunction,
+    /// Between the pairs of a call.
+    Pair,
+    /// In the value of one.
+    PairValue,
 }
 
 /// Lets the parser tell a real tag from the same characters inside a file.
@@ -139,11 +148,11 @@ impl<V: Vocabulary> Parser<V> {
             State::Text => self.text(rest.trim_end()),
             State::Call => self.garbage(&rest),
             State::Json(stage) => self.json_ended(stage, rest),
-            State::Function => {
+            State::Function | State::Pair => {
                 self.clean = false;
                 self.out.push(Piece::CallEnd { closed: false });
             }
-            State::Param => {
+            State::Param | State::PairValue => {
                 self.clean = false;
                 self.param_text(rest);
                 self.out.push(Piece::ParamEnd);
@@ -163,6 +172,8 @@ impl<V: Vocabulary> Parser<V> {
                 State::Function => self.in_function(ended),
                 State::Param => self.in_param(ended),
                 State::AfterFunction => self.after_function(ended),
+                State::Pair => self.in_pair(ended),
+                State::PairValue => self.in_pair_value(ended),
             };
             if matches!(step, Step::NeedMore) {
                 return;
@@ -230,6 +241,11 @@ impl<V: Vocabulary> Parser<V> {
             self.clean = false;
             self.state = State::Text;
             return Step::Continue;
+        }
+        if self.syntax == Syntax::Pairs
+            && let Some(step) = self.call_in_pairs(ended)
+        {
+            return step;
         }
         if let Some(rest) = self.buffer.strip_prefix(FUNCTION) {
             if let Some((name, end)) = tag_name(rest) {

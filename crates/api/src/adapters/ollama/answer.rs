@@ -20,7 +20,7 @@ use super::{
     dialect::{Dialect, Reasoning},
     prompt::shows_calls,
     repetition::Watch,
-    thought::{self, Parts, Splitter},
+    thought::{Parts, Splitter},
 };
 
 /// How often to go on after Ollama has given up on an answer.
@@ -42,6 +42,7 @@ pub struct Answer {
     repetition: Watch,
     /// All that comes after the prompt, just as the model has it.
     raw: String,
+    dialect: Dialect,
     /// Whether it thinks first.
     thinks: bool,
     phase: Option<Phase>,
@@ -70,6 +71,7 @@ impl Answer {
             assembler: Assembler::new(request.tools.clone(), dialect.calls(), may_quote),
             repetition: Watch::default(),
             raw: opening.to_owned(),
+            dialect,
             thinks,
             phase: None,
             began: None,
@@ -149,7 +151,7 @@ impl Answer {
         if self.splitter.is_thinking() {
             let parts = self.splitter.stop();
             self.take(parts, on_written);
-            self.raw.push_str(thought::ENOUGH);
+            self.raw.push_str(&self.dialect.enough());
             self.repetition = Watch::default();
         } else if !had_a_limit || stop != StopReason::MaxTokens {
             return Some(stop);

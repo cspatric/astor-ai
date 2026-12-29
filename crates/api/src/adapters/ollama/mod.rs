@@ -223,7 +223,7 @@ impl Ollama {
         on_written: OnWritten<'_>,
     ) -> Result<End, ModelError> {
         let (model, sampling) = (&found.model, found.sampling(answer.thinks()));
-        let mut stop = vec!["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<tool_response>"];
+        let mut stop = found.dialect.stops().to_vec();
         stop.extend(request.stop.iter().map(String::as_str));
         let body = Generate {
             model: &model.id,

@@ -55,13 +55,17 @@ impl Described {
             .chain([tag.name.as_str()])
             .collect();
         let dialect = Dialect::of(architecture, &names)?;
-        let title = text("general.base_model.0.name").or_else(|| text("general.name")).unwrap_or(&tag.name);
+        let title = text("general.base_model.0.name").or_else(|| text("general.name")).or(dialect.only_name());
+        let title = title.unwrap_or(&tag.name);
         let number = |key: &str| show.model_info.get(&format!("{architecture}.{key}")).and_then(Value::as_u64);
         // Keys and values of every attention layer, at 16 bits each. In the hybrid
         // models only one layer in four keeps them, which the first of them did not say.
         let one_in = number("full_attention_interval").unwrap_or(if architecture == "qwen3next" { 4 } else { 1 });
         let layers = number("block_count").unwrap_or(0) / one_in.max(1);
         let sizes = number("attention.key_length").unwrap_or(0) + number("attention.value_length").unwrap_or(0);
+        let all_heads = number("attention.head_count_kv").unwrap_or(0) * sizes;
+        // GLM squeezes those of all its heads into one, and makes both from it.
+        let kept = number("attention.key_length_mla").unwrap_or(all_heads);
         let context_window = show.number("num_ctx").unwrap_or(DEFAULT_CONTEXT);
         let max_context_window =
             number("context_length").and_then(|tokens| u32::try_from(tokens).ok()).unwrap_or(context_window);
@@ -79,7 +83,7 @@ impl Described {
                 default_context_window: context_window,
                 max_context_window,
                 max_output_tokens: LONGEST_ANSWER,
-                context_bytes_per_token: layers * number("attention.head_count_kv").unwrap_or(0) * sizes * 2,
+                context_bytes_per_token: layers * kept * 2,
                 ..Model::default()
             },
             dialect,
@@ -123,9 +127,12 @@ impl Show {
 /// What to call a model, without what only says how it was made.
 fn label(title: &str, quantization: &str) -> String {
     let title = title.rsplit('/').next().unwrap_or(title);
+    let quantization = quantization.to_lowercase();
     let is_noise = |word: &str| {
+        let word = word.to_lowercase();
         let noise = ["", "base", "instruct", "a3b", "abliterated", "gguf", "latest"];
-        noise.contains(&word.to_lowercase().as_str()) || word.eq_ignore_ascii_case(quantization)
+        // Some leave out the end of it, as in `q4_K`.
+        noise.contains(&word.as_str()) || (word.contains('_') && quantization.starts_with(&word))
     };
     title.split([' ', '-', ':']).filter(|word| !is_noise(word)).collect::<Vec<_>>().join(" ")
 }
@@ -200,10 +207,22 @@ mod tests {
             ("qwen3:30b-a3b-thinking", "qwen3 30b thinking", Dialect::General(Reasoning::Always)),
             ("hf.co/x/Qwen3-30B-A3B-GGUF:IQ2_XXS", "Qwen3 30B", Dialect::General(Reasoning::Either)),
             ("qwen3-coder:30b", "qwen3 coder 30b", Dialect::Coder),
+            ("qwen3:30b-iq2_x", "qwen3 30b", Dialect::General(Reasoning::Either)),
         ] {
             let found = nameless(name);
             assert_eq!((found.model.label.as_str(), found.dialect), (label, dialect), "{name}");
         }
         assert!(read("thinking-coder", "", &json!({ "general.architecture": "llama" })).is_none());
+    }
+
+    #[test]
+    fn glm_keeps_little_of_what_it_reads() {
+        let info = json!({
+            "general.architecture": "glm4moelite", "glm4moelite.block_count": 47,
+            "glm4moelite.attention.head_count_kv": 20, "glm4moelite.attention.key_length": 256,
+            "glm4moelite.attention.value_length": 256, "glm4moelite.attention.key_length_mla": 576
+        });
+        let Model { label, can_think, context_bytes_per_token, .. } = read("x/some:q4_K", "", &info).unwrap().model;
+        assert_eq!((label.as_str(), can_think, context_bytes_per_token), ("GLM 4.7 Flash", true, 47 * 576 * 2));
     }
 }

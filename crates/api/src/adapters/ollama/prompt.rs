@@ -3,6 +3,7 @@
 
 pub mod coder;
 pub mod general;
+pub mod glm;
 pub mod qwen35;
 
 use std::{borrow::Cow, sync::LazyLock};
@@ -44,7 +45,8 @@ pub fn pictures(messages: &[Message]) -> Vec<&str> {
 
 /// What means something to the server or to the parser, without the `<` or the `[`
 /// that it begins with.
-const TAG: &str = r"(?:\|[a-z_]+\|>|/?tool_(?:call|response)>|/?(?:function|parameter)[=>]|/?think>)";
+const TAG: &str =
+    r"(?:\|[a-z_]+\|>|/?tool_(?:call|response)>|/?(?:function|parameter)[=>]|/?arg_(?:key|value)>|/?think>)";
 const PICTURE: &str = r"img-[0-9]+\]";
 static MARKERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"<{TAG}|\[{PICTURE}")).expect("valid pattern"));
 static NEUTRALIZED: LazyLock<Regex> =

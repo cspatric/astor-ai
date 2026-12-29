@@ -5,7 +5,7 @@ use astor_core::domain::prompt::{Message, Tool};
 
 use super::{
     parser::Syntax,
-    prompt::{coder, general, qwen35},
+    prompt::{coder, general, glm, qwen35},
     thought,
 };
 
@@ -21,6 +21,8 @@ pub enum Dialect {
     Qwen35,
     /// Qwen3.8, which differs in what it is told about its earlier answers.
     Qwen38,
+    /// GLM-4.7-Flash.
+    Glm,
 }
 
 /// Whether a model thinks before it answers.
@@ -54,6 +56,8 @@ impl Dialect {
                 let is_later = names.iter().any(|name| name.contains("3.8"));
                 return Some(if is_later { Self::Qwen38 } else { Self::Qwen35 });
             }
+            // There is only one of these.
+            "glm4moelite" => return Some(Self::Glm),
             _ => return None,
         };
         // From the word that says the most to the one that says the least.
@@ -73,7 +77,7 @@ impl Dialect {
         match self {
             Self::Coder | Self::CoderNext => Reasoning::Never,
             Self::General(reasoning) => reasoning,
-            Self::Qwen35 | Self::Qwen38 => Reasoning::Either,
+            Self::Qwen35 | Self::Qwen38 | Self::Glm => Reasoning::Either,
         }
     }
 
@@ -86,6 +90,20 @@ impl Dialect {
         match self {
             Self::Coder | Self::CoderNext | Self::Qwen35 | Self::Qwen38 => Syntax::Tags,
             Self::General(_) => Syntax::Json,
+            Self::Glm => Syntax::Pairs,
+        }
+    }
+
+    /// What to call its models when they do not say it, if there is only one.
+    pub fn only_name(self) -> Option<&'static str> {
+        (self == Self::Glm).then_some("GLM 4.7 Flash")
+    }
+
+    /// What only comes after the end of an answer.
+    pub fn stops(self) -> &'static [&'static str] {
+        match self {
+            Self::Glm => &["<|user|>", "<|observation|>", "<|system|>", "<|endoftext|>", "<tool_response>"],
+            _ => &["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<tool_response>"],
         }
     }
 
@@ -99,6 +117,7 @@ impl Dialect {
             Self::General(Reasoning::Either) | Self::Qwen35 | Self::Qwen38 if !thinks => plain,
             Self::General(_) => thoughtful(0.6),
             Self::Qwen35 | Self::Qwen38 => thoughtful(1.0),
+            Self::Glm => Sampling { top_k: None, ..thoughtful(1.0) },
         }
     }
 
@@ -110,19 +129,34 @@ impl Dialect {
             Self::Coder | Self::CoderNext => coder::render(&mut out, self, system, tools, messages),
             Self::General(_) => general::render(&mut out, system, tools, messages),
             Self::Qwen35 | Self::Qwen38 => qwen35::render(&mut out, self, system, tools, messages),
+            Self::Glm => glm::render(&mut out, system, tools, messages),
         }
-        out.push_str("<|im_start|>assistant\n");
+        out.push_str(if self == Self::Glm { glm::ANSWER } else { "<|im_start|>assistant\n" });
         out
     }
 
     /// How the answer begins, before the model writes anything.
     pub fn opening(self, thinks: bool) -> &'static str {
         match self.reasoning() {
+            _ if self == Self::Glm => {
+                if thinks {
+                    thought::OPEN
+                } else {
+                    thought::CLOSE
+                }
+            }
             Reasoning::Never => "",
             _ if thinks => thought::BEGUN,
             Reasoning::Always => thought::DONE,
             Reasoning::Either => thought::SKIPPED,
         }
+    }
+
+    /// Ends a thought that has gone on for too long, with the space that the model
+    /// leaves around the tag.
+    pub fn enough(self) -> String {
+        let (before, after) = if self == Self::Glm { ("", "") } else { ("\n", "\n\n") };
+        [thought::ENOUGH, before, thought::CLOSE, after].concat()
     }
 }
 
@@ -143,6 +177,7 @@ mod tests {
         assert_eq!(Dialect::of("qwen3moe", &["Qwen3 30B A3B"]), general(Reasoning::Either));
         assert_eq!(Dialect::of("qwen35", &["Qwen3.5 9B Base", "qwen3.5:9b"]), Some(Dialect::Qwen35));
         assert_eq!(Dialect::of("qwen35", &["Huihui-Qwen3.8", "x:27b"]), Some(Dialect::Qwen38));
+        assert_eq!(Dialect::of("glm4moelite", &["x-coder:latest"]), Some(Dialect::Glm));
         assert_eq!(Dialect::of("llama", &["Thinking Coder"]), None);
     }
 
@@ -153,6 +188,7 @@ mod tests {
         for can_do_both in [Dialect::General(Reasoning::Either), Dialect::Qwen35, Dialect::Qwen38] {
             assert_eq!(openings(can_do_both), [thought::BEGUN, thought::SKIPPED]);
         }
+        assert_eq!(openings(Dialect::Glm), [thought::OPEN, thought::CLOSE]);
         for never in [Dialect::General(Reasoning::Never), Dialect::Coder, Dialect::CoderNext] {
             assert_eq!(openings(never), [""; 2]);
         }

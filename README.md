@@ -227,10 +227,11 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 
 ## Limits worth knowing
 
-- In Ollama, it speaks the formats of the Qwen3 models that are a mixture of experts: Coder, Coder Next, and the general
-  ones, such as 30B and Next 80B. Another family of models needs a new dialect, in
+- In Ollama, it speaks the formats of GLM-4.7-Flash, Qwen3.5, Qwen3.8, and the Qwen3 models that are a mixture of
+  experts: Coder, Coder Next, and the general ones, such as 30B and Next 80B. Another family needs a new dialect, in
   [`crates/api/src/adapters/ollama`](crates/api/src/adapters/ollama), or a server of the Chat Completions API.
-- Only the models with "thinking" in their name think before they answer. Those that can do it or not are asked not to.
+- The models with "thinking" in their name always think before they answer. Those that can do without, only when the
+  effort is high.
 - One answer is written at a time: there is one graphics card. Others wait in line, and nothing is lost.
 - It reads what a site sends, without running its scripts, so some pages say little. It does not read PDFs, nor sites
   that ask programs to stay away.

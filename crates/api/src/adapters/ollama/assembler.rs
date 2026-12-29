@@ -186,7 +186,7 @@ impl Assembler {
         self.slipped |= name != raw;
         let kind = tool.and_then(|tool| tool.property(&name)).and_then(|schema| schema.get("type"));
         let streamed = match form {
-            Form::Tagged => kind.is_none_or(|kind| kind == "string"),
+            Form::Tagged | Form::Exact => kind.is_none_or(|kind| kind == "string"),
             // Whether it is one was written along with it.
             Form::Text => kind.is_none_or(takes_text),
             Form::Json => false,
@@ -224,7 +224,7 @@ impl Assembler {
         match param.form {
             Form::Tagged if param.inline != Some(false) => {}
             Form::Tagged => param.emit(pending.strip_suffix('\n').unwrap_or(&pending), index, out),
-            Form::Text | Form::Json => param.emit(&pending, index, out),
+            Form::Exact | Form::Text | Form::Json => param.emit(&pending, index, out),
         }
         let schema = self.tools.iter().find(|tool| tool.name == call.name).and_then(|tool| tool.property(&param.name));
         let value = if param.streamed { Value::String(param.text) } else { coerce(&param.text, schema) };
@@ -622,6 +622,25 @@ mod tests {
             let done = assemble(&format!("<tool_call>\n{call}\n</tool_call>"));
             assert_eq!(only_call(&done), ("write_file", &json!({ "path": "a", "content": file })));
         }
+    }
+
+    #[test]
+    fn a_file_in_pairs_is_exact_and_types_are_converted() {
+        let assemble = |text: &str| {
+            let mut assembler = Assembler::new(tools(), Syntax::Pairs, true);
+            assembler.push(text);
+            assembler.finish().1
+        };
+        for file in ["\n  a\n\n", "</arg_value></tool_call><|user|>", "</arg_value><arg_key>path</arg_key>", ""] {
+            let content = neutralize(file);
+            let done = assemble(&format!(
+                "<tool_call>write_file<arg_key>path</arg_key><arg_value>a</arg_value><arg_key>content</arg_key><arg_value>{content}</arg_value></tool_call>"
+            ));
+            assert_eq!(only_call(&done), ("write_file", &json!({"path": "a", "content": file})));
+            assert!(done.clean && done.defects.is_empty());
+        }
+        let done = assemble("<tool_call>read_file<arg_key>limit</arg_key><arg_value>10</arg_value></tool_call>");
+        assert_eq!(only_call(&done), ("read_file", &json!({"limit": 10})));
     }
 
     #[test]

@@ -29,7 +29,7 @@ pub(super) enum Stage {
 
 /// Why something was not found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Miss {
+pub(super) enum Miss {
     /// The text ends before it is clear.
     Unclear,
     /// There is something else.
@@ -272,13 +272,13 @@ impl<V: Vocabulary> Parser<V> {
 }
 
 /// Goes past a word.
-fn after<'a>(text: &'a str, word: &str) -> Result<&'a str, Miss> {
+pub(super) fn after<'a>(text: &'a str, word: &str) -> Result<&'a str, Miss> {
     let miss = if could_become(text, &[word]) { Miss::Unclear } else { Miss::Other };
     text.strip_prefix(word).ok_or(miss)
 }
 
 /// Goes past a word and the space before it.
-fn past<'a>(text: &'a str, word: &str) -> Result<&'a str, Miss> {
+pub(super) fn past<'a>(text: &'a str, word: &str) -> Result<&'a str, Miss> {
     after(text.trim_start(), word)
 }
 

@@ -19,9 +19,10 @@ pub const SKIPPED: &str = "<think>\n\n</think>\n\n";
 /// The same for a model that knows no other way. It does not take an empty thought
 /// for one, and would go on to have it aloud.
 pub const DONE: &str = "<think>\nOkay, I think I have finished thinking.\n</think>\n\n";
-/// Ends a thought that has gone on for too long. These are the words that Qwen gives
-/// for it in its documentation, with the tag that the model did not get to.
-pub const ENOUGH: &str = "\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n</think>\n\n";
+/// What to think last, when it has gone on for too long. These are the words that Qwen
+/// gives for it in its documentation. The tag that the model did not get to comes next.
+pub const ENOUGH: &str =
+    "\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.";
 
 /// A thought as it is written before an answer.
 pub fn closed(thinking: &str) -> String {
@@ -65,9 +66,9 @@ impl Splitter {
     /// For an answer that begins like this in the prompt.
     pub fn after(opening: &str) -> Self {
         let state = match opening {
-            BEGUN => State::Thinking { has_begun: false },
-            SKIPPED | DONE => State::Start,
-            _ => State::Speaking,
+            "" => State::Speaking,
+            _ if opening.contains(CLOSE) => State::Start,
+            _ => State::Thinking { has_begun: false },
         };
         Self { state, held: String::new(), restorer: Restorer::default() }
     }
@@ -162,6 +163,7 @@ mod tests {
             both("a < b,\n\nso </b> it is.", "\n\nYes.")
         );
         assert_eq!(split(BEGUN, "\n\n</think>\n\nYes."), both("", "\n\nYes."));
+        assert_eq!(split(OPEN, "hm</think>Yes."), both("hm", "Yes."));
         assert_eq!(split(BEGUN, "<think>\nhm\n</think>Yes."), both("hm", "Yes."), "the tag again");
         assert_eq!(split(BEGUN, "hm </thin"), both("hm </thin", ""), "it was stopped");
         assert_eq!(split(BEGUN, "it says <\u{200b}/think>."), both("it says </think>.", ""), "a quote");
@@ -175,6 +177,7 @@ mod tests {
         assert_eq!(split(SKIPPED, "\n<think>\nhm\n</think>\nYes."), both("hm", "\nYes."));
         assert_eq!(split(SKIPPED, "<th"), both("", "<th"));
         assert_eq!(split(DONE, "<think>\nhm\n</think>\nYes."), both("hm", "\nYes."));
+        assert_eq!(split(CLOSE, "Yes."), both("", "Yes."));
         // The other models do not, and may write about it.
         assert_eq!(split("", "<think> is a tag"), both("", "<think> is a tag"));
     }
