@@ -2,6 +2,7 @@
 //! folder, real workers, and a scripted model behind the API of Ollama.
 #![allow(dead_code, reason = "each test binary uses a different part")]
 
+pub mod cloud;
 pub mod model;
 
 use std::{
@@ -13,8 +14,9 @@ use std::{
 
 use astor_api::{
     adapters::{Address, Endpoint, Runner, Speech},
+    config::{Remote, Secret},
     http::{AllowedHosts, router},
-    parts::Parts,
+    parts::{Parts, others},
 };
 use astor_core::{domain::memory::Lexicon, jobs::Timing};
 use astor_store::{Store, WORKER, testing::TestDatabase};
@@ -39,6 +41,12 @@ struct Around {
     ollama: String,
     runner: String,
     speech: Option<String>,
+    anthropic: Option<Remote>,
+    openai: Option<Remote>,
+}
+
+fn remote(url: &str) -> Remote {
+    Remote { url: Some(url.parse().unwrap()), key: Some(Secret::new("a key for tests")) }
 }
 
 impl Around {
@@ -46,7 +54,8 @@ impl Around {
         let at = |address: &String| Endpoint::new(&address.parse::<Address>().unwrap()).unwrap();
         let (runner, speech) = (Runner::new(at(&self.runner), TOKEN.into()), self.speech.as_ref().map(at));
         let lexicons = vec![Lexicon::english()];
-        Parts::join(store, at(&self.ollama), runner, speech.map(Speech::new), lexicons).await.unwrap()
+        let others = others(self.anthropic.as_ref(), self.openai.as_ref()).unwrap();
+        Parts::join(store, at(&self.ollama), others, runner, speech.map(Speech::new), lexicons).await.unwrap()
     }
 }
 
@@ -54,13 +63,16 @@ pub struct Setup<'a> {
     /// The context window of the model.
     pub window: u32,
     pub speech: Option<&'a str>,
+    /// Where else there are models.
+    pub anthropic: Option<&'a str>,
+    pub openai: Option<&'a str>,
     /// Whether the process that serves the API also does the jobs.
     pub worker: bool,
 }
 
 impl Default for Setup<'_> {
     fn default() -> Self {
-        Self { window: 32_768, speech: None, worker: true }
+        Self { window: 32_768, speech: None, anthropic: None, openai: None, worker: true }
     }
 }
 
@@ -91,6 +103,8 @@ impl TestApp {
             ollama: serve(model::ollama(model.clone(), setup.window)).await,
             runner: serve(runner).await,
             speech: setup.speech.map(str::to_owned),
+            anthropic: setup.anthropic.map(remote),
+            openai: setup.openai.map(remote),
         };
 
         let database = TestDatabase::called(if setup.worker { WORKER } else { "astor api" }).await;

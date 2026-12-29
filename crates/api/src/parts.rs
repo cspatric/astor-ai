@@ -21,8 +21,8 @@ use astor_store::{PostgresSignals, Store};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    adapters::{Endpoint, Ollama, Runner, Seat, Speech},
-    config::Config,
+    adapters::{Anthropic, Endpoint, Ollama, OpenAi, Runner, Seat, Speech},
+    config::{Config, Remote},
     http::App,
     lexicons,
 };
@@ -39,6 +39,22 @@ pub struct Parts {
     hanging_up: CancellationToken,
 }
 
+/// Whoever else the user has asked for.
+pub fn others(anthropic: Option<&Remote>, openai: Option<&Remote>) -> anyhow::Result<Vec<Provider>> {
+    let mut others = Vec::new();
+    if let Some(remote) = anthropic {
+        let models = Arc::new(Anthropic::new(remote)?);
+        let is_remote = remote.is_elsewhere();
+        others.push(Provider { id: "anthropic", name: "Anthropic", is_remote, model: models.clone(), models });
+    }
+    if let Some(remote) = openai {
+        let models = Arc::new(OpenAi::new(remote)?);
+        let is_remote = remote.is_elsewhere();
+        others.push(Provider { id: "openai", name: "OpenAI", is_remote, model: models.clone(), models });
+    }
+    Ok(others)
+}
+
 impl Parts {
     /// `name` tells this process apart from the others that share the database.
     pub async fn connect(config: &Config, name: &str) -> anyhow::Result<Self> {
@@ -47,12 +63,14 @@ impl Parts {
         let speech = config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new);
         let ollama = Endpoint::new(&config.ollama_url)?;
         let runner = Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned());
-        Self::join(store, ollama, runner, speech, lexicons).await
+        let others = others(config.anthropic.as_ref(), config.openai.as_ref())?;
+        Self::join(store, ollama, others, runner, speech, lexicons).await
     }
 
     pub async fn join(
         store: Store,
         ollama: Endpoint,
+        others: Vec<Provider>,
         runner: Runner,
         speech: Option<Speech>,
         lexicons: Vec<Lexicon>,
@@ -73,7 +91,7 @@ impl Parts {
         Ok(Self {
             store,
             signals: Arc::new(signals),
-            gateway: Arc::new(ModelGateway::new(home, Vec::new())),
+            gateway: Arc::new(ModelGateway::new(home, others)),
             runner: Arc::new(runner),
             tools: Arc::new(ToolRegistry::builtin()),
             sieve: Arc::new(Sieve::new(&lexicons)),
