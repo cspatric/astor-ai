@@ -6,6 +6,7 @@
 //! already read.
 
 mod assembler;
+mod card;
 mod dialect;
 mod parser;
 mod prompt;
@@ -34,7 +35,7 @@ use tokio_util::sync::CancellationToken;
 
 use self::{
     assembler::{Assembled, Assembler},
-    dialect::Dialect,
+    card::{Described, Tag},
     parser::Syntax,
 };
 use super::{
@@ -43,8 +44,6 @@ use super::{
 };
 
 const NAME: &str = "Ollama";
-const DEFAULT_CONTEXT: u32 = 8192;
-const LONGEST_ANSWER: u32 = 8192;
 const QUICK: Duration = Duration::from_secs(10);
 
 pub struct Ollama {
@@ -58,12 +57,6 @@ pub struct Ollama {
     /// Served by the same program, but it is not one of the models: it takes no
     /// room on the graphics card, and nobody but the guardrails uses it.
     judge: String,
-}
-
-#[derive(Debug, Clone)]
-struct Described {
-    model: Model,
-    dialect: Dialect,
 }
 
 #[derive(Debug, Serialize)]
@@ -114,31 +107,8 @@ struct Tags {
 }
 
 #[derive(Deserialize)]
-struct Tag {
-    name: String,
-    digest: String,
-    #[serde(default)]
-    size: u64,
-}
-
-#[derive(Deserialize)]
 struct Running {
     models: Vec<LoadedModel>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Show {
-    parameters: String,
-    details: Details,
-    model_info: HashMap<String, Value>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Details {
-    parameter_size: String,
-    quantization_level: String,
 }
 
 impl Ollama {
@@ -166,7 +136,7 @@ impl Ollama {
             return Ok(named(known.clone()));
         }
         let show = self.ask(self.endpoint.post("/api/show").json(&json!({ "model": tag.name }))).await?;
-        let described = interpret(tag, &show);
+        let described = Described::read(tag, &show);
         self.known().insert(tag.digest.clone(), described.clone());
         Ok(described)
     }
@@ -381,42 +351,4 @@ async fn refused(response: Response, model: &str) -> ModelError {
         StatusCode::NOT_FOUND => ModelError::Missing(model.to_owned()),
         _ => ModelError::Upstream(message),
     }
-}
-
-fn interpret(tag: &Tag, show: &Show) -> Option<Described> {
-    let text = |key: &str| show.model_info.get(key).and_then(Value::as_str);
-    let architecture = text("general.architecture")?;
-    let title = text("general.base_model.0.name").or_else(|| text("general.name")).unwrap_or(&tag.name);
-    let dialect = Dialect::of(architecture, &[title, &tag.name])?;
-    let context_window = show
-        .parameters
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("num_ctx")?.trim().parse().ok())
-        .unwrap_or(DEFAULT_CONTEXT);
-    let number = |key: &str| show.model_info.get(&format!("{architecture}.{key}")).and_then(Value::as_u64);
-    // Keys and values of every attention layer, at 16 bits each. In the hybrid
-    // models only one layer in four keeps them.
-    let layers = number("block_count").unwrap_or(0) / if dialect == Dialect::CoderNext { 4 } else { 1 };
-    let sizes = number("attention.key_length").unwrap_or(0) + number("attention.value_length").unwrap_or(0);
-    let context_bytes_per_token = layers * number("attention.head_count_kv").unwrap_or(0) * sizes * 2;
-    let max_context_window =
-        number("context_length").and_then(|tokens| u32::try_from(tokens).ok()).unwrap_or(context_window);
-    let model = Model {
-        id: tag.name.clone(),
-        label: title
-            .split_whitespace()
-            .filter(|w| !["Instruct", "A3B", "Abliterated"].contains(w))
-            .collect::<Vec<_>>()
-            .join(" "),
-        parameters: show.details.parameter_size.clone(),
-        quantization: show.details.quantization_level.clone(),
-        size_bytes: tag.size,
-        context_window,
-        default_context_window: context_window,
-        max_context_window,
-        max_output_tokens: LONGEST_ANSWER,
-        context_bytes_per_token,
-        ..Model::default()
-    };
-    Some(Described { model, dialect })
 }
