@@ -344,6 +344,11 @@ another language, and the rules know the words after which nobody ends a sentenc
 transcriber does not know is not mentioned to it, because it would refuse: it finds out by itself which one it hears.
 When nobody says, it is the main language of the service, the first one in its `main.rs`.
 
+The language also says who listens, as there can be
+[two transcribers](decisions/0017-two-transcribers-share-the-languages.md). Only the one in use is loaded. While
+somebody speaks, everything so far is read again for each caption, and the end of the turn has to wait for the one that
+is being read, so a slower transcriber writes fewer of them.
+
 To speak, it first finds out the language of the sentence, by its words and by what was said before. That decides how
 the text is read, as `src/main.rs` or `3.2s` become words before they reach a voice, and who reads it: there is one
 voice for each language, so that nobody has to speak English with the accent of another country. The engines are tried
