@@ -168,6 +168,18 @@ static NOT_FILES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r#"https?://\S+|(?i:(?:^|[\s("'“])(?:{names})\.js\b)"#)).expect("valid pattern")
 });
 
+/// What people say of an answer, or to have more of it. It does not tell who is
+/// the best to ask. Some requests for work are as short, such as "run the tests",
+/// so these only count when there was an answer.
+pub const REPLIES: &[&str] = &[
+    "Great, thank you!",
+    "Perfect, I love it",
+    "Yes, go ahead",
+    "OK",
+    "Not like that. Try again",
+    "Tell me more about it",
+];
+
 /// What a conversation is about already, going by who answered last. Another model
 /// would take a minute to load, and to read again what was said. So whoever began
 /// to program goes on, even if the next message is only a word of thanks.

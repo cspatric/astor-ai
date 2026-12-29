@@ -13,7 +13,8 @@ use crate::{
         memory::own_words,
         message::{Block, Message, visible_text},
         model::Model,
-        routing::{self, EXAMPLES, Skill, TASK},
+        prompt::Role,
+        routing::{self, EXAMPLES, REPLIES, Skill, TASK},
         run::{Instead, Unfit},
         settings::Settings,
         text::shorten,
@@ -155,9 +156,11 @@ impl Router {
             return (Skill::Talk, false);
         };
         let shown = routing::shown(&question.content, ongoing);
-        let skill = match shown {
-            Some(skill) => skill,
-            None => self.meaning(question, asked.settings.linger()).await,
+        let skill = if let Some(skill) = shown {
+            skill
+        } else {
+            let was_answered = asked.thread.iter().any(|message| message.role == Role::Assistant);
+            self.meaning(question, was_answered, asked.settings.linger()).await
         };
         let has_pictures =
             asked.thread.iter().flat_map(|message| &message.content).any(|block| matches!(block, Block::Image { .. }));
@@ -167,7 +170,7 @@ impl Router {
 
     /// What a message is about, going by what it means. When nobody can tell, it is
     /// taken for talk, which everybody is good at.
-    async fn meaning(&self, question: &Message, linger: Duration) -> Skill {
+    async fn meaning(&self, question: &Message, was_answered: bool, linger: Duration) -> Skill {
         let texts = question.content.iter().filter_map(|block| match block {
             Block::Text { text } => Some(text.as_str()),
             _ => None,
@@ -179,6 +182,7 @@ impl Router {
         }
         let compare = async {
             let examples = self.examples.get_or_try_init(|| self.read_examples(linger)).await?;
+            let examples = if was_answered { examples } else { &examples[..EXAMPLES.len()] };
             let message = [shorten(text.trim(), LONGEST)];
             let vectors = self.embedder.embed(&message, Side::Query { task: TASK }, linger).await?;
             Ok::<_, ModelError>(vectors.first().map(|vector| routing::sorted(vector, examples)))
@@ -192,13 +196,15 @@ impl Router {
         Skill::Talk
     }
 
+    /// What each kind of example means, with the replies at the end.
     async fn read_examples(&self, linger: Duration) -> Result<Vec<(Skill, Vec<Vec<f32>>)>, ModelError> {
         let model = self.embedder.name();
         let mut known = self.kept.known(model, TASK).await.unwrap_or_else(|error| {
             tracing::warn!(%error, "the examples have to be read again");
             HashMap::default()
         });
-        let all = EXAMPLES.iter().flat_map(|(_, texts)| *texts);
+        let kinds = || EXAMPLES.into_iter().chain([(Skill::Talk, REPLIES)]);
+        let all = kinds().flat_map(|(_, texts)| texts);
         let unread: Vec<String> = all.filter(|text| !known.contains_key(**text)).map(|text| (*text).into()).collect();
         for some in unread.chunks(EXAMPLES_AT_ONCE) {
             let vectors = self.embedder.embed(some, Side::Query { task: TASK }, linger).await?;
@@ -209,8 +215,8 @@ impl Router {
             known.extend(read);
         }
         let mut with_vectors =
-            |(skill, texts): &(Skill, &[&str])| (*skill, texts.iter().filter_map(|text| known.remove(*text)).collect());
-        Ok(EXAMPLES.iter().map(&mut with_vectors).collect())
+            |(skill, texts): (Skill, &[&str])| (skill, texts.iter().filter_map(|text| known.remove(*text)).collect());
+        Ok(kinds().map(&mut with_vectors).collect())
     }
 
     /// The most fitting one that can work now. Loading a model takes a while, so
@@ -285,7 +291,7 @@ mod tests {
             computer::{Card, Computer, Memory},
             conversation::{AUTO, Effort, Mode},
             model::LoadedModel,
-            prompt::{ImageSource, Role},
+            prompt::ImageSource,
             settings::Roles,
         },
         ports::StoreResult,
@@ -349,9 +355,14 @@ mod tests {
                 let example = EXAMPLES.iter().any(|(kind, texts)| *kind == skill && texts.contains(&text.as_str()));
                 f32::from(u8::from(example || text.contains(word)))
             };
-            let vector = |text| {
+            let vector = |text: &String| {
                 let (code, security) = (is(text, Skill::Code, "site"), is(text, Skill::Security, "invadiram"));
-                vec![code, security, 1.0 - code - security]
+                // Short as it is, it could be about work almost as well.
+                if text.contains("obrigado") {
+                    return vec![0.9, 0.0, 0.0, 1.0];
+                }
+                let reply = f32::from(u8::from(REPLIES.contains(&text.as_str())));
+                vec![code, security, 1.0 - code - security - reply, reply]
             };
             Ok(texts.iter().map(vector).collect())
         }
@@ -486,11 +497,14 @@ mod tests {
             (Talk::new().say("Invadiram a minha conta, e agora? invadiram mesmo"), "guard"),
             (Talk::new().show_a_picture().say("O que é isto?"), "light"),
             (Talk::new().answered("light", 900).say("Agora faz um site disso"), "large"),
+            (Talk::new().answered("light", 900).say("Certo, obrigado"), "light"),
+            (Talk::new().say("Certo, obrigado"), "large"),
         ] {
             assert_eq!(talk.choose(&router, &[]).await, (expected.into(), None));
         }
         let read = around.read.lock().unwrap().len();
-        assert_eq!(read, EXAMPLES.iter().map(|(_, texts)| texts.len()).sum::<usize>() + 5, "each example only once");
+        let examples = EXAMPLES.iter().map(|(_, texts)| texts.len()).sum::<usize>() + REPLIES.len();
+        assert_eq!(read, examples + 7, "each example only once");
         assert_eq!(Talk::new().say("arruma o main.py").choose(&router, &[]).await.0, "large");
         assert_eq!(around.read.lock().unwrap().len(), read, "that one was plain");
         assert_eq!(around.loaded.lock().unwrap().first().unwrap(), "not small", "all the memory is for the large one");

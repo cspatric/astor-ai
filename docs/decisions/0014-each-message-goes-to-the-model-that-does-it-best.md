@@ -14,7 +14,8 @@ message, in this order:
 4. For any other message, [Qwen3-Embedding-0.6B][embedding] says what it is about. It compares the message with 78
    examples in English, and the 3 closest ones of each kind decide. A picture goes to a model that sees. A diagram goes
    to the one that talks: they all draw it well, and that one has it sooner. So does a request to paint, because it is
-   another model that paints.
+   another model that paints. What comes after an answer is also compared with 6 replies, such as "great, thank you!".
+   Words like these mean so little that some would go to the one that programs, which takes a minute to say "welcome".
 
 The settings say who does each kind of work, in `roles`. Then comes whether they can: a model needs 85% of the size of
 its file, counting the memory that is free and all of the graphics card, and a context where the conversation fits.
