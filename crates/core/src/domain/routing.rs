@@ -137,8 +137,12 @@ static CODE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"```|[\w-]{{2,}}\.(?:{kinds})\b|(?:^|\s)@[\w.-]+/")).expect("valid pattern")
 });
 
-/// They have dots and slashes too, and say nothing about programming.
-static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"https?://\S+").expect("valid pattern"));
+/// They have dots and slashes too, and say nothing about programming: addresses,
+/// and what is called like a file without being one, as in "when did Node.js come out?".
+static NOT_FILES: LazyLock<Regex> = LazyLock::new(|| {
+    let names = "alpine|angular|babylon|backbone|chart|d3|day|discord|electron|ember|express|moment|nest|next|node|nuxt|p5|phaser|react|socket|solid|three|vue";
+    Regex::new(&format!(r#"https?://\S+|(?i:(?:^|[\s("'“])(?:{names})\.js\b)"#)).expect("valid pattern")
+});
 
 /// What a conversation is about already, going by who answered last. Another model
 /// would take a minute to load, and to read again what was said. So whoever began
@@ -169,7 +173,7 @@ pub fn suits(model: &Model, skill: Skill, roles: &Roles) -> bool {
 /// about nothing in particular yet.
 pub fn shown(content: &[Block], ongoing: Option<Skill>) -> Option<Skill> {
     let text = visible_text(content);
-    let text = ADDRESS.replace_all(&text, " ");
+    let text = NOT_FILES.replace_all(&text, " ");
     let is_code = |block: &Block| matches!(block, Block::Attachment { name, .. } if CODE.is_match(name));
     if ongoing == Some(Skill::Security) || SECURITY.is_match(&text) {
         Some(Skill::Security)
@@ -246,6 +250,10 @@ mod tests {
             ("o login.php tem alguma falha do OWASP Top 10?", Some(Skill::Security)),
             ("põe o token de CSRF no formulário", None),
             ("resume https://example.com/index.html", None),
+            ("qual é a última versão do Node.js?", None),
+            ("Next.js ou nuxt.js?", None),
+            ("arruma o App.js", Some(Skill::Code)),
+            ("o que faz o src/chart.js?", Some(Skill::Code)),
             ("me escreve em ana@example.com", None),
             ("oi, tudo bem?", None),
         ] {
