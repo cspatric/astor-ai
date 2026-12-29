@@ -1,0 +1,24 @@
+# Models that somebody else serves, next to the ones on this computer:
+#
+#   docker compose -f compose.yaml -f compose.cloud.yaml up
+#
+# It passes on the keys in .env, and gives the worker a way to the internet,
+# which it does not have otherwise. Whatever a conversation with one of those
+# models reads, your files included, goes to whoever serves it.
+
+x-cloud: &cloud
+  environment:
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+  # For a server on this computer, which has to listen to more than 127.0.0.1.
+  extra_hosts: ["host.docker.internal:host-gateway"]
+
+services:
+  api:
+    <<: *cloud
+
+  worker:
+    <<: *cloud
+    networks: [data, outside]

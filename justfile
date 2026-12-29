@@ -1,6 +1,7 @@
 set positional-arguments
 
 compose := "docker compose"
+compose_cloud := "docker compose -f compose.yaml -f compose.cloud.yaml"
 compose_gpu := "docker compose -f compose.yaml -f compose.gpu.yaml"
 test_db := "astor-test-db"
 
@@ -25,6 +26,10 @@ up:
 # The same, with the lifelike voices on an NVIDIA card
 up-gpu:
     {{compose_gpu}} up --build --detach --wait
+
+# The same, with the models of the providers in .env. What they read leaves this computer
+up-cloud:
+    {{compose_cloud}} up --build --detach --wait
 
 # Stop everything. Conversations and memories stay
 down:
