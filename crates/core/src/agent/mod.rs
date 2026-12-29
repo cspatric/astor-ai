@@ -29,7 +29,7 @@ use crate::{
         Kind, Problem,
         budget::Budget,
         change,
-        guardrails::{Category, Rulebooks},
+        guardrails::{Category, Rulebooks, Stage},
         message::{Block, NewMessage},
         progress::{Progress, Step},
         promise,
@@ -264,6 +264,11 @@ impl AgentRuntime {
         let nothing = written.stop_reason == StopReason::Cancelled && written.blocks.is_empty();
         if nothing || work.stop.is_out_of_hands() {
             return Ok(());
+        }
+        let is_declined = written.refusal.as_ref().is_some_and(|refusal| refusal.stage == Some(Stage::Input));
+        if is_declined && scene.thread.iter().all(|message| message.is_request() || message.declines_the_question()) {
+            // So far, the title is how the question starts.
+            self.conversations.suggest_title(scene.conversation.id, title::UNTITLED).await?;
         }
         let content = written.blocks.into_iter().map(|block| match block {
             prompt::Block::ToolUse { id, name, input } => {

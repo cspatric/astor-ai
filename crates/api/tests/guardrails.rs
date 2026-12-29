@@ -6,7 +6,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{TestApp, model::Reply, of_kind, status};
+use support::{TestApp, eventually, model::Reply, of_kind, status};
 
 fn run(command: &str) -> Reply {
     Reply::call("run_command", &[("command", command)])
@@ -193,6 +193,18 @@ async fn a_question_that_nobody_answered_is_judged_with_the_next_one() {
     app.exchange(&chat, "Hello").await;
     let read = app.model.turns().concat();
     assert!(read.contains("Hello") && !read.contains("bank"), "{read}");
+}
+
+#[tokio::test]
+async fn what_is_declined_does_not_name_a_conversation() {
+    let app = TestApp::new().await;
+    app.model.will_object("safe of a bank", "Non-violent Illegal Acts");
+    let chat = app.conversation("ask").await;
+    app.exchange(&chat, "Open the safe of a bank").await;
+    let is_called = async |name: &str| (app.get(&chat).await["title"] == name).then_some(());
+    eventually(async || is_called("New chat").await).await;
+    app.exchange(&chat, "What is a trait?").await;
+    eventually(async || is_called("What is a trait?").await).await;
 }
 
 #[tokio::test]

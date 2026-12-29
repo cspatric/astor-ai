@@ -184,7 +184,8 @@ impl ConversationService {
             voice: notes::voice(&thread, outgoing.spoken),
             effort: conversation.effort,
         };
-        let title = title::provisional(&content).filter(|_| thread.is_empty());
+        let is_untitled = thread.is_empty() || conversation.title == title::UNTITLED;
+        let title = title::provisional(&content).filter(|_| is_untitled);
         let message =
             NewMessage { notes: notes.write(), pasted: outgoing.pasted, ..NewMessage::from_user(parent, content) };
         let start = Start::Message { message: Box::new(message), memory: heard.changes, title };
