@@ -1,0 +1,28 @@
+[package]
+name = "astor-painter"
+description = "Paints pictures with a large model, and keeps nothing in memory in between."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+astor-protocol.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+regex.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true
