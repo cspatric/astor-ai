@@ -237,14 +237,19 @@ impl AgentRuntime {
     }
 
     /// Does what comes next in a run. Tells how it ended, once there is nothing left.
-    async fn step(&self, work: &Work<'_>, scene: Scene, budget: &mut Budget) -> Result<Option<RunStatus>, AgentError> {
+    async fn step(
+        &self,
+        work: &Work<'_>,
+        mut scene: Scene,
+        budget: &mut Budget,
+    ) -> Result<Option<RunStatus>, AgentError> {
         let effort = scene.conversation.effort;
         let progress = Progress::of(&scene.thread, work.run.id);
         match progress.next(effort) {
             Step::Ask if progress.steps >= effort.max_steps() => {
                 return Err(AgentError::TooManySteps(effort.max_steps()));
             }
-            Step::Ask => self.ask(work, &scene, budget).await?,
+            Step::Ask => self.ask(work, &mut scene, budget).await?,
             Step::Conclude => self.conclude(work, scene, budget).await?,
             Step::Act => {
                 let halt = self.act(work, &scene, progress, budget).await?;
@@ -254,8 +259,8 @@ impl AgentRuntime {
             }
             Step::Review => self.review(work, &scene, &progress.unreviewed, budget).await?,
             Step::Confirm if self.only_promised(work, &scene, budget).await => {
-                let scene = Scene { aside: Some(promise::REMINDER), ..scene };
-                self.ask(work, &scene, budget).await?;
+                scene.aside = Some(promise::REMINDER);
+                self.ask(work, &mut scene, budget).await?;
             }
             Step::Confirm | Step::Finish => return Ok(Some(RunStatus::Completed)),
         }
@@ -319,9 +324,13 @@ impl AgentRuntime {
     }
 
     /// Has the model write the next message.
-    async fn ask(&self, work: &Work<'_>, scene: &Scene, budget: &mut Budget) -> Result<(), AgentError> {
+    async fn ask(&self, work: &Work<'_>, scene: &mut Scene, budget: &mut Budget) -> Result<(), AgentError> {
         let started = Instant::now();
-        let written = self.write(work, scene, budget).await?;
+        let mut written = self.write(work, scene, budget).await?;
+        if self.only_wanted_to_read(work, scene, &written, budget).await {
+            scene.aside = Some(unasked::NO_PICTURE);
+            written = self.write(work, scene, budget).await?;
+        }
         self.keep(work, scene, written, started).await
     }
 
@@ -469,12 +478,27 @@ impl AgentRuntime {
         completion: &Completion,
         sorting: Request,
     ) -> bool {
-        let is_whole = completion.stop_reason == StopReason::ToolUse && completion.defects.is_empty();
-        if !is_whole || scene.model.is_remote || scene.model.thinks {
+        if !may_be_unasked(scene, completion) {
             return false;
         }
         let Some(question) = unasked::question(&completion.blocks, &scene.thread, work.run.id) else { return false };
         self.sort(work, sorting, question, &unasked::REQUESTS).await.is_some_and(unasked::wants_words)
+    }
+
+    /// The same about a picture, which takes minutes to paint.
+    async fn only_wanted_to_read(
+        &self,
+        work: &Work<'_>,
+        scene: &Scene,
+        completion: &Completion,
+        budget: &Budget,
+    ) -> bool {
+        if !may_be_unasked(scene, completion) {
+            return false;
+        }
+        let Some(question) = unasked::painting(&completion.blocks, &scene.thread, work.run.id) else { return false };
+        let sorting = self.context.request(scene, scene.compaction(), budget).sorting(&unasked::PAINTINGS);
+        self.sort(work, sorting, question, &unasked::PAINTINGS).await.is_some_and(unasked::wants_words)
     }
 
     /// Whether the last message only announces something, which is yet to be
@@ -537,6 +561,11 @@ impl AgentRuntime {
         }
         Ok(())
     }
+}
+
+fn may_be_unasked(scene: &Scene, completion: &Completion) -> bool {
+    let is_whole = completion.stop_reason == StopReason::ToolUse && completion.defects.is_empty();
+    is_whole && !scene.model.is_remote && !scene.model.thinks
 }
 
 /// Puts what is in the file that an answer writes in the answer itself, which

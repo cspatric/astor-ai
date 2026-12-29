@@ -1,6 +1,9 @@
 //! Models trained to write code put in a file what they were only asked to say:
 //! a poem, an explanation, a whole program in answer to a "thank you". When all
 //! the user wants is words, what is in that file is the answer.
+//!
+//! Those that can have a picture painted also do it to say what a beach is like,
+//! which takes minutes. There are no words in it, so they have to answer again.
 
 use std::path::Path;
 
@@ -22,11 +25,19 @@ pub const REQUESTS: Sorter = Sorter {
     system: "You sort the messages that people send to a coding assistant, which can also change the files in their folder. Reply with code if they want a program, a page, a script, a function, tests, or a fix. Reply with document if they want a document of their project or one to keep, such as a readme, a guide, a report, a sheet, or saved notes. Reply with task if they want something else done on the computer, or tell the assistant to go ahead. Reply with text if they want a short text to read right there, such as a poem, a story, a message, an email, a translation, or some ideas. Reply with answer if they ask a question, or want an explanation, an example, or an opinion. Reply with talk if it is only conversation, such as a greeting, thanks, or a no.",
     kinds: &["code", "document", "task", TEXT, ANSWER, TALK],
 };
+/// The same about a picture.
+pub const PAINTINGS: Sorter = Sorter {
+    system: "You sort the messages that people send to an assistant that can also paint. Reply with picture if they want to see a picture, such as a photo, a drawing, a painting, an illustration, a poster, or a wallpaper, or want one changed. Reply with work if they want something that can have pictures in it, such as a page, a game, a program, or a document, or tell the assistant to go ahead. Reply with text if they want something to read, such as a description, a story, or a poem. Reply with answer if they ask a question, or want an explanation or an opinion. Reply with talk if it is only conversation, such as a greeting or thanks.",
+    kinds: &["picture", "work", TEXT, ANSWER, TALK],
+};
+/// For whoever was about to paint for somebody who wants words.
+pub const NO_PICTURE: &str = "They did not ask for a picture, so nothing was painted. Answer them now with words, in their language, and do not mention this.";
 const TEXT: &str = "text";
 const ANSWER: &str = "answer";
 const TALK: &str = "talk";
 
-/// Whether whoever asks for something of this kind expects no file.
+/// Whether whoever asks for something of this kind expects neither a file nor a
+/// picture.
 pub fn wants_words(kind: &str) -> bool {
     [TEXT, ANSWER, TALK].contains(&kind)
 }
@@ -35,6 +46,18 @@ pub fn wants_words(kind: &str) -> bool {
 /// be one that nobody asked for.
 pub fn question(answer: &[Block], thread: &[Message], run: Uuid) -> Option<String> {
     let (_, path, _) = only_file(answer)?;
+    about(path, thread, run)
+}
+
+/// What to ask about the last request, if this answer paints what may be a picture
+/// that nobody asked for.
+pub fn painting(answer: &[Block], thread: &[Message], run: Uuid) -> Option<String> {
+    let (_, name, input) = only_call(answer)?;
+    let path = input.get("path").and_then(Value::as_str).filter(|_| name == tool::CREATE_IMAGE)?;
+    about(path, thread, run)
+}
+
+fn about(path: &str, thread: &[Message], run: Uuid) -> Option<String> {
     let at = thread.iter().rposition(Message::is_request)?;
     let said = visible_text(&thread[at].content);
     let name = fold(&Path::new(path).file_name()?.to_string_lossy());
@@ -84,16 +107,18 @@ pub fn as_words(answer: &[Block]) -> Option<(usize, String)> {
 /// The file that the answer writes, when that is the only thing it calls for:
 /// which block it is, the path, and the contents.
 fn only_file(answer: &[Block]) -> Option<(usize, &str, &str)> {
-    let mut calls = answer.iter().enumerate().filter_map(|(at, block)| match block {
-        Block::ToolUse { name, input, .. } => Some((at, name, input)),
-        _ => None,
-    });
-    let (at, name, input) = calls.next()?;
-    if name != tool::WRITE_FILE || calls.next().is_some() {
-        return None;
-    }
+    let (at, _, input) = only_call(answer).filter(|(_, name, _)| *name == tool::WRITE_FILE)?;
     let text = |key: &str| input.get(key).and_then(Value::as_str).filter(|text| !text.trim().is_empty());
     Some((at, text("path")?, text("content")?))
+}
+
+/// The function that the answer calls and where, when there is only one.
+fn only_call(answer: &[Block]) -> Option<(usize, &str, &Value)> {
+    let mut calls = answer.iter().enumerate().filter_map(|(at, block)| match block {
+        Block::ToolUse { name, input, .. } => Some((at, name.as_str(), input)),
+        _ => None,
+    });
+    calls.next().filter(|_| calls.next().is_none())
 }
 
 #[cfg(test)]
@@ -148,6 +173,17 @@ mod tests {
         let asked = question(&writes("Sure.", "page.html", "<p>"), &[offer, yes], run).unwrap();
         let both = "The assistant had said:\n\"\"\"\nI can add a page. Shall I?\n\"\"\"\n\nThe person says:\n\"\"\"\nyes\n\"\"\"";
         assert_eq!(asked, both);
+        let input = json!({ "path": "beach.png", "prompt": "A beach" });
+        let paints = Block::ToolUse { id: "1".into(), name: "create_image".into(), input };
+        let said = |words: &str| message(Role::User, vec![text(words)]);
+        let alone = std::slice::from_ref(&paints);
+        let asked = painting(alone, &[said("What is a beach like?")], run).unwrap();
+        assert!(asked.contains("What is a beach like?"));
+        assert_eq!(painting(alone, &[said("Make a page with beach.png in it")], run), None);
+        assert_eq!(painting(&[paints.clone(), paints.clone()], &[said("What is a beach like?")], run), None);
+        assert_eq!(question(alone, &[said("What is a beach like?")], run), None, "there are no words in it");
+        assert_eq!(PAINTINGS.kinds.iter().filter(|kind| !wants_words(kind)).count(), 2);
+
         let words: Vec<&str> = REQUESTS.kinds.iter().copied().filter(|kind| wants_words(kind)).collect();
         assert_eq!(words, ["text", "answer", "talk"]);
     }

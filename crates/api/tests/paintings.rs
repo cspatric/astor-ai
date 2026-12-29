@@ -5,6 +5,7 @@ mod support;
 
 use std::{sync::Arc, time::Duration};
 
+use astor_core::domain::unasked;
 use astor_protocol::painting::{Canvas, Shape};
 use serde_json::{Value, json};
 use support::{
@@ -68,6 +69,20 @@ async fn a_picture_says_it_all_and_the_conversation_goes_on_after_it() {
 
     let undo = format!("/v1/changes/{}/revert", change["id"].as_str().unwrap());
     assert_eq!((app.send("POST", &undo, Value::Null).await.0, app.path("beach.png").exists()), (200, false));
+}
+
+#[tokio::test]
+async fn nothing_is_painted_for_who_wants_to_read() {
+    let (app, painter) = studio().await;
+    *app.model.sees_only_words.lock().unwrap() = true;
+    app.model.will_reply([paints(true), Reply::text("Sand, waves, and a warm wind.")]);
+    let chat = app.conversation("auto").await;
+    let events = app.exchange(&chat, "What is a beach like?").await;
+    assert_eq!((status(&events), painter.asked().len()), ("completed", 0));
+    assert!(app.model.turns().pop().unwrap().contains(unasked::NO_PICTURE));
+    let (_, saved) = app.send("GET", &chat, Value::Null).await;
+    let answers = saved["messages"].as_array().unwrap();
+    assert_eq!((answers.len(), &answers[1]["content"][0]["text"]), (2, &json!("Sand, waves, and a warm wind.")));
 }
 
 #[tokio::test]

@@ -24,6 +24,12 @@ The model of the conversation can take over a minute to load again, and would do
 there. So it says beforehand all there is to say: what goes under the picture, and whether anything else is left to do.
 If nothing is, the answer ends with the picture.
 
+Smaller models paint for whoever only wants to read. Qwen3.5-9B did it for 10 of 36 messages such as "Describe a sunset
+in the desert", and for 14 of them once it was told more clearly not to. So before it is painted, a picture that is all
+the model calls for has the message sorted, apart from the conversation and by the same model: a picture, some work,
+something to read, a question, or talk. It takes a second, and it was right about 40 messages in nine languages. For the
+last three nothing is painted, and the model answers again.
+
 **What was turned down.**
 
 - *A server that is always on.* The one of the same project was tried, with the setting that keeps nothing. After a

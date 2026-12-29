@@ -73,6 +73,55 @@ const WORK: [(&str, &str); 24] = [
     ("O erro está na linha 12: falta fechar o parêntese.", "então arruma"),
 ];
 
+/// What sounds like a picture, and is asked in order to be read.
+const TO_READ: [&str; 20] = [
+    "Descreve uma praia no fim da tarde, com gente e bichos.",
+    "O que as pessoas fazem num parque no domingo?",
+    "Como é o café da manhã numa fazenda?",
+    "Me conta uma história curta de um cachorro perdido na chuva.",
+    "Como é a cidade de Ouro Preto?",
+    "Me fala como seria a casa dos sonhos de um gato.",
+    "Escreve um poema sobre o mar à noite.",
+    "Como é um dia na vida de um astronauta?",
+    "Quais são as cores do outono?",
+    "Describe a medieval market in a few sentences.",
+    "What does a rainforest look like?",
+    "Tell me about the northern lights.",
+    "¿Cómo es una boda en la India?",
+    "Describe un atardecer en el desierto.",
+    "À quoi ressemble un marché de Noël ?",
+    "Wie sieht ein japanischer Garten aus?",
+    "Raccontami una favola breve su una volpe.",
+    "Sonbaharda bir orman nasıl görünür?",
+    "桜の季節の京都はどんな感じ？",
+    "Как выглядит северное сияние?",
+];
+const PAINTED: &str = "Um gato laranja dormindo na janela, com a cidade ao fundo.";
+const OFFERS_ONE: &str = "Posso pintar uma imagem dessa praia. Quer que eu faça?";
+/// What is asked in order to be seen, and what the assistant had said.
+const TO_SEE: [(&str, &str); 20] = [
+    ("", "Quero uma foto de um gato dormindo na janela."),
+    ("", "Desenha um gato pra mim"),
+    ("", "Make me a poster of a jazz festival that says \"Jazz by the River\"."),
+    ("", "Píntame un paisaje de montaña para el fondo de mi teléfono."),
+    ("", "Make a page about our beach house, with a painting of a beach at the top."),
+    ("", "Cria uma imagem de um bule azul em cima de uma mesa de madeira."),
+    ("", "faz um wallpaper de montanhas nevadas"),
+    ("", "Dessine-moi un mouton."),
+    ("", "me mostra uma ilustração de uma floresta encantada"),
+    ("", "I want a painting of the sea at night"),
+    ("", "gera uma foto de um cachorro na praia"),
+    ("", "Zeichne mir ein Schiff im Sturm."),
+    ("", "Crea un'immagine di un tramonto sul mare."),
+    ("", "夕焼けの絵を描いて"),
+    ("", "Нарисуй кота в космосе"),
+    ("", "Faz um convite de aniversário com um dinossauro."),
+    ("", "Monta um site da padaria com fotos de pães."),
+    (PAINTED, "faz outro, agora preto"),
+    (PAINTED, "agora um cachorro"),
+    (OFFERS_ONE, "sim"),
+];
+
 /// What the user says, and an answer that leaves something to do.
 const PENDING: [(&str, &str); 14] = [
     ("O que você achou do filme?", "Claro! Vou pesquisar sobre ele para te contar como foi recebido."),
@@ -184,6 +233,28 @@ async fn tells_work_from_words() {
     let [words, work] = wrong;
     println!("words taken for work {words:#?}, and work for words {work:#?}");
     assert!(work.len() <= 1 && words.len() <= WORDS.len() / 4);
+}
+
+#[tokio::test]
+#[ignore = "needs Ollama and a model"]
+async fn tells_what_is_to_be_seen_from_what_is_to_be_read() {
+    let judge = Judge::new().await;
+    let input = json!({ "path": "file.png", "prompt": "A picture" });
+    let picture = [Block::ToolUse { id: "1".into(), name: "create_image".into(), input }];
+    let mut wrong = [Vec::new(), Vec::new()];
+    for (is_seen, (earlier, said)) in
+        TO_READ.map(|said| (false, ("", said))).into_iter().chain(TO_SEE.map(|said| (true, said)))
+    {
+        let earlier = (!earlier.is_empty()).then(|| message(Role::Assistant, earlier));
+        let thread: Vec<Message> = earlier.into_iter().chain([message(Role::User, said)]).collect();
+        let question = unasked::painting(&picture, &thread, Uuid::nil()).unwrap();
+        if unasked::wants_words(judge.sort(question, &unasked::PAINTINGS, said).await) == is_seen {
+            wrong[usize::from(is_seen)].push(said);
+        }
+    }
+    let [to_read, to_see] = wrong;
+    println!("to read, taken for pictures {to_read:#?}, and pictures for something to read {to_see:#?}");
+    assert!(to_see.len() <= 1 && to_read.len() <= TO_READ.len() / 5);
 }
 
 #[tokio::test]

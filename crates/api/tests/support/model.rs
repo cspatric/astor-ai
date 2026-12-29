@@ -103,7 +103,8 @@ pub struct Model {
     pub summary: Mutex<Option<Summary>>,
     /// Whether it admits, when asked, that it only said what it would do.
     pub only_promises: Mutex<bool>,
-    /// Whether it finds that the user only wants an answer, and not a file.
+    /// Whether it finds that the user only wants an answer, and not a file or a
+    /// picture.
     pub sees_only_words: Mutex<bool>,
     /// Names of the models in memory, as `/api/ps` reports them.
     pub loaded: Mutex<Vec<String>>,
@@ -185,7 +186,8 @@ impl Model {
     }
 
     fn asked(&self, aside: bool) -> Vec<(String, u64)> {
-        let asides = [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system, DESCRIBE];
+        let asides =
+            [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system, unasked::PAINTINGS.system, DESCRIBE];
         let is_aside = |prompt: &str| asides.iter().any(|aside| prompt.contains(aside));
         self.prompts.lock().unwrap().iter().filter(|(prompt, _)| is_aside(prompt) == aside).cloned().collect()
     }
@@ -343,6 +345,10 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     } else if prompt.contains(promise::ANSWERS.system) {
         assert!(body["format"].is_object());
         let kind = if *model.only_promises.lock().unwrap() { "announcement" } else { "answer" };
+        Reply::text(&json!({ "kind": kind }).to_string())
+    } else if prompt.contains(unasked::PAINTINGS.system) {
+        assert!(body["format"].is_object());
+        let kind = if *model.sees_only_words.lock().unwrap() { "answer" } else { "picture" };
         Reply::text(&json!({ "kind": kind }).to_string())
     } else if prompt.contains(unasked::REQUESTS.system) {
         assert!(body["format"].is_object());

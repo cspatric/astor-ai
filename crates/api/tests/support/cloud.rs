@@ -117,7 +117,7 @@ impl Cloud {
 
 async fn answer(State(cloud): Shared, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     let asked = body.to_string();
-    if [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system]
+    if [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system, unasked::PAINTINGS.system]
         .iter()
         .any(|aside| asked.contains(&json!(aside).to_string()))
     {
