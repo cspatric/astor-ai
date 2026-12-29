@@ -492,12 +492,22 @@ async fn a_conversation_by_voice_goes_through_unless_another_website_asks() {
 }
 
 #[tokio::test]
+async fn the_user_chooses_who_understands_speech() {
+    let (address, request) = answer_once("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n[]").await;
+    let app = TestApp::with(Setup { speech: Some(&address), ..Setup::default() }).await;
+    assert_eq!(app.send("PUT", "/v1/settings", json!({ "transcriber": "qwen" })).await.0, 200);
+    assert_eq!(app.get("/v1/audio/transcribers").await, json!([]));
+    assert!(request.await.unwrap().starts_with("GET /transcribers?transcriber=qwen "));
+}
+
+#[tokio::test]
 async fn a_recording_is_understood_in_the_language_that_the_page_says() {
     let long = "en-".repeat(20_000);
     // What is not the name of a language is no reason to refuse to listen.
-    for (language, passed_on) in [("pt-BR", "?language=pt-BR"), ("", ""), ("en\r\nx: y", ""), (&long, "")] {
+    for (language, passed_on) in [("pt-BR", "language=pt-BR&"), ("", ""), ("en\r\nx: y", ""), (&long, "")] {
         let (address, request) = answer_once("HTTP/1.1 200 OK\r\ncontent-length: 14\r\n\r\n{\"text\":\"Hi.\"}").await;
         let app = TestApp::with(Setup { speech: Some(&address), ..Setup::default() }).await;
+        assert_eq!(app.send("PUT", "/v1/settings", json!({ "transcriber": "qwen" })).await.0, 200);
         let part = |head: &str, content: &str| {
             format!("--part\r\ncontent-disposition: form-data; {head}\r\n\r\n{content}\r\n")
         };
@@ -508,6 +518,7 @@ async fn a_recording_is_understood_in_the_language_that_the_page_says() {
         let answer = asked.send().await.unwrap();
         assert_eq!(answer.json::<Value>().await.unwrap(), json!({ "text": "Hi." }));
         let request = request.await.unwrap();
-        assert!(request.starts_with(&format!("POST /transcriptions{passed_on} HTTP/1.1\r\n")), "{request}");
+        let asked = format!("POST /transcriptions?{passed_on}transcriber=qwen HTTP/1.1\r\n");
+        assert!(request.starts_with(&asked), "{request}");
     }
 }

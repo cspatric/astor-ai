@@ -342,6 +342,7 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 | `web_access` | `true` | Let the agent search the internet and read its pages |
 | `guardrails` | all of them | See [guardrails](#guardrails) |
 | `release_after` | `1` | Minutes without use after which the model and the voice leave the memory and the graphics card, up to 480 |
+| `transcriber` | | Who understands speech, by its `id`, in the languages that it knows. Without one, the best there is for each |
 | `voices` | `{}` | Who reads the answers in each language, as in `{"en": "omnivoice/alice"}`. Without one, the first that speaks it |
 | `send_after_dictation` | `false` | For whoever records the user: send a dictated message as soon as it is understood |
 
@@ -350,6 +351,7 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 | | | |
 |---|---|---|
 | `POST` | `/v1/audio/transcriptions` | The `text` of a recording: a form with a `file`, in WAV, mono, 16 bits, 16 kHz, and a `language` if you know it |
+| `GET` | `/v1/audio/transcribers` | Who understands speech, and in which languages |
 | `POST` | `/v1/audio/speech` | Reads `input` out loud, up to 2000 characters |
 | `GET` | `/v1/audio/voices` | The voices, from the best to the lightest |
 | `GET` | `/v1/audio/listen` | A WebSocket for a spoken conversation. Takes a `language` too |
@@ -363,10 +365,18 @@ A voice has `id`, `name`, `about`, its language and country in `locale`, its `en
 breathe.
 
 The `language` is the one that is going to be spoken, as a tag such as `pt-BR`: a field of the form, or a parameter in
-the address, as in `/v1/audio/listen?language=pt-BR`. Only what comes before the `-` counts. The known ones are English,
-French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese, Japanese, Korean, Vietnamese, and Arabic.
-With any other, Astor finds out by itself which of these it hears. Without a `language`, or with something that is not a
-tag, it listens in the main one of the speech service: English, unless it was built with another.
+the address, as in `/v1/audio/listen?language=pt-BR`. Only what comes before the `-` counts. Without a `language`, or
+with something that is not a tag, Astor listens in the main one of the speech service: English, unless it was built with
+another.
+
+A transcriber has `id`, `name`, and the `languages` that it knows, by their codes. `listens_in` has the ones in which it
+is the one that listens, given the `transcriber` of the settings, so each language is in only one of these lists. One
+that is in none is not understood: what comes out is in another language.
+
+Cohere Transcribe knows English, French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese, Japanese,
+Korean, Vietnamese, and Arabic. Qwen3-ASR, which comes with `just models --languages`, knows 16 more. It is good at
+Russian, Turkish, Hindi, Indonesian, Malay, Thai, and Cantonese, and gets many words wrong in Czech, Danish, Filipino,
+Finnish, Hungarian, Macedonian, Persian, Romanian, and Swedish.
 
 Send `/v1/audio/listen` the microphone in binary messages, with samples like the ones above but at 16 kHz, and it
 answers in JSON:

@@ -119,6 +119,7 @@ pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
         .route("/v1/memories", get(memories::list).post(memories::create).delete(memories::forget_all))
         .route("/v1/memories/{id}", patch(memories::update).delete(memories::forget))
         .route("/v1/audio/transcriptions", post(audio::transcribe))
+        .route("/v1/audio/transcribers", get(audio::transcribers))
         .route("/v1/audio/speech", post(audio::speak))
         .route("/v1/audio/voices", get(audio::voices))
         .route("/v1/audio/listen", get(audio::listen))

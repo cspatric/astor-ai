@@ -38,7 +38,15 @@ pub async fn transcribe(State(app): Shared, mut form: Multipart) -> ApiResult<An
         }
     }
     let wav = audio.filter(|bytes| bytes.starts_with(b"RIFF")).ok_or_else(speech::not_audio)?;
-    Ok(Answer(json!({ "text": service.transcribe(wav, language.as_deref()).await? })))
+    let settings = app.settings.load().await?;
+    let text = service.transcribe(wav, language.as_deref(), settings.transcriber.as_deref()).await?;
+    Ok(Answer(json!({ "text": text })))
+}
+
+/// Who understands speech, and in which languages.
+pub async fn transcribers(State(app): Shared) -> ApiResult<Answer<Value>> {
+    let settings = app.settings.load().await?;
+    Ok(Answer(service(&app)?.transcribers(settings.transcriber.as_deref()).await?))
 }
 
 /// The voices that can read answers.
@@ -77,8 +85,8 @@ pub async fn listen(State(app): Shared, Query(wanted): Query<Listen>, mut reques
     let settings = app.settings.load().await?;
     let asked = [header::CONNECTION, header::UPGRADE, header::SEC_WEBSOCKET_KEY, header::SEC_WEBSOCKET_VERSION];
     let headers = only(request.headers(), &asked);
-    let language = wanted.language.as_deref();
-    let answer = service(&app)?.listen(headers, language, &settings.voices(), settings.linger()).await?;
+    let (language, transcriber) = (wanted.language.as_deref(), settings.transcriber.as_deref());
+    let answer = service(&app)?.listen(headers, language, transcriber, &settings.voices(), settings.linger()).await?;
     if answer.status() != StatusCode::SWITCHING_PROTOCOLS {
         return Err(Problem::invalid("invalid_request", "This address only speaks WebSocket.").into());
     }

@@ -27,6 +27,9 @@ pub struct Settings {
     /// For the program in front of the API: send a dictated message as soon as it
     /// is transcribed. Nothing here uses it.
     pub send_after_dictation: bool,
+    /// Who understands speech, in the languages that more than one transcriber
+    /// knows. Without a choice, it is the best one for each language.
+    pub transcriber: Option<String>,
     /// Who reads the answers, for each language by its two letters. Without a
     /// choice, it is the first voice there is.
     pub voices: BTreeMap<String, String>,
@@ -51,6 +54,7 @@ impl Default for Settings {
             context_windows: BTreeMap::new(),
             summarize_at: 65,
             send_after_dictation: false,
+            transcriber: None,
             voices: BTreeMap::new(),
             release_after: 1,
             learn_about_me: true,
