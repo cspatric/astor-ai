@@ -2,64 +2,193 @@
 
 use std::{
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 use anyhow::Context as _;
+use serde::Serialize;
 use transcribe_cpp::{
-    Model, RunOptions, Session, SessionOptions, TranscriptStyle, TurnOptions, TurnSession, VadOptions, VadSegment,
-    VadSession,
+    Feature, Model, RunOptions, Session, SessionOptions, TranscriptStyle, TurnOptions, TurnSession, VadOptions,
+    VadSegment, VadSession,
 };
+
+use crate::lazy::Lazy;
 
 /// Samples per second in everything heard.
 pub const RATE: usize = 16_000;
 const SAMPLES_PER_MS: i64 = 16;
 
-const READER: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
 const DETECTOR: &str = "silero-vad-v6.2-F32.gguf";
 const JUDGE: &str = "smart-turn-v3.2-Q8_0.gguf";
 
-/// The most the reader takes at once, with some room.
+/// The most a transcriber takes at once, with some room.
 const LONGEST_MS: i32 = 28_000;
 
+/// A model that turns speech into text.
+struct Make {
+    id: &'static str,
+    name: &'static str,
+    file: &'static str,
+    /// The languages that it knows, by their codes.
+    languages: &'static [&'static str],
+    /// The ones in which it makes fewer mistakes than the makes before it.
+    best_in: &'static [&'static str],
+}
+
+/// The first is the fastest, and the best in nearly every language that it knows.
+const MAKES: [Make; 2] = [
+    Make {
+        id: "cohere",
+        name: "Cohere Transcribe",
+        file: "cohere-transcribe-2.0-nano-Q8_0.gguf",
+        languages: &["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"],
+        best_in: &[],
+    },
+    Make {
+        id: "qwen",
+        name: "Qwen3-ASR",
+        file: "Qwen3-ASR-0.6B-Q8_0.gguf",
+        languages: &[
+            "ar", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fil", "fr", "hi", "hu", "id", "it", "ja", "ko",
+            "mk", "ms", "nl", "pl", "pt", "ro", "ru", "sv", "th", "tr", "vi", "yue", "zh",
+        ],
+        best_in: &["zh"],
+    },
+];
+
+/// What it takes to understand speech. All of it loads when it is first needed.
 pub struct Ears {
-    reader: Mutex<Session>,
-    /// The codes of the languages that the reader knows.
-    languages: Vec<String>,
-    judge: Mutex<TurnSession>,
+    transcribers: Vec<Transcriber>,
+    turns: Lazy<Turns>,
+}
+
+struct Transcriber {
+    make: &'static Make,
+    reader: Lazy<Reader>,
+}
+
+struct Reader {
+    session: Mutex<Session>,
+    style: TranscriptStyle,
+}
+
+/// Notices voices, and judges whether somebody is done talking.
+struct Turns {
     detector: Model,
+    judge: Mutex<TurnSession>,
+}
+
+/// A transcriber that can be chosen.
+#[derive(Serialize)]
+pub struct Choice {
+    id: &'static str,
+    name: &'static str,
+    languages: &'static [&'static str],
+    /// The ones in which it is the one that listens.
+    listens_in: Vec<&'static str>,
 }
 
 impl Ears {
-    pub fn are_in(folder: &Path) -> bool {
-        [READER, DETECTOR, JUDGE].iter().all(|name| folder.join(name).is_file())
-    }
-
+    /// Finds who can listen in this folder, without loading anything.
     pub fn open(folder: &Path, threads: i32) -> anyhow::Result<Self> {
-        let load = |name: &str| Model::load(folder.join(name)).with_context(|| format!("cannot load {name}"));
-        let session = SessionOptions { n_threads: threads, ..SessionOptions::default() };
-        let reader = load(READER)?;
-        Ok(Self {
-            languages: reader.capabilities()?.languages,
-            reader: Mutex::new(reader.session_with(&session)?),
-            judge: Mutex::new(load(JUDGE)?.turn_session()?),
-            detector: load(DETECTOR)?,
-        })
+        let there = |name: &str| folder.join(name).is_file();
+        let ears = Self::new(MAKES.iter().filter(|make| there(make.file)), folder, threads);
+        let whole = !ears.transcribers.is_empty() && there(DETECTOR) && there(JUDGE);
+        anyhow::ensure!(whole, "missing files in {}", folder.display());
+        Ok(ears)
     }
 
+    /// Everybody who could listen, with no models behind them.
+    #[cfg(test)]
+    pub fn stub() -> Self {
+        Self::new(MAKES.iter(), Path::new("nowhere"), 1)
+    }
+
+    fn new(makes: impl Iterator<Item = &'static Make>, folder: &Path, threads: i32) -> Self {
+        let transcriber = |make: &'static Make| {
+            let file = folder.join(make.file);
+            Transcriber { make, reader: Lazy::new(move || Reader::load(&file, threads)) }
+        };
+        let [detector, judge] = [DETECTOR, JUDGE].map(|name| folder.join(name));
+        let turns = Lazy::new(move || {
+            Ok(Turns { detector: load(&detector)?, judge: Mutex::new(load(&judge)?.turn_session()?) })
+        });
+        Self { transcribers: makes.map(transcriber).collect(), turns }
+    }
+
+    /// Who can listen, and who does in each language when this one was asked for.
+    pub fn list(&self, asked: Option<&str>) -> Vec<Choice> {
+        let choice = |Transcriber { make, .. }: &Transcriber| {
+            let listens = |language: &&str| self.transcriber(language, asked).make.id == make.id;
+            let listens_in = make.languages.iter().copied().filter(listens).collect();
+            Choice { id: make.id, name: make.name, languages: make.languages, listens_in }
+        };
+        self.transcribers.iter().map(choice).collect()
+    }
+
+    /// The best one for a language, or the one asked for if it knows that language too.
+    fn transcriber(&self, language: &str, asked: Option<&str>) -> &Transcriber {
+        let rank = |Transcriber { make, .. }: &&Transcriber| {
+            (make.hint(language).is_none(), asked != Some(make.id), !make.best_in.contains(&language))
+        };
+        self.transcribers.iter().min_by_key(rank).expect("there is at least one")
+    }
+
+    /// Gets ready to listen in the language with this code. Blocks while loading.
+    pub fn tuned(&self, language: &str, asked: Option<&str>) -> anyhow::Result<Ear> {
+        let Transcriber { make, reader } = self.transcriber(language, asked);
+        Ok(Ear { reader: reader.get()?, turns: self.turns.get()?, hint: make.hint(language) })
+    }
+
+    pub fn rest(&self, idle: Duration) {
+        for transcriber in &self.transcribers {
+            transcriber.reader.rest(idle);
+        }
+        self.turns.rest(idle);
+    }
+}
+
+impl Make {
+    /// What to tell the model about a language. It refuses one that it does not
+    /// know, but when it is told nothing, it finds out which one it hears.
+    fn hint(&self, language: &str) -> Option<&'static str> {
+        self.languages.iter().copied().find(|known| *known == language)
+    }
+}
+
+impl Reader {
+    fn load(file: &Path, threads: i32) -> anyhow::Result<Self> {
+        let model = load(file)?;
+        let tidies = model.supports(Feature::TranscriptStyle);
+        let style = if tidies { TranscriptStyle::Clean } else { TranscriptStyle::Default };
+        let options = SessionOptions { n_threads: threads, ..SessionOptions::default() };
+        Ok(Self { session: Mutex::new(model.session_with(&options)?), style })
+    }
+}
+
+/// Listens in one language. What it needs stays in memory while it is around.
+pub struct Ear {
+    reader: Arc<Reader>,
+    turns: Arc<Turns>,
+    /// See [`Make::hint`].
+    hint: Option<&'static str>,
+}
+
+impl Ear {
     /// Tells voices from other sounds as they arrive.
     pub fn detector(&self) -> anyhow::Result<VadSession> {
-        Ok(self.detector.vad_session()?)
+        Ok(self.turns.detector.vad_session()?)
     }
 
-    /// What is said in up to half a minute of audio, in the language with this code.
-    pub fn read(&self, audio: &[f32], language: &str) -> anyhow::Result<String> {
+    /// What is said in up to half a minute of audio.
+    pub fn read(&self, audio: &[f32]) -> anyhow::Result<String> {
         let options = RunOptions {
-            language: hint(&self.languages, language),
-            transcript_style: TranscriptStyle::Clean,
+            language: self.hint.map(str::to_owned),
+            transcript_style: self.reader.style,
             ..RunOptions::default()
         };
-        let text = match lock(&self.reader).run(audio, &options) {
+        let text = match lock(&self.reader.session).run(audio, &options) {
             Ok(read) => read.text,
             // Music and noise can make it ramble until it is cut off.
             Err(error) => match error.partial() {
@@ -76,26 +205,24 @@ impl Ears {
 
     /// Whether the speaker sounds done, going by the intonation.
     pub fn sounds_done(&self, audio: &[f32]) -> anyhow::Result<bool> {
-        Ok(lock(&self.judge).run(audio, &TurnOptions::default())?.ended)
+        Ok(lock(&self.turns.judge).run(audio, &TurnOptions::default())?.ended)
     }
 
     /// What is said in a recording of any length.
-    pub fn transcribe(&self, audio: &[f32], language: &str) -> anyhow::Result<String> {
+    pub fn transcribe(&self, audio: &[f32]) -> anyhow::Result<String> {
         let options =
             VadOptions { min_silence_ms: 300, speech_pad_ms: 200, max_speech_ms: LONGEST_MS, ..VadOptions::default() };
         let speech = self.detector()?.run(audio, &options)?.segments;
         let mut said = String::new();
         for (start, end) in parts(&speech) {
-            said = join(&said, &self.read(&audio[start.min(audio.len())..end.min(audio.len())], language)?);
+            said = join(&said, &self.read(&audio[start.min(audio.len())..end.min(audio.len())])?);
         }
         Ok(said)
     }
 }
 
-/// What to tell the reader about the language. It refuses one that it does not
-/// know, but when it is told nothing, it finds out which one it hears.
-fn hint(known: &[String], language: &str) -> Option<String> {
-    known.iter().find(|known| *known == language).cloned()
+fn load(file: &Path) -> anyhow::Result<Model> {
+    Model::load(file).with_context(|| format!("cannot load {}", file.display()))
 }
 
 /// Joins stretches of speech into the longest parts that can be read at once:
@@ -156,9 +283,47 @@ mod tests {
     }
 
     #[test]
-    fn a_language_that_the_reader_does_not_know_is_left_for_it_to_find_out() {
-        let known = ["en", "pt"].map(str::to_owned);
-        assert_eq!((hint(&known, "pt").as_deref(), hint(&known, "uk")), (Some("pt"), None));
+    fn the_best_one_listens_in_each_language_unless_the_user_chooses() {
+        let ears = Ears::stub();
+        for (language, asked, id) in [
+            ("pt", None, "cohere"),
+            ("pt", Some("qwen"), "qwen"),
+            ("zh", None, "qwen"),
+            ("zh", Some("cohere"), "cohere"),
+            // Nobody else knows it.
+            ("tr", None, "qwen"),
+            ("tr", Some("cohere"), "qwen"),
+            // It was taken away since it was chosen.
+            ("pt", Some("another"), "cohere"),
+            // Nobody knows this one.
+            ("uk", None, "cohere"),
+            ("uk", Some("qwen"), "qwen"),
+        ] {
+            assert_eq!(ears.transcriber(language, asked).make.id, id, "{language} with {asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_language_that_a_model_does_not_know_is_left_for_it_to_find_out() {
+        let [cohere, qwen] = &MAKES;
+        assert_eq!((cohere.hint("pt"), cohere.hint("tr"), qwen.hint("tr")), (Some("pt"), None, Some("tr")));
+    }
+
+    #[test]
+    fn the_second_transcriber_is_optional() {
+        let folder = tempfile::tempdir().unwrap();
+        let bring = |file: &str| std::fs::write(folder.path().join(file), "").unwrap();
+        let listening = |language: &str| {
+            let choices = Ears::open(folder.path(), 1).ok()?.list(None);
+            Some(choices.iter().filter(|choice| choice.listens_in.contains(&language)).count())
+        };
+        bring(DETECTOR);
+        bring(JUDGE);
+        assert_eq!(listening("pt"), None, "nobody can listen");
+        bring(MAKES[0].file);
+        assert_eq!((listening("pt"), listening("tr")), (Some(1), Some(0)));
+        bring(MAKES[1].file);
+        assert_eq!((listening("pt"), listening("tr")), (Some(1), Some(1)));
     }
 
     #[test]

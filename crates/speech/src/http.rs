@@ -28,9 +28,8 @@ use tokio::{sync::mpsc, task::spawn_blocking, time};
 use tokio_stream::{StreamExt as _, wrappers::UnboundedReceiverStream};
 
 use crate::{
-    ears::Ears,
+    ears::{self, Ears},
     language::Languages,
-    lazy::Lazy,
     listen::{FRAME, Heard, Listener, Step},
     samples::from_bytes,
     voice::{Choice, Speaker, Voices},
@@ -47,7 +46,7 @@ const LINGER: u64 = 60;
 const VOICE: &str = "voice";
 
 pub struct Speech {
-    ears: Lazy<Ears>,
+    ears: Ears,
     voices: Voices,
     languages: Languages,
     linger: AtomicU64,
@@ -55,10 +54,9 @@ pub struct Speech {
 
 impl Speech {
     pub fn open(models: &Path, languages: Languages, threads: i32) -> anyhow::Result<Self> {
-        let folder = models.join("ears");
-        anyhow::ensure!(Ears::are_in(&folder), "missing files in {}", folder.display());
+        let ears = Ears::open(&models.join("ears"), threads)?;
         let voices = Voices::open(&models.join("voices"), languages.clone())?;
-        Ok(Self { ears: Lazy::new(move || Ears::open(&folder, threads)), voices, languages, linger: LINGER.into() })
+        Ok(Self { ears, voices, languages, linger: LINGER.into() })
     }
 
     /// Gives the memory back to the models that write code, when nobody is talking.
@@ -87,6 +85,7 @@ pub fn router(speech: Arc<Speech>) -> Router {
         .route("/health", get(|| async { StatusCode::OK }))
         .route("/voices", get(voices))
         .route("/speech", post(speak))
+        .route("/transcribers", get(transcribers))
         .route("/transcriptions", post(transcribe))
         .route("/listen", get(listen))
         .route("/place", post(place))
@@ -212,16 +211,23 @@ async fn speak(State(speech): Shared, Json(body): Json<SpeakBody>) -> Answer<Res
     Ok((headers, Body::from_stream(sound)).into_response())
 }
 
-/// What is going to be heard.
+/// What is going to be heard, and by whom.
 #[derive(Deserialize)]
 struct Asked {
     /// Its language, as in "pt-BR", if whoever asks knows it.
     language: Option<String>,
+    /// Who should listen, in the languages that more than one transcriber knows.
+    transcriber: Option<String>,
 }
 
 #[derive(Serialize)]
 struct Transcription {
     text: String,
+}
+
+/// Who can understand speech, with the one who does in each language.
+async fn transcribers(State(speech): Shared, Query(asked): Query<Asked>) -> Json<Vec<ears::Choice>> {
+    Json(speech.ears.list(asked.transcriber.as_deref()))
 }
 
 async fn transcribe(State(speech): Shared, Query(asked): Query<Asked>, wav: Bytes) -> Answer<Json<Transcription>> {
@@ -231,7 +237,7 @@ async fn transcribe(State(speech): Shared, Query(asked): Query<Asked>, wav: Byte
         return Ok(Json(Transcription { text: String::new() }));
     }
     let language = speech.languages.heard_in(asked.language.as_deref());
-    let work = spawn_blocking(move || speech.ears.get()?.transcribe(&audio, &language));
+    let work = spawn_blocking(move || speech.ears.tuned(&language, asked.transcriber.as_deref())?.transcribe(&audio));
     Ok(Json(Transcription { text: work.await.context("the recognizer crashed")?? }))
 }
 
@@ -265,17 +271,22 @@ async fn listen(
             }
         });
         // Closing the socket is how the client learns that something went wrong.
-        if let Err(error) = converse(&speech, &language, &mut socket).await {
+        if let Err(error) = converse(&speech, language, asked.transcriber, &mut socket).await {
             tracing::error!("stopped listening: {error:#}");
         }
     })
 }
 
-async fn converse(speech: &Arc<Speech>, language: &str, socket: &mut WebSocket) -> anyhow::Result<()> {
+async fn converse(
+    speech: &Arc<Speech>,
+    language: String,
+    transcriber: Option<String>,
+    socket: &mut WebSocket,
+) -> anyhow::Result<()> {
+    let mut listener = Listener::new(speech.languages.links(&language));
     let loading = speech.clone();
-    let ears = spawn_blocking(move || loading.ears.get()).await??;
-    let mut detector = ears.detector()?;
-    let mut listener = Listener::new(speech.languages.links(language));
+    let ear = Arc::new(spawn_blocking(move || loading.ears.tuned(&language, transcriber.as_deref())).await??);
+    let mut detector = ear.detector()?;
     let (reader, mut readings) = mpsc::unbounded_channel();
     let mut waiting = Vec::new();
     report(socket, &Heard::Ready).await?;
@@ -304,10 +315,10 @@ async fn converse(speech: &Arc<Speech>, language: &str, socket: &mut WebSocket) 
             match step {
                 Step::Report(heard) => report(socket, &heard).await?,
                 Step::Read { audio, paused } => {
-                    let (ears, reader, language) = (ears.clone(), reader.clone(), language.to_owned());
+                    let (ear, reader) = (ear.clone(), reader.clone());
                     let reading = spawn_blocking(move || {
-                        let done = if paused { Some(ears.sounds_done(&audio)?) } else { None };
-                        anyhow::Ok((ears.read(&audio, &language)?, done))
+                        let done = if paused { Some(ear.sounds_done(&audio)?) } else { None };
+                        anyhow::Ok((ear.read(&audio)?, done))
                     });
                     tokio::spawn(async move {
                         // Nobody is waiting for it if the client is gone.
@@ -355,18 +366,20 @@ mod tests {
         fn rest(&self, _: Duration) {}
     }
 
-    /// The status and the body, or how the connection broke.
-    async fn post(path: &str, body: impl Into<Vec<u8>>) -> (u16, std::io::Result<String>) {
-        let ears = Lazy::new(|| anyhow::bail!("there are no models"));
-        let speech = Speech {
-            ears,
+    fn service() -> Router {
+        router(Arc::new(Speech {
+            ears: Ears::stub(),
             voices: Voices::stub(Script),
             languages: Languages::new(vec![Arc::new(English)]),
             linger: LINGER.into(),
-        };
+        }))
+    }
+
+    /// The status and the body, or how the connection broke.
+    async fn post(path: &str, body: impl Into<Vec<u8>>) -> (u16, std::io::Result<String>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}{path}", listener.local_addr().unwrap());
-        tokio::spawn(async { axum::serve(listener, router(Arc::new(speech))).await });
+        tokio::spawn(async { axum::serve(listener, service()).await });
         let body = body.into();
         let ask = move || {
             let web = ureq::Agent::config_builder().proxy(None).http_status_as_error(false).build().new_agent();
@@ -384,14 +397,7 @@ mod tests {
 
     #[tokio::test]
     async fn web_pages_are_turned_away() {
-        let ears = Lazy::new(|| anyhow::bail!("there are no models"));
-        let speech = Speech {
-            ears,
-            voices: Voices::stub(Script),
-            languages: Languages::new(vec![Arc::new(English)]),
-            linger: LINGER.into(),
-        };
-        let routes = router(Arc::new(speech));
+        let routes = service();
         let ask = async |method: &str, path: &str, origin: Option<&str>| {
             let mut request = Request::builder().method(method).uri(path);
             if let Some(origin) = origin {
@@ -404,6 +410,20 @@ mod tests {
         }
         assert_eq!(ask("GET", "/voices", None).await, 200);
         assert_eq!(ask("POST", "/rest", None).await, 204);
+    }
+
+    #[tokio::test]
+    async fn the_transcribers_say_in_which_languages_they_listen() {
+        let ask = async |path: &str| {
+            let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+            let body = service().oneshot(request).await.unwrap().into_body();
+            let body = axum::body::to_bytes(body, 4096).await.unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        };
+        let [by_itself, chosen] = [ask("/transcribers").await, ask("/transcribers?transcriber=qwen").await];
+        assert_eq!((&by_itself[1]["id"], &by_itself[1]["name"]), (&"qwen".into(), &"Qwen3-ASR".into()));
+        assert_ne!(by_itself[1]["listens_in"], by_itself[1]["languages"]);
+        assert_eq!(chosen[1]["listens_in"], chosen[1]["languages"]);
     }
 
     #[tokio::test]
