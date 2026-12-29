@@ -1,0 +1,20 @@
+# What is different from the defaults of SearXNG: an answer for programs, and few
+# engines, which answer without a key and without taking us for a robot. Why
+# these: docs/decisions/0010-the-internet-has-a-container-of-its-own.md
+
+use_default_settings:
+  engines:
+    keep_only: [google cse, duckduckgo, keenable, bing news]
+
+search:
+  safe_search: 1
+  autocomplete: ""
+  formats: [json]
+
+engines:
+  - name: keenable
+    disabled: false
+  # Only news, so that it adds to every search, and decides none.
+  - name: bing news
+    categories: [general]
+    weight: 0.5

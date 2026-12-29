@@ -7,15 +7,19 @@ name: astor
 # How the pieces are kept apart:
 #
 #   your page or program ──▶ api ──▶ db ◀── worker ──▶ runner
-#                             │               └──────▶ ollama-bridge ──▶ Ollama, on this computer
-#                             └──▶ speech
+#                             │               ├──────▶ ollama-bridge ──▶ Ollama, on this computer
+#                             └──▶ speech     └──────▶ browser ──▶ the pages of the web
+#                                                         └──▶ search ──▶ its search engines
 #
-# The API also reaches the runner and Ollama, through the same sockets, and the
-# worker also reaches speech.
+# The API also reaches the runner, Ollama, and the browser, through the same
+# sockets, and the worker also reaches speech.
 #
 # The runner executes what the model decides. It can reach the internet, to
 # install packages, but has no route to the API or to the database: the other
 # side talks to it through a Unix socket, and not through a network.
+#
+# The browser opens the addresses that the model chooses, and is kept apart in
+# the same way: its network has nothing in it but the search.
 
 x-hardened: &hardened
   read_only: true
@@ -37,12 +41,13 @@ x-astor: &astor
     RUNNER_URL: unix:/run/runner/runner.sock
     RUNNER_TOKEN: ${RUNNER_TOKEN:?}
     SPEECH_URL: http://speech:8080
+    BROWSER_URL: unix:/run/browser/browser.sock
     GUARD_MODEL: ${GUARD_MODEL:-qwen3guard-gen:0.6b}
     ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
     TZ: ${TZ:-UTC}
     LOG_FORMAT: ${LOG_FORMAT:-text}
     RUST_LOG: ${RUST_LOG:-info}
-  volumes: ["ollama-socket:/run/ollama", "runner-socket:/run/runner"]
+  volumes: ["ollama-socket:/run/ollama", "runner-socket:/run/runner", "browser-socket:/run/browser"]
   # Long enough to give a job back in the middle of an answer.
   stop_grace_period: 30s
   depends_on:
@@ -102,6 +107,41 @@ services:
     command: ["TCP:${OLLAMA_ADDRESS:-127.0.0.1:11434}"]
     volumes: ["ollama-socket:/run/ollama"]
 
+  # Searches the web and reads its pages, without a key and without an account.
+  browser:
+    <<: *hardened
+    build: { context: ., dockerfile: docker/astor.Dockerfile, target: browser }
+    user: "${HOST_UID:?}:${HOST_GID:?}"
+    environment:
+      LISTEN: unix:/run/browser/browser.sock
+      SEARXNG_URL: http://search:8080
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes: ["browser-socket:/run/browser"]
+    networks: [internet]
+    mem_limit: 512m
+    depends_on: [search]
+
+  # Asks several search engines at the same time, for the browser and nobody else.
+  search:
+    <<: *hardened
+    image: searxng/searxng:2026.12.26-34c191342@sha256:65fbc80818551d6709ec3e231a4c33fa10fa51102be750fae1cffa0f5d29103b
+    user: "977:977"
+    # It wants a secret for the links that it signs, which nobody opens here, so
+    # it gets another one at each start.
+    entrypoint:
+      - sh
+      - -c
+      - SEARXNG_SECRET="$$(head -c 32 /dev/urandom | base64)" exec /usr/local/searxng/entrypoint.sh
+    volumes: ["./docker/searxng:/etc/searxng:ro"]
+    tmpfs: ["/tmp", "/var/cache/searxng:uid=977,gid=977"]
+    networks: [internet]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      start_period: 20s
+
   # Listens and speaks. Its models are only in memory while in use.
   speech:
     <<: *hardened
@@ -143,6 +183,7 @@ networks:
   # No way out to the internet for the database and the voice.
   data: { internal: true }
   outside: {}
+  internet: {}
 
 volumes:
   db-data: {}
@@ -151,4 +192,6 @@ volumes:
   ollama-socket:
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${HOST_UID:?},gid=${HOST_GID:?},mode=0700" }
   runner-socket:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${HOST_UID:?},gid=${HOST_GID:?},mode=0700" }
+  browser-socket:
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${HOST_UID:?},gid=${HOST_GID:?},mode=0700" }
