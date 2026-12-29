@@ -115,8 +115,8 @@ pub fn describe_workspace(summary: &WorkspaceSummary, today: &str, max_chars: us
 /// look like a section that Astor wrote. Nothing else changes: it may be code.
 pub fn without_sections(text: &str) -> String {
     static TAG: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)<(\s*/?\s*(?:about_the_user|context|effort|memory|voice|web_page|web_results)\s*>)")
-            .expect("valid pattern")
+        let tags = "about_the_user|context|earlier_conversations|effort|memory|voice|web_page|web_results";
+        Regex::new(&format!(r"(?i)<(\s*/?\s*(?:{tags})\s*>)")).expect("valid pattern")
     });
     TAG.replace_all(text, "&lt;$1").into_owned()
 }

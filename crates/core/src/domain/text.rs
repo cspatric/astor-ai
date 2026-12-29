@@ -1,6 +1,10 @@
 //! Small operations on text that many rules share.
 
+use jiff::civil::Date;
 use unicode_normalization::{UnicodeNormalization as _, char::is_combining_mark};
+
+/// For this long, how old something is says more than its date.
+const RECENT_DAYS: i32 = 60;
 
 /// Lowercase without accents, so that "facade" finds "Façade".
 pub fn fold(text: &str) -> String {
@@ -27,6 +31,16 @@ pub fn shorten(text: &str, max: usize) -> String {
 /// What somebody said, for a model that is asked about it.
 pub fn quote(who: &str, text: &str, max: usize) -> String {
     format!("{who}:\n\"\"\"\n{}\n\"\"\"", shorten(text.trim(), max))
+}
+
+/// For a day that is not too far back, since models are bad at counting them.
+pub fn how_long_ago(day: Date, today: Date) -> Option<String> {
+    match (today - day).get_days() {
+        0 => Some("today".to_owned()),
+        1 => Some("yesterday".to_owned()),
+        days @ 2..=RECENT_DAYS => Some(format!("{days} days ago")),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

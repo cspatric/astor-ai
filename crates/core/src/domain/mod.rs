@@ -27,6 +27,7 @@ pub mod problem;
 pub mod progress;
 pub mod promise;
 pub mod prompt;
+pub mod recall;
 pub mod run;
 pub mod settings;
 pub mod sorter;

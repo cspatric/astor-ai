@@ -7,7 +7,12 @@ use astor_protocol::web::{Page, SearchResults};
 use jiff::civil::Date;
 use url::Url;
 
-use crate::domain::{addresses, message::Source, notes::without_sections, text::shorten};
+use crate::domain::{
+    addresses,
+    message::Source,
+    notes::without_sections,
+    text::{how_long_ago, shorten},
+};
 
 /// A better search does more than a longer list.
 pub const MOST_RESULTS: usize = 6;
@@ -17,9 +22,6 @@ const LONGEST_DATE: usize = 40;
 /// In characters, as much as most articles have. On a laptop, a model reads a
 /// thousand of them in about a second, and somebody is waiting.
 const LONGEST_PART: usize = 12_000;
-
-/// For this long, how old something is says more than its date.
-const RECENT_DAYS: i32 = 60;
 
 /// What to do with what was read. When to look further comes first: told to answer
 /// first, small models write half an answer, call again, and then write all of it.
@@ -54,11 +56,9 @@ impl Moment {
 
     fn describe(self, date: &str) -> String {
         let date = in_one_line(date, LONGEST_DATE);
-        match date.parse::<Date>().map(|day| (self.today - day).get_days()) {
-            Ok(0) => format!("{date}, today"),
-            Ok(1) => format!("{date}, yesterday"),
-            Ok(days @ 2..=RECENT_DAYS) => format!("{date}, {days} days ago"),
-            _ => date,
+        match date.parse().ok().and_then(|day| how_long_ago(day, self.today)) {
+            Some(ago) => format!("{date}, {ago}"),
+            None => date,
         }
     }
 }
