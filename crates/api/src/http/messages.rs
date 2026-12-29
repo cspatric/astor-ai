@@ -1,17 +1,20 @@
 //! `POST /v1/messages`: stateless inference in the wire format of the Messages
 //! API, so existing SDKs and tools can use the local models too.
 
-use std::{convert::Infallible, sync::Arc};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use astor_core::{
     domain::{
         Problem,
-        prompt::{Block, Message, Role, Tool},
+        budget::{self, Budget},
+        conversation::Effort,
+        model::Model,
+        prompt::{Block, Message, Role, StopReason, Tool},
     },
-    ports::{Completion, LanguageModel as _, Models as _, Request, Written},
+    ports::{Completion, LanguageModel as _, ModelError, Models as _, Request, Written},
 };
 use axum::{
-    Json as Answer,
+    Extension, Json as Answer,
     extract::State,
     response::{
         IntoResponse, Response,
@@ -22,29 +25,84 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_stream::{StreamExt as _, wrappers::UnboundedReceiverStream};
+use tower_http::request_id::RequestId;
 use uuid::Uuid;
 
 use super::{
     App,
-    error::{ApiError, ApiResult},
+    error::{ApiError, ApiResult, name},
     extract::Json,
 };
 
+/// What the model reads. Anything else that the API knows and that makes no
+/// difference here, such as `metadata` and `cache_control`, is accepted.
 #[derive(Deserialize)]
-pub struct Body {
+pub struct Prompt {
     model: String,
     messages: Vec<InputMessage>,
-    max_tokens: u32,
-    #[serde(default)]
     system: Option<Content>,
     #[serde(default)]
     tools: Vec<Tool>,
+    tool_choice: Option<ToolChoice>,
+}
+
+#[derive(Deserialize)]
+pub struct Body {
+    #[serde(flatten)]
+    prompt: Prompt,
+    max_tokens: u32,
     #[serde(default)]
     stream: bool,
     temperature: Option<f32>,
     top_p: Option<f32>,
     #[serde(default)]
     stop_sequences: Vec<String>,
+    #[serde(default)]
+    output_config: OutputConfig,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct OutputConfig {
+    effort: Option<EffortLevel>,
+    format: Option<Format>,
+}
+
+/// The API has one more step than Astor.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum EffortLevel {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl From<EffortLevel> for Effort {
+    fn from(level: EffortLevel) -> Self {
+        match level {
+            EffortLevel::Low => Self::Low,
+            EffortLevel::Medium => Self::Medium,
+            EffortLevel::High | EffortLevel::Xhigh => Self::High,
+            EffortLevel::Max => Self::Max,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Format {
+    JsonSchema { schema: Value },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ToolChoice {
+    Auto,
+    None,
+    #[serde(other)]
+    Forced,
 }
 
 #[derive(Deserialize)]
@@ -62,9 +120,13 @@ enum Content {
 
 impl Content {
     fn blocks(self) -> ApiResult<Vec<Block>> {
+        /// Only the model that wrote it can read it, and Astor never gave it out.
+        fn is_thinking(block: &Value) -> bool {
+            matches!(block.get("type").and_then(Value::as_str), Some("thinking" | "redacted_thinking"))
+        }
         match self {
             Self::Text(text) => Ok(vec![Block::text(text)]),
-            Self::Blocks(blocks) => blocks.into_iter().map(block).collect(),
+            Self::Blocks(blocks) => blocks.into_iter().filter(|block| !is_thinking(block)).map(block).collect(),
         }
     }
 
@@ -96,37 +158,72 @@ fn block(mut value: Value) -> ApiResult<Block> {
     serde_json::from_value(value).map_err(refused)
 }
 
-pub async fn create(State(app): State<Arc<App>>, Json(body): Json<Body>) -> ApiResult<Response> {
-    let settings = app.settings.load().await?;
-    let model = settings.apply_to(app.gateway.find(&body.model).await?);
-    let messages = body
-        .messages
-        .into_iter()
-        .map(|message| Ok(Message { role: message.role, blocks: message.content.blocks()?, raw: None }))
-        .collect::<ApiResult<Vec<_>>>()?;
-    if messages.last().is_none_or(|message| message.role != Role::User) {
-        return Err(Problem::invalid("invalid_request", "The last message must be from the user.").into());
+fn refuse(message: &str) -> ApiError {
+    Problem::invalid("invalid_request", message).into()
+}
+
+impl Prompt {
+    fn read(self, model: &Model) -> ApiResult<Request> {
+        let messages = self
+            .messages
+            .into_iter()
+            .map(|message| Ok(Message { role: message.role, blocks: message.content.blocks()?, raw: None }))
+            .collect::<ApiResult<Vec<_>>>()?;
+        if messages.last().is_none_or(|message| message.role != Role::User) {
+            return Err(refuse("The last message must be from the user."));
+        }
+        let tools = match self.tool_choice {
+            Some(ToolChoice::None) => Vec::new(),
+            // Neither the local models nor the current ones of Claude can be made to.
+            Some(ToolChoice::Forced) => {
+                return Err(refuse("A model cannot be forced to use a tool. Use auto and ask for it in the prompt."));
+            }
+            Some(ToolChoice::Auto) | None => self.tools,
+        };
+        Ok(Request {
+            model: model.id.clone(),
+            context_window: model.context_window,
+            system: self.system.map(Content::text).transpose()?,
+            tools: tools.into(),
+            messages,
+            ..Request::default()
+        })
     }
-    let name = model.id.clone();
-    let id = format!("msg_{}", Uuid::now_v7().simple());
+}
+
+/// Before sending something long. The local models only count what they read,
+/// so this is an estimate.
+pub async fn count(State(app): State<Arc<App>>, Json(prompt): Json<Prompt>) -> ApiResult<Answer<Value>> {
+    let model = app.settings.load().await?.apply_to(app.gateway.find(&prompt.model).await?);
+    let request = prompt.read(&model)?;
+    let length = budget::size(request.system.as_deref().unwrap_or_default(), &request.tools, &request.messages);
+    let tokens = Budget::new(&model, 100, Effort::default()).tokens(length);
+    Ok(Answer(json!({ "input_tokens": tokens })))
+}
+
+pub async fn create(
+    State(app): State<Arc<App>>,
+    Extension(request_id): Extension<RequestId>,
+    Json(body): Json<Body>,
+) -> ApiResult<Response> {
+    let settings = app.settings.load().await?;
+    let model = settings.apply_to(app.gateway.find(&body.prompt.model).await?);
     let request = Request {
-        model: model.id,
-        context_window: model.context_window,
-        system: body.system.map(Content::text).transpose()?,
-        tools: body.tools.into(),
-        messages,
         max_tokens: body.max_tokens,
+        effort: body.output_config.effort.map(Into::into),
         temperature: body.temperature,
         top_p: body.top_p,
         stop: body.stop_sequences,
+        format: body.output_config.format.map(|Format::JsonSchema { schema }| schema),
         linger: settings.linger(),
-        ..Request::default()
+        ..body.prompt.read(&model)?
     };
+    let id = format!("msg_{}", Uuid::now_v7().simple());
     // A long answer must not hold the shutdown.
     let cancel = app.closing.child_token();
     if !body.stream {
-        let done = app.gateway.complete(request, &cancel, &mut |_| {}).await?;
-        return Ok(Answer(envelope(&id, &name, Some(&done))).into_response());
+        let done = whole(app.gateway.complete(request, &cancel, &mut |_| {}).await?)?;
+        return Ok(Answer(envelope(&id, &model.id, Some(&done))).into_response());
     }
 
     let (sender, events) = mpsc::unbounded_channel();
@@ -134,7 +231,7 @@ pub async fn create(State(app): State<Arc<App>>, Json(body): Json<Body>) -> ApiR
         let send = |kind: &str, data: Value| {
             let _ = sender.send(SseEvent::default().event(kind).data(data.to_string()));
         };
-        send("message_start", json!({ "type": "message_start", "message": envelope(&id, &name, None) }));
+        send("message_start", json!({ "type": "message_start", "message": envelope(&id, &model.id, None) }));
         // Nobody is waiting for the rest once the client hangs up.
         let guard = cancel.clone();
         let watcher = sender.clone();
@@ -151,31 +248,53 @@ pub async fn create(State(app): State<Arc<App>>, Json(body): Json<Body>) -> ApiR
             })
             .await;
         hangup.abort();
-        match result {
+        match result.and_then(whole) {
             Ok(done) => {
-                // Ollama does not say which of the sequences it stopped at.
-                let delta = json!({ "stop_reason": done.stop_reason, "stop_sequence": null });
-                send("message_delta", json!({ "type": "message_delta", "delta": delta, "usage": done.usage }));
+                send("message_delta", json!({ "type": "message_delta", "delta": ending(&done), "usage": done.usage }));
                 send("message_stop", json!({ "type": "message_stop" }));
             }
-            Err(error) => send("error", ApiError::from(error).body()),
+            Err(error) => send("error", ApiError::from(error).body(name(&request_id))),
         }
     });
     let stream = UnboundedReceiverStream::new(events).map(Ok::<_, Infallible>);
-    Ok(Sse::new(stream).keep_alive(KeepAlive::default()).into_response())
+    let ping = SseEvent::default().event("ping").data(r#"{"type":"ping"}"#);
+    // A model may take minutes to load, and to read.
+    let keep_alive = KeepAlive::new().interval(Duration::from_secs(10)).event(ping);
+    Ok(Sse::new(stream).keep_alive(keep_alive).into_response())
+}
+
+/// Clients would take half of an answer for all of it.
+fn whole(done: Completion) -> Result<Completion, ModelError> {
+    if done.stop_reason == StopReason::Cancelled { Err(ModelError::Incomplete) } else { Ok(done) }
+}
+
+/// Why the model stopped, in the words of the API.
+fn ending(done: &Completion) -> Value {
+    let reason = match done.stop_reason {
+        _ if done.stop_sequence.is_some() => "stop_sequence",
+        // The API has no name for it, and what was written is as incomplete.
+        StopReason::Repetition => StopReason::MaxTokens.as_str(),
+        reason => reason.as_str(),
+    };
+    json!({ "stop_reason": reason, "stop_sequence": done.stop_sequence, "stop_details": done.refusal })
 }
 
 fn envelope(id: &str, model: &str, done: Option<&Completion>) -> Value {
-    json!({
+    let mut message = json!({
         "id": id,
         "type": "message",
         "role": "assistant",
         "model": model,
         "content": done.map_or(&[][..], |done| &done.blocks),
-        "stop_reason": done.map(|done| done.stop_reason),
+        "stop_reason": null,
         "stop_sequence": null,
+        "stop_details": null,
         "usage": done.map_or_default(|done| done.usage),
-    })
+    });
+    if let (Some(done), Some(message)) = (done, message.as_object_mut()) {
+        message.extend(ending(done).as_object().cloned().unwrap_or_default());
+    }
+    message
 }
 
 fn encode(written: Written) -> Option<(&'static str, Value)> {

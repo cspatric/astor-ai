@@ -89,7 +89,8 @@ async fn the_context_window_can_be_changed() {
     let app = TestApp::new().await;
     let sizes = async || {
         let models = app.get("/v1/models").await;
-        ["context_window", "default_context_window", "max_context_window"].map(|key| models[0][key].as_u64().unwrap())
+        ["context_window", "default_context_window", "max_context_window"]
+            .map(|key| models["data"][0][key].as_u64().unwrap())
     };
     assert_eq!(sizes().await, [32_768, 32_768, 262_144]);
     for (chosen, used) in [(8192, 8192), (1_000_000, 262_144)] {
@@ -202,8 +203,9 @@ async fn a_long_answer_does_not_hold_the_shutdown() {
             eventually(async || (!app.model.turns().is_empty()).then_some(())).await;
             app.closing.cancel();
         });
-        assert_eq!(answer.0, 200);
-        assert!(!stream || answer.1.as_str().unwrap().contains("event: message_stop"));
+        // Half of an answer must not look like all of it.
+        assert_eq!(answer.0, if stream { 200 } else { 502 });
+        assert!(answer.1.to_string().contains("answer_incomplete"), "{}", answer.1);
         assert!(started.elapsed().as_secs() < 5, "it wrote to the end");
     }
 }
@@ -265,9 +267,10 @@ async fn mistakes_have_one_shape_and_every_answer_an_id() {
         }
     }
     let answer = app.http.get(format!("{}/v1/status", app.url)).send().await.unwrap();
-    assert!(answer.headers().contains_key("x-request-id"));
-    let traced = app.http.get(format!("{}/v1/status", app.url)).header("x-request-id", "mine").send().await.unwrap();
-    assert_eq!(traced.headers()["x-request-id"], "mine");
+    assert!(answer.headers()["request-id"].to_str().unwrap().starts_with("req_"));
+    let nothing = app.http.get(format!("{}/v1/nothing", app.url)).header("request-id", "mine").send().await.unwrap();
+    assert_eq!(nothing.headers()["request-id"], "mine");
+    assert_eq!(nothing.json::<Value>().await.unwrap()["request_id"], "mine");
 }
 
 #[tokio::test]

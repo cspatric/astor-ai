@@ -1,16 +1,13 @@
-//! Models, folders, settings, and how everything is doing.
+//! Folders, settings, and how everything is doing.
 
 use std::sync::Arc;
 
 use astor_core::{
-    domain::{
-        model::{LoadedModel, Model},
-        settings::Settings,
-    },
+    domain::{model::LoadedModel, settings::Settings},
     ports::Models as _,
 };
 use astor_protocol::FolderListing;
-use axum::{Json as Answer, extract::State, http::StatusCode};
+use axum::{Json as Answer, extract::State};
 use futures_util::future::OptionFuture;
 use serde::{Deserialize, Serialize};
 
@@ -22,29 +19,6 @@ use super::{
 use crate::adapters::Speech;
 
 type Shared = State<Arc<App>>;
-
-pub async fn models(State(app): Shared) -> ApiResult<Answer<Vec<Model>>> {
-    let (settings, models) = (app.settings.load().await?, app.gateway.installed().await?);
-    Ok(Answer(models.into_iter().map(|model| settings.apply_to(model)).collect()))
-}
-
-#[derive(Deserialize)]
-pub struct Unload {
-    model: String,
-}
-
-/// Frees the graphics card, which the voice may be using as well.
-pub async fn unload(State(app): Shared, Json(body): Json<Unload>) -> ApiResult<StatusCode> {
-    // Still reading, the model would stay until the end.
-    app.service.cool_down(None).await?;
-    let voice = OptionFuture::from(app.speech.as_ref().map(Speech::rest));
-    let (model, voice) = tokio::join!(app.gateway.unload(&body.model), voice);
-    if let Some(Err(problem)) = voice {
-        tracing::warn!("cannot free the memory of the voice: {problem}");
-    }
-    model?;
-    Ok(StatusCode::NO_CONTENT)
-}
 
 #[derive(Serialize)]
 #[allow(clippy::struct_excessive_bools, reason = "one for each part")]

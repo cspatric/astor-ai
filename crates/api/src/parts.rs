@@ -118,6 +118,7 @@ impl Parts {
             health: self.store.clone(),
             signals: self.signals.clone(),
             gateway: self.gateway.clone(),
+            tools: self.tools.clone(),
             workspace: self.runner.clone(),
             speech: self.speech.clone(),
             closing,

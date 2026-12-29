@@ -16,6 +16,7 @@ const DEFAULT_COMMAND_SECONDS: u64 = 120;
 pub enum Access {
     Read,
     Edit,
+    #[serde(rename = "run")]
     Execute,
 }
 

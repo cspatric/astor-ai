@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Model {
     pub id: String,
+    #[serde(rename = "display_name")]
     pub label: String,
     /// Who serves it, and whether what it reads leaves this computer.
     pub provider: String,
@@ -17,6 +18,7 @@ pub struct Model {
     pub default_context_window: u32,
     pub max_context_window: u32,
     /// The longest answer that it writes in one go.
+    #[serde(rename = "max_tokens")]
     pub max_output_tokens: u32,
     /// Memory that each token of context takes, usually on the GPU.
     pub context_bytes_per_token: u64,

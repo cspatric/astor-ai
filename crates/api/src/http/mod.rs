@@ -11,6 +11,7 @@ mod guard;
 mod health;
 mod memories;
 mod messages;
+mod models;
 mod preview;
 mod runs;
 mod system;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 
 use astor_core::{
     conversations::ConversationService,
+    domain::tools::ToolRegistry,
     gateway::ModelGateway,
     memory::MemoryEngine,
     ports::{
@@ -28,21 +30,25 @@ use astor_core::{
 use axum::{
     Router,
     extract::{DefaultBodyLimit, MatchedPath, Request},
+    http::{HeaderName, HeaderValue, Request as HttpRequest},
     middleware,
     routing::{get, patch, post},
 };
 use tokio_util::sync::CancellationToken;
 use tower_http::{
     ServiceBuilderExt as _,
-    request_id::{MakeRequestUuid, RequestId},
+    request_id::{MakeRequestId, RequestId},
     trace::TraceLayer,
 };
 use tracing::{Span, field};
+use uuid::Uuid;
 
 pub use guard::AllowedHosts;
 
 use crate::adapters::Speech;
 
+/// As the Messages API calls it.
+const REQUEST_ID: HeaderName = HeaderName::from_static("request-id");
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 /// What the handlers need. They read straight from the ports; whatever changes
@@ -61,6 +67,7 @@ pub struct App {
     pub health: Arc<dyn Health>,
     pub signals: Arc<dyn Signals>,
     pub gateway: Arc<ModelGateway>,
+    pub tools: Arc<ToolRegistry>,
     pub workspace: Arc<dyn Workspace>,
     /// Listens and speaks. Everything else works without it.
     pub speech: Option<Speech>,
@@ -71,8 +78,13 @@ pub struct App {
 pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
     let api = Router::new()
         .route("/v1/messages", post(messages::create))
-        .route("/v1/models", get(system::models))
-        .route("/v1/models/unload", post(system::unload))
+        .route("/v1/messages/count_tokens", post(messages::count))
+        .route("/v1/models", get(models::list))
+        .route("/v1/models/unload", post(models::unload))
+        // Some have a slash in the name.
+        .route("/v1/models/{*id}", get(models::show))
+        .route("/v1/providers", get(models::providers))
+        .route("/v1/tools", get(models::tools))
         .route("/v1/conversations", get(conversations::list).post(conversations::create))
         .route(
             "/v1/conversations/{id}",
@@ -111,14 +123,24 @@ pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
         .with_state(app);
     // Each request has an id, in the log and in the answer.
     let layers = tower::ServiceBuilder::new()
-        .set_x_request_id(MakeRequestUuid)
+        .set_request_id(REQUEST_ID, NewRequestId)
         .layer(TraceLayer::new_for_http().make_span_with(span))
-        .propagate_x_request_id();
+        .propagate_request_id(REQUEST_ID)
+        .layer(middleware::from_fn(error::sign));
     router.layer(layers)
 }
 
+#[derive(Clone)]
+struct NewRequestId;
+
+impl MakeRequestId for NewRequestId {
+    fn make_request_id<B>(&mut self, _: &HttpRequest<B>) -> Option<RequestId> {
+        HeaderValue::try_from(format!("req_{}", Uuid::now_v7().simple())).ok().map(RequestId::new)
+    }
+}
+
 fn span(request: &Request) -> Span {
-    let id = request.extensions().get::<RequestId>().and_then(|id| id.header_value().to_str().ok());
+    let id = request.extensions().get::<RequestId>().and_then(error::name);
     // As it was declared: the address of a preview has its secret in it.
     let route = request.extensions().get::<MatchedPath>().map(MatchedPath::as_str);
     tracing::info_span!("request", id = id.map(field::display), method = %request.method(), route)
