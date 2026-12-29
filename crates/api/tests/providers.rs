@@ -114,6 +114,21 @@ async fn a_refusal_is_told_and_kept() {
 }
 
 #[tokio::test]
+async fn an_answer_with_nothing_in_it_does_not_go_back() {
+    let (claude, url) = Cloud::anthropic().await;
+    let app = TestApp::with(Setup { anthropic: Some(&url), ..Setup::default() }).await;
+    claude.will_stream(&answer(vec![], &ending("end_turn")));
+    claude.will_stream(&answer(vec![], &ending("end_turn")));
+    let chat = app.start(json!({ "model": "anthropic/claude-test" })).await;
+    for words in ["one", "two"] {
+        assert_eq!(status(&app.exchange(&chat, words).await), "completed");
+    }
+    let last = claude.asked().pop().unwrap();
+    let roles: Vec<&Value> = last["messages"].as_array().unwrap().iter().map(|message| &message["role"]).collect();
+    assert_eq!(roles, ["user", "user"], "the API refuses a message with nothing in it");
+}
+
+#[tokio::test]
 async fn what_goes_wrong_far_away_is_understood() {
     let (claude, url) = Cloud::anthropic().await;
     let app = TestApp::with(Setup { anthropic: Some(&url), ..Setup::default() }).await;

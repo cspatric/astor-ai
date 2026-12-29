@@ -149,7 +149,10 @@ fn describe(info: &ModelInfo) -> Known {
 
 /// Nothing about how random the answer is: the current models decide that.
 fn params(request: &Request, known: &Known) -> MessageCreateParams {
-    let messages = request.messages.iter().map(|message| BetaMessageParam::from_raw(written_as(message)));
+    // Any model may end a turn without a word, and the API refuses a message with
+    // nothing in it.
+    let messages = request.messages.iter().map(written_as).filter(|message| message["content"] != json!([]));
+    let messages = messages.map(BetaMessageParam::from_raw);
     let max_tokens = match request.urgency {
         Urgency::Background if known.thinks => request.max_tokens.max(ROOM_TO_THINK),
         _ => request.max_tokens,
@@ -202,7 +205,8 @@ fn written_as(message: &Message) -> Value {
     let own = message.raw.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok()).filter(Value::is_array);
     let content = own.unwrap_or_else(|| {
         // The API refuses blocks of text with nothing in them.
-        let said = message.blocks.iter().filter(|block| !matches!(block, Block::Text { text } if text.is_empty()));
+        let is_blank = |block: &&Block| matches!(block, Block::Text { text } if text.trim().is_empty());
+        let said = message.blocks.iter().filter(|block| !is_blank(block));
         said.map(|block| json!(block)).collect()
     });
     json!({ "role": message.role, "content": content })
@@ -388,7 +392,7 @@ mod tests {
         let request = Request {
             model: "claude".into(),
             system: Some("Be brief.".into()),
-            messages: vec![Message::user("hi"), Message { role: Role::User, blocks: vec![Block::text("")], raw: None }],
+            messages: vec![Message::user("hi"), Message { role: Role::Assistant, ..Message::user("\n") }],
             max_tokens: 32,
             effort: Some(Effort::High),
             temperature: Some(0.2),
@@ -399,8 +403,8 @@ mod tests {
         assert_eq!(body["output_config"], json!({ "effort": "high" }));
         assert_eq!(body["thinking"]["type"], "adaptive");
         assert_eq!((&body["max_tokens"], &body["system"]), (&json!(ROOM_TO_THINK), &json!("Be brief.")));
-        assert_eq!(body["messages"][0]["content"], json!([{ "type": "text", "text": "hi" }]));
-        assert_eq!(body["messages"][1]["content"], json!([]), "without the empty text");
+        let asked = json!([{ "role": "user", "content": [{ "type": "text", "text": "hi" }] }]);
+        assert_eq!(body["messages"], asked, "without the empty one");
         let body = sent(&request, &known(false));
         assert_eq!(body["max_tokens"], 32);
         for absent in ["thinking", "output_config", "temperature", "tools", "stop_sequences"] {
