@@ -17,7 +17,7 @@ use astor_core::{
 
 use super::{
     assembler::{Assembled, Assembler},
-    dialect::Dialect,
+    dialect::{Dialect, Reasoning},
     prompt::shows_calls,
     repetition::Watch,
     thought::{self, Parts, Splitter},
@@ -42,6 +42,8 @@ pub struct Answer {
     repetition: Watch,
     /// All that comes after the prompt, just as the model has it.
     raw: String,
+    /// Whether it thinks first.
+    thinks: bool,
     phase: Option<Phase>,
     /// When it began to think.
     began: Option<Instant>,
@@ -60,7 +62,7 @@ impl Answer {
         // Astor asks for a word or two, and what has to be in a format cannot begin
         // with a thought.
         let has_time = !matches!(request.purpose, Purpose::Chore) && request.format.is_none();
-        let thinks = dialect.thinks() && has_time && request.thinking_tokens > 0;
+        let thinks = dialect.reasoning() != Reasoning::Never && has_time && request.thinking_tokens > 0;
         let opening = dialect.opening(thinks);
         let may_quote = shows_calls(request.system.as_deref(), &request.messages);
         Self {
@@ -68,6 +70,7 @@ impl Answer {
             assembler: Assembler::new(request.tools.clone(), dialect.calls(), may_quote),
             repetition: Watch::default(),
             raw: opening.to_owned(),
+            thinks,
             phase: None,
             began: None,
             usage: Usage::default(),
@@ -82,6 +85,10 @@ impl Answer {
     /// What the model has to go on from, after the prompt.
     pub fn raw(&self) -> &str {
         &self.raw
+    }
+
+    pub fn thinks(&self) -> bool {
+        self.thinks
     }
 
     pub fn has_begun(&self) -> bool {

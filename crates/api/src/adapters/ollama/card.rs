@@ -1,12 +1,12 @@
 //! What Ollama knows about a model, and what Astor makes of it.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, str::FromStr};
 
 use astor_core::domain::model::Model;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::dialect::{Dialect, Sampling};
+use super::dialect::{Dialect, Reasoning, Sampling};
 
 const DEFAULT_CONTEXT: u32 = 8192;
 const LONGEST_ANSWER: u32 = 8192;
@@ -22,6 +22,7 @@ pub struct Tag {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Show {
+    capabilities: Vec<String>,
     parameters: String,
     details: Details,
     model_info: HashMap<String, Value>,
@@ -38,8 +39,8 @@ struct Details {
 pub struct Described {
     pub model: Model,
     pub dialect: Dialect,
-    /// What has to be said each time, since the model does not say it.
-    pub sampling: Sampling,
+    /// What the model says about itself, and Ollama goes by when it is told nothing.
+    said: Sampling,
 }
 
 impl Described {
@@ -57,20 +58,20 @@ impl Described {
         let title = text("general.base_model.0.name").or_else(|| text("general.name")).unwrap_or(&tag.name);
         let number = |key: &str| show.model_info.get(&format!("{architecture}.{key}")).and_then(Value::as_u64);
         // Keys and values of every attention layer, at 16 bits each. In the hybrid
-        // models only one layer in four keeps them.
-        let layers = number("block_count").unwrap_or(0) / if architecture == "qwen3next" { 4 } else { 1 };
+        // models only one layer in four keeps them, which the first of them did not say.
+        let one_in = number("full_attention_interval").unwrap_or(if architecture == "qwen3next" { 4 } else { 1 });
+        let layers = number("block_count").unwrap_or(0) / one_in.max(1);
         let sizes = number("attention.key_length").unwrap_or(0) + number("attention.value_length").unwrap_or(0);
-        let context_window =
-            show.parameter("num_ctx").and_then(|tokens| tokens.parse().ok()).unwrap_or(DEFAULT_CONTEXT);
+        let context_window = show.number("num_ctx").unwrap_or(DEFAULT_CONTEXT);
         let max_context_window =
             number("context_length").and_then(|tokens| u32::try_from(tokens).ok()).unwrap_or(context_window);
-        let Sampling { temperature, top_p, top_k } = dialect.sampling();
-        let is_unsaid = |name| show.parameter(name).is_none();
         Some(Self {
             model: Model {
                 id: tag.name.clone(),
                 label: label(title, &show.details.quantization_level),
-                thinks: dialect.thinks(),
+                thinks: dialect.reasoning() == Reasoning::Always,
+                can_think: dialect.reasoning() == Reasoning::Either,
+                sees: dialect.sees() && show.capabilities.iter().any(|able| able == "vision"),
                 parameters: show.details.parameter_size.clone(),
                 quantization: show.details.quantization_level.clone(),
                 size_bytes: tag.size,
@@ -82,12 +83,25 @@ impl Described {
                 ..Model::default()
             },
             dialect,
-            sampling: Sampling {
-                temperature: temperature.filter(|_| is_unsaid("temperature")),
-                top_p: top_p.filter(|_| is_unsaid("top_p")),
-                top_k: top_k.filter(|_| is_unsaid("top_k")),
+            said: Sampling {
+                temperature: show.number("temperature"),
+                top_p: show.number("top_p"),
+                top_k: show.number("top_k"),
             },
         })
+    }
+
+    /// What has to be said with each request. The model comes first, except for one
+    /// that can do without thinking: what it says is about when it does think.
+    pub fn sampling(&self, thinks: bool) -> Sampling {
+        let Sampling { temperature, top_p, top_k } = self.dialect.sampling(thinks);
+        let is_about_this = thinks || self.dialect.reasoning() != Reasoning::Either;
+        let is_unsaid = |has_said: bool| !(has_said && is_about_this);
+        Sampling {
+            temperature: temperature.filter(|_| is_unsaid(self.said.temperature.is_some())),
+            top_p: top_p.filter(|_| is_unsaid(self.said.top_p.is_some())),
+            top_k: top_k.filter(|_| is_unsaid(self.said.top_k.is_some())),
+        }
     }
 }
 
@@ -100,13 +114,17 @@ impl Show {
             (known == name).then(|| value.trim())
         })
     }
+
+    fn number<T: FromStr>(&self, name: &str) -> Option<T> {
+        self.parameter(name)?.parse().ok()
+    }
 }
 
 /// What to call a model, without what only says how it was made.
 fn label(title: &str, quantization: &str) -> String {
     let title = title.rsplit('/').next().unwrap_or(title);
     let is_noise = |word: &str| {
-        let noise = ["", "instruct", "a3b", "abliterated", "gguf", "latest"];
+        let noise = ["", "base", "instruct", "a3b", "abliterated", "gguf", "latest"];
         noise.contains(&word.to_lowercase().as_str()) || word.eq_ignore_ascii_case(quantization)
     };
     title.split([' ', '-', ':']).filter(|word| !is_noise(word)).collect::<Vec<_>>().join(" ")
@@ -121,7 +139,9 @@ mod tests {
     fn read(name: &str, parameters: &str, model_info: &Value) -> Option<Described> {
         let tag = Tag { name: name.into(), digest: "d".into(), size: 7 };
         let details = json!({ "parameter_size": "79.7B", "quantization_level": "IQ2_XXS" });
-        let show = json!({ "parameters": parameters, "details": details, "model_info": model_info });
+        let able = ["completion", "vision"];
+        let show =
+            json!({ "capabilities": able, "parameters": parameters, "details": details, "model_info": model_info });
         Described::read(&tag, &serde_json::from_value(show).unwrap())
     }
 
@@ -141,7 +161,8 @@ mod tests {
         assert_eq!((found.model.label.as_str(), found.model.thinks), ("Qwen3 Next 80B Thinking", true));
         assert_eq!((found.model.context_window, found.model.max_context_window), (8192, 262_144));
         assert_eq!(found.model.context_bytes_per_token, 12 * 2 * 512 * 2, "one layer in four");
-        assert_eq!(found.sampling, Sampling { temperature: Some(0.6), top_p: Some(0.95), top_k: Some(20) });
+        assert_eq!(found.sampling(true), Sampling { temperature: Some(0.6), top_p: Some(0.95), top_k: Some(20) });
+        assert!(!found.model.sees, "whatever Ollama says, its prompt has no place for a picture");
     }
 
     #[test]
@@ -150,10 +171,26 @@ mod tests {
             "top_p                          0.8\nnum_ctx    16384\ntemperature    0.7\nstop    \"<|im_end|>\"";
         let found = read("anything:latest", parameters, &next_thinking()).unwrap();
         assert_eq!(found.model.context_window, 16_384);
-        assert_eq!(found.sampling, Sampling { temperature: None, top_p: None, top_k: Some(20) });
+        assert_eq!(found.sampling(true), Sampling { temperature: None, top_p: None, top_k: Some(20) });
         let coder = json!({ "general.architecture": "qwen3next", "general.base_model.0.name": "Qwen3 Coder Next" });
         let found = read("anything:latest", "", &coder).unwrap();
-        assert_eq!((found.sampling, found.model.thinks), (Sampling::default(), false));
+        assert_eq!((found.sampling(false), found.model.thinks), (Sampling::default(), false));
+    }
+
+    #[test]
+    fn a_model_that_can_do_without_thinking_only_speaks_of_when_it_thinks() {
+        let info = json!({
+            "general.architecture": "qwen35", "general.base_model.0.name": "Qwen3.5 9B Base",
+            "qwen35.block_count": 32, "qwen35.full_attention_interval": 4, "qwen35.attention.head_count_kv": 4,
+            "qwen35.attention.key_length": 256, "qwen35.attention.value_length": 256
+        });
+        let found = read("qwen3.5:9b", "temperature    1\ntop_k    20\ntop_p    0.95\npresence_penalty    1.5", &info);
+        let found = found.unwrap();
+        let Model { label, thinks, can_think, sees, context_bytes_per_token, .. } = &found.model;
+        assert_eq!((label.as_str(), *thinks, *can_think, *sees), ("Qwen3.5 9B", false, true, true));
+        assert_eq!(*context_bytes_per_token, 8 * 4 * 512 * 2);
+        assert_eq!(found.sampling(true), Sampling::default());
+        assert_eq!(found.sampling(false), Sampling { temperature: Some(0.7), top_p: Some(0.8), top_k: Some(20) });
     }
 
     #[test]

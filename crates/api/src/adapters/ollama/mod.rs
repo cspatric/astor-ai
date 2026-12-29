@@ -38,6 +38,7 @@ use tokio_util::sync::CancellationToken;
 use self::{
     answer::{Answer, End},
     card::{Described, Tag},
+    prompt::pictures,
 };
 use super::{
     Endpoint, Seat,
@@ -65,6 +66,9 @@ pub struct Ollama {
 struct Generate<'a> {
     model: &'a str,
     prompt: &'a str,
+    /// What there is to see, each one in base64.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<&'a str>,
     raw: bool,
     /// Whether Ollama takes the thoughts out of the answer, which it does even to a raw
     /// one unless told not to. They are read here, along with all the rest.
@@ -92,6 +96,7 @@ struct Options<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     top_k: Option<u32>,
     repeat_penalty: f32,
+    presence_penalty: f32,
     stop: Vec<&'a str>,
 }
 
@@ -134,9 +139,12 @@ impl Ollama {
     }
 
     async fn describe(&self, tag: &Tag) -> Result<Option<Described>, ModelError> {
+        // The same model may be there under two names.
         let named = |described: Option<Described>| {
-            described
-                .map(|described| Described { model: Model { id: tag.name.clone(), ..described.model }, ..described })
+            described.map(|mut described| {
+                described.model.id.clone_from(&tag.name);
+                described
+            })
         };
         if let Some(known) = self.known().get(&tag.digest) {
             return Ok(named(known.clone()));
@@ -205,17 +213,19 @@ impl Ollama {
     /// One request, which goes on from what the answer already has.
     async fn write(
         &self,
-        Described { model, sampling, .. }: &Described,
+        found: &Described,
         request: &Request,
         prompt: &str,
         answer: &mut Answer,
         on_written: OnWritten<'_>,
     ) -> Result<End, ModelError> {
+        let (model, sampling) = (&found.model, found.sampling(answer.thinks()));
         let mut stop = vec!["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<tool_response>"];
         stop.extend(request.stop.iter().map(String::as_str));
         let body = Generate {
             model: &model.id,
             prompt: &format!("{prompt}{}", answer.raw()),
+            images: if model.sees { pictures(&request.messages) } else { Vec::new() },
             raw: true,
             think: false,
             stream: true,
@@ -230,7 +240,9 @@ impl Ollama {
                 top_p: request.top_p.or(sampling.top_p),
                 top_k: sampling.top_k,
                 // Editing means copying text verbatim, which a penalty works against.
+                // A model that gets stuck is stopped here instead.
                 repeat_penalty: 1.0,
+                presence_penalty: 0.0,
                 stop,
             },
         };

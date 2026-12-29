@@ -33,18 +33,30 @@ pub fn render(out: &mut String, system: Option<&str>, tools: &[Tool], messages: 
 }
 
 /// What a function gave back does not count: the model is still at the same thing.
-fn is_question(message: &Message) -> bool {
-    message.role == Role::User && message.blocks.iter().any(|block| matches!(block, Block::Text { .. }))
+pub(super) fn is_question(message: &Message) -> bool {
+    message.role == Role::User
+        && message.blocks.iter().any(|block| matches!(block, Block::Text { .. } | Block::Image { .. }))
+}
+
+pub(super) fn thought_of(message: &Message) -> Option<&str> {
+    message.blocks.iter().find_map(|block| match block {
+        Block::Thinking { thinking, .. } => Some(thinking.trim()),
+        _ => None,
+    })
 }
 
 fn render_tools(out: &mut String, tools: &[Tool]) {
     out.push_str(TOOLS);
+    list_tools(out, tools);
+    out.push_str(CALL_FORMAT);
+}
+
+pub(super) fn list_tools(out: &mut String, tools: &[Tool]) {
     for tool in tools {
         let function = json!({ "name": tool.name, "description": tool.description, "parameters": tool.input_schema });
         out.push('\n');
         out.push_str(&neutralize(&to_json(&json!({ "type": "function", "function": function }))));
     }
-    out.push_str(CALL_FORMAT);
 }
 
 fn render_user(out: &mut String, blocks: &[Block]) {
@@ -72,10 +84,7 @@ fn render_user(out: &mut String, blocks: &[Block]) {
 }
 
 fn render_assistant(out: &mut String, message: &Message, is_at_it: bool) {
-    let thinking = message.blocks.iter().find_map(|block| match block {
-        Block::Thinking { thinking, .. } => Some(thinking.trim()),
-        _ => None,
-    });
+    let thinking = thought_of(message);
     out.push_str("<|im_start|>assistant\n");
     if let Some(raw) = &message.raw {
         out.push_str(if thinking.is_some() { raw } else { thought::without(raw) });
@@ -102,7 +111,7 @@ fn render_assistant(out: &mut String, message: &Message, is_at_it: bool) {
 
 /// As Python writes it, and the model has read it: with a space after each comma
 /// and colon.
-fn to_json(value: &impl Serialize) -> String {
+pub(super) fn to_json(value: &impl Serialize) -> String {
     struct Spaced;
 
     impl Formatter for Spaced {
@@ -126,15 +135,13 @@ fn to_json(value: &impl Serialize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
-
     use super::{
         super::{
             super::{
                 dialect::{Dialect, Reasoning},
                 thought::{BEGUN, SKIPPED},
             },
-            tests::call_and_result,
+            tests::{assert_as_official, call_and_result},
         },
         *,
     };
@@ -145,32 +152,8 @@ mod tests {
 
     #[test]
     fn matches_the_official_template() {
-        #[derive(Deserialize)]
-        struct Case {
-            name: String,
-            system: Option<String>,
-            #[serde(default)]
-            tools: Vec<Tool>,
-            messages: Vec<Written>,
-            prompt: String,
-        }
-        #[derive(Deserialize)]
-        struct Written {
-            role: Role,
-            content: Vec<Block>,
-        }
-
         let cases = include_str!("../../../../tests/templates/qwen3.json");
-        let cases: Vec<Case> = serde_json::from_str(cases).unwrap();
-        assert!(!cases.is_empty());
-        for Case { name, system, tools, messages, prompt } in cases {
-            let messages =
-                messages.into_iter().map(|Written { role, content }| Message { role, blocks: content, raw: None });
-            let messages: Vec<_> = messages.collect();
-            let dialect = Dialect::General(Reasoning::Always);
-            let written = dialect.render(system.as_deref(), &tools, &messages) + dialect.opening(true);
-            assert_eq!(written, prompt, "{name}");
-        }
+        assert_as_official(cases, Dialect::General(Reasoning::Always), str::to_owned);
     }
 
     #[test]

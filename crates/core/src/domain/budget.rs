@@ -24,7 +24,7 @@ impl Budget {
             window: model.context_window,
             summarize_at,
             longest_answer: model.max_output_tokens,
-            thinks: model.thinks,
+            thinks: model.thinks || (model.can_think && effort.is_worth_a_thought()),
             effort,
             chars_per_token: FIRST_GUESS_CHARS_PER_TOKEN,
         }
@@ -111,6 +111,14 @@ mod tests {
         assert_eq!(budget.thinking_tokens(20_000, 32_000), (16_384 - 10_000 - 128) / 2);
         assert_eq!([budget.thinking_tokens(1024, 51_900), budget.thinking_tokens(10, 1000)], [0, 0], "not worth it");
         assert_eq!(self::budget(Effort::Max).thinking_tokens(1024, 1000), 0, "it cannot");
+    }
+
+    #[test]
+    fn who_can_do_without_a_thought_does_unless_it_is_worth_it() {
+        let model = Model { can_think: true, ..Model::named("m") };
+        let thinks = |effort| Budget::new(&model, 65, effort).thinking_tokens(1024, 1000) > 0;
+        let efforts = [Effort::Low, Effort::Medium, Effort::High, Effort::Max];
+        assert_eq!(efforts.map(thinks), [false, false, true, true]);
     }
 
     #[test]

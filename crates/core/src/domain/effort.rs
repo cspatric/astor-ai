@@ -55,6 +55,11 @@ impl Effort {
         }
     }
 
+    /// Whether a model that can also answer at once should think first.
+    pub fn is_worth_a_thought(self) -> bool {
+        matches!(self, Self::High | Self::Max)
+    }
+
     /// How many times the model is asked to go over what it changed.
     pub fn reviews(self) -> usize {
         match self {

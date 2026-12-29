@@ -1,9 +1,11 @@
 """Writes some conversations as the chat template of a model does, to test that Astor
 writes them the same way.
 
-    uv run --with jinja2 python -I qwen3.py chat_template.jinja > qwen3.json
+    uv run --with jinja2 python -I render.py chat_template.jinja > qwen3.json
+    uv run --with jinja2 python -I render.py chat_template.jinja pictures > qwen35.json
 
-The template is the one of https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Thinking.
+The templates are the ones of https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Thinking
+and https://huggingface.co/Qwen/Qwen3.5-9B.
 """
 
 import json
@@ -52,6 +54,10 @@ def call(at, name, **arguments):
 
 def result(at, content):
     return {"type": "tool_result", "tool_use_id": f"toolu_{at}", "content": content}
+
+
+def picture(data):
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
 
 
 def user(*blocks):
@@ -120,9 +126,25 @@ CASES = {
 }
 
 
+WITH_PICTURES = {
+    "a picture": {"messages": [user(picture("QQ=="), text("What is this?"))]},
+    "pictures here and there": {
+        "system": "You are Astor.",
+        "tools": [READ],
+        "messages": [
+            user(picture("QQ=="), picture("Qg=="), text("Which one is a.md about?")),
+            assistant(call(1, "read_file", path="a.md")),
+            user(result(1, "a flower")),
+            assistant(text("The second.")),
+            user(picture("Qw==")),
+        ],
+    },
+}
+
+
 def for_the_template(messages):
     for message in messages:
-        blocks = {"thinking": [], "text": [], "tool_use": [], "tool_result": []}
+        blocks = {"thinking": [], "text": [], "tool_use": [], "tool_result": [], "image": []}
         for block in message["content"]:
             blocks[block["type"]].append(block)
         said = "".join(block["text"] for block in blocks["text"])
@@ -132,7 +154,10 @@ def for_the_template(messages):
             yield {"role": "assistant", "content": said, "reasoning_content": thought, "tool_calls": calls}
             continue
         yield from ({"role": "tool", "content": block["content"]} for block in blocks["tool_result"])
-        if said:
+        if blocks["image"]:
+            pictures = [{"type": "image"} for _ in blocks["image"]]
+            yield {"role": "user", "content": pictures + ([{"type": "text", "text": said}] if said else [])}
+        elif said:
             yield {"role": "user", "content": said}
 
 
@@ -143,7 +168,7 @@ def main():
     with open(sys.argv[1], encoding="utf-8") as file:
         template = environment.from_string(file.read())
     cases = []
-    for name, case in CASES.items():
+    for name, case in (CASES | (WITH_PICTURES if "pictures" in sys.argv[2:] else {})).items():
         system = [{"role": "system", "content": case["system"]}] if "system" in case else []
         functions = [
             {"name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"]}

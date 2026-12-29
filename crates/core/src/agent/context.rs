@@ -22,8 +22,9 @@ use crate::{
 };
 
 const LONGEST_SUMMARY: u32 = 1200;
-/// Low, because the work is mostly code and copying it exactly. The models that
-/// think have their own, since with one this low they go around in circles.
+/// Low, because the work of a coder is copying exactly. The models that think, or
+/// that can, have their own: with one this low they go around in circles, or talk
+/// like a machine.
 const TEMPERATURE: f32 = 0.2;
 
 /// All that the next step depends on.
@@ -89,7 +90,7 @@ impl ContextManager {
             tools,
             messages,
             effort: Some(scene.conversation.effort),
-            temperature: (!scene.model.thinks).then_some(TEMPERATURE),
+            temperature: (!scene.model.thinks && !scene.model.can_think).then_some(TEMPERATURE),
             purpose: Purpose::Answer(Question::in_thread(scene.conversation.id, &scene.thread)),
             linger: scene.settings.linger(),
             ..Request::default()

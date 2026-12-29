@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[allow(clippy::struct_excessive_bools, reason = "one for each thing that a model can do or not")]
 pub struct Model {
     pub id: String,
     #[serde(rename = "display_name")]
@@ -12,6 +13,10 @@ pub struct Model {
     pub is_remote: bool,
     /// It thinks before it answers, and what it thinks can be read.
     pub thinks: bool,
+    /// It can also do without, and only thinks when a lot of effort is asked for.
+    pub can_think: bool,
+    /// It takes pictures as well as words.
+    pub sees: bool,
     pub parameters: String,
     pub quantization: String,
     pub size_bytes: u64,

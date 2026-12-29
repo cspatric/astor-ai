@@ -5,7 +5,7 @@ use astor_core::domain::prompt::{Message, Tool};
 
 use super::{
     parser::Syntax,
-    prompt::{coder, general},
+    prompt::{coder, general, qwen35},
     thought,
 };
 
@@ -17,15 +17,20 @@ pub enum Dialect {
     CoderNext,
     /// Every other Qwen3.
     General(Reasoning),
+    /// Qwen3.5, which also sees.
+    Qwen35,
+    /// Qwen3.8, which differs in what it is told about its earlier answers.
+    Qwen38,
 }
 
 /// Whether a model thinks before it answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Reasoning {
     /// It knows no other way, although it can be made to believe that it has.
     Always,
     /// It can do both, and has to be told.
     Either,
+    #[default]
     Never,
 }
 
@@ -44,6 +49,11 @@ impl Dialect {
         let coder = match architecture {
             "qwen3moe" => Self::Coder,
             "qwen3next" => Self::CoderNext,
+            // The two of them have the same architecture.
+            "qwen35" | "qwen35moe" => {
+                let is_later = names.iter().any(|name| name.contains("3.8"));
+                return Some(if is_later { Self::Qwen38 } else { Self::Qwen35 });
+            }
             _ => return None,
         };
         // From the word that says the most to the one that says the least.
@@ -59,24 +69,36 @@ impl Dialect {
         Some(names.iter().find_map(told).unwrap_or(Self::General(Reasoning::Either)))
     }
 
-    /// Whether what the model thinks is worth waiting for. Those that can do without
-    /// it are asked to.
-    pub fn thinks(self) -> bool {
-        self == Self::General(Reasoning::Always)
+    pub fn reasoning(self) -> Reasoning {
+        match self {
+            Self::Coder | Self::CoderNext => Reasoning::Never,
+            Self::General(reasoning) => reasoning,
+            Self::Qwen35 | Self::Qwen38 => Reasoning::Either,
+        }
+    }
+
+    /// Whether its prompt has a place for pictures. The model needs eyes as well.
+    pub fn sees(self) -> bool {
+        matches!(self, Self::Qwen35 | Self::Qwen38)
     }
 
     pub fn calls(self) -> Syntax {
         match self {
-            Self::Coder | Self::CoderNext => Syntax::Tags,
+            Self::Coder | Self::CoderNext | Self::Qwen35 | Self::Qwen38 => Syntax::Tags,
             Self::General(_) => Syntax::Json,
         }
     }
 
-    /// What the people who made the model recommend.
-    pub fn sampling(self) -> Sampling {
+    /// What the people who made the model recommend, which depends on whether it
+    /// thinks before that answer.
+    pub fn sampling(self, thinks: bool) -> Sampling {
+        let plain = Sampling { temperature: Some(0.7), top_p: Some(0.8), top_k: Some(20) };
+        let thoughtful = |temperature| Sampling { temperature: Some(temperature), top_p: Some(0.95), top_k: Some(20) };
         match self {
             Self::Coder | Self::CoderNext => Sampling::default(),
-            Self::General(_) => Sampling { temperature: Some(0.6), top_p: Some(0.95), top_k: Some(20) },
+            Self::General(Reasoning::Either) | Self::Qwen35 | Self::Qwen38 if !thinks => plain,
+            Self::General(_) => thoughtful(0.6),
+            Self::Qwen35 | Self::Qwen38 => thoughtful(1.0),
         }
     }
 
@@ -87,6 +109,7 @@ impl Dialect {
         match self {
             Self::Coder | Self::CoderNext => coder::render(&mut out, self, system, tools, messages),
             Self::General(_) => general::render(&mut out, system, tools, messages),
+            Self::Qwen35 | Self::Qwen38 => qwen35::render(&mut out, self, system, tools, messages),
         }
         out.push_str("<|im_start|>assistant\n");
         out
@@ -94,11 +117,11 @@ impl Dialect {
 
     /// How the answer begins, before the model writes anything.
     pub fn opening(self, thinks: bool) -> &'static str {
-        match self {
-            Self::General(Reasoning::Always) if thinks => thought::BEGUN,
-            Self::General(Reasoning::Always) => thought::DONE,
-            Self::General(Reasoning::Either) => thought::SKIPPED,
-            Self::General(Reasoning::Never) | Self::Coder | Self::CoderNext => "",
+        match self.reasoning() {
+            Reasoning::Never => "",
+            _ if thinks => thought::BEGUN,
+            Reasoning::Always => thought::DONE,
+            Reasoning::Either => thought::SKIPPED,
         }
     }
 }
@@ -118,14 +141,20 @@ mod tests {
         assert_eq!(next(&["qwen3-next:80b-a3b-thinking-q4_K_M"]), general(Reasoning::Always));
         assert_eq!(next(&["Qwen3 Next 80B A3B Instruct", "thinking-coder"]), general(Reasoning::Never));
         assert_eq!(Dialect::of("qwen3moe", &["Qwen3 30B A3B"]), general(Reasoning::Either));
+        assert_eq!(Dialect::of("qwen35", &["Qwen3.5 9B Base", "qwen3.5:9b"]), Some(Dialect::Qwen35));
+        assert_eq!(Dialect::of("qwen35", &["Huihui-Qwen3.8", "x:27b"]), Some(Dialect::Qwen38));
         assert_eq!(Dialect::of("llama", &["Thinking Coder"]), None);
     }
 
     #[test]
-    fn only_a_model_that_has_to_think_is_let_to() {
-        let opening = |reasoning, thinks| Dialect::General(reasoning).opening(thinks);
-        assert_eq!([true, false].map(|thinks| opening(Reasoning::Always, thinks)), [thought::BEGUN, thought::DONE]);
-        assert_eq!([true, false].map(|thinks| opening(Reasoning::Either, thinks)), [thought::SKIPPED; 2]);
-        assert_eq!([opening(Reasoning::Never, true), Dialect::Coder.opening(true)], [""; 2]);
+    fn a_model_is_told_whether_to_think_in_its_own_way() {
+        let openings = |dialect: Dialect| [true, false].map(|thinks| dialect.opening(thinks));
+        assert_eq!(openings(Dialect::General(Reasoning::Always)), [thought::BEGUN, thought::DONE]);
+        for can_do_both in [Dialect::General(Reasoning::Either), Dialect::Qwen35, Dialect::Qwen38] {
+            assert_eq!(openings(can_do_both), [thought::BEGUN, thought::SKIPPED]);
+        }
+        for never in [Dialect::General(Reasoning::Never), Dialect::Coder, Dialect::CoderNext] {
+            assert_eq!(openings(never), [""; 2]);
+        }
     }
 }
