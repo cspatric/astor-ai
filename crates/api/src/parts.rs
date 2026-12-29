@@ -153,6 +153,7 @@ impl Parts {
             memory,
             conversations: self.store.clone(),
             messages: self.store.clone(),
+            files: self.store.clone(),
             runs: self.store.clone(),
             changes: self.store.clone(),
             memories: self.store.clone(),

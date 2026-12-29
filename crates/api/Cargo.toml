@@ -41,6 +41,7 @@ uuid.workspace = true
 astor-core = { workspace = true, features = ["testing"] }
 astor-runner.workspace = true
 astor-store = { workspace = true, features = ["testing"] }
+base64.workspace = true
 jiff.workspace = true
 tempfile.workspace = true
 

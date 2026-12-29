@@ -212,6 +212,10 @@ impl Prompt {
         if messages.last().is_none_or(|message| message.role != Role::User) {
             return Err(refuse("The last message must be from the user."));
         }
+        let mut blocks = messages.iter().flat_map(|message| &message.blocks);
+        if !model.sees && blocks.any(|block| matches!(block, Block::Image { .. })) {
+            return Err(refuse("This model does not take pictures."));
+        }
         let tools = match self.tool_choice {
             Some(ToolChoice::None) => Vec::new(),
             // Neither the local models nor the current ones of Claude can be made to.

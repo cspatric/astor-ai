@@ -94,6 +94,7 @@ a message is sending another one with the same `parent_id`, so the old one is st
 | `text` | `text` |
 | `thinking` | `thinking`, what the model thought before the rest, and `duration_ms`, for how long. It always comes first, and is not part of the answer: it is not exported, found by a search, or read out loud |
 | `attachment` | `name` and `text` of a file that came with the message |
+| `image` | `source`, the [picture](#pictures) that came with the message: `{"type": "file", "file_id"}` |
 | `tool_use` | `id`, `name`, and `input` of something the model wants done. With a `defect`, it is not trusted as it is: `cut_off` and `unreadable` calls are refused, and a `quoted` one, which may be only an example, always needs permission to change anything |
 | `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `dead_end` (`no_engine`, `offline`, `enough`, `repeated`), `sources`, the pages that it comes from, each with its `url` and `title`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
 | `review` | `changes`, a diff that the agent gives back to the model for it to check its own work |
@@ -126,10 +127,28 @@ A message can have:
 
 | | |
 |---|---|
-| `content` | A list of `{"type": "text", "text"}` and `{"type": "attachment", "name", "text"}` |
+| `content` | A list of `{"type": "text", "text"}`, `{"type": "attachment", "name", "text"}`, and `{"type": "image", "source"}`, with a [picture](#pictures) sent before |
 | `parent_id` | The message that it follows. Leave it out for the end of the branch in view, or send `null` for the start |
 | `spoken` | `true` when it was said out loud, so that the answer is good to hear |
 | `pasted` | The pieces of the text that came from the clipboard, exactly as they were. Nothing in them is taken as something that the user said about themselves |
+
+### Pictures
+
+A picture is sent once, as in Anthropic's Files API, and from then on goes by its id.
+
+| | | |
+|---|---|---|
+| `POST` | `/v1/files` | Keeps the `file` of a form. Answers `201`, with its `id`, `filename`, `mime_type`, and `size_bytes` |
+| `GET` | `/v1/files/{id}` | The same again |
+| `GET` | `/v1/files/{id}/content` | The picture itself |
+
+It has to be a PNG or a JPEG of up to 10 MB, whatever its name says. About a million pixels is as much detail as the
+models on this computer make out, so a larger one only takes longer to send and to read. It belongs to the first
+conversation that shows it, goes away with that one, and cannot be shown in another. One that no message shows is erased
+after a day.
+
+A model that [`sees`](#models-folders-and-settings) gets the picture. For any other, one that does says once what is in
+it, the text in it word for word, and that is what the model reads. Its phase is `looking`.
 
 ## Following an answer
 
@@ -150,7 +169,7 @@ hour that follows, since its messages have everything. When there is nothing lef
 
 | Event | What it has |
 |---|---|
-| `status` | `phase`: `queued`, `loading_model`, `reading_prompt`, `thinking`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
+| `status` | `phase`: `queued`, `loading_model`, `reading_prompt`, `looking`, `thinking`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
 | `message_start` | `model`. A message begins |
 | `content_block_start` | `index` and `content_block`. When an `index` comes again, the block takes the place of the one that had it, and of those after it |
 | `content_block_delta` | `index` and `delta`: a `text_delta` with `text`, a `thinking_delta` with `thinking`, or an `input_json_delta` with `partial_json` |
@@ -320,7 +339,8 @@ Models come as the Messages API has them, in the `data` of a page, with `id`, `d
 `max_tokens`. Astor adds who serves them, in `provider`, and whether what they read leaves this computer, in
 `is_remote`. For the ones on it, there are also `parameters`, `quantization`, and `size_bytes`. With `thinks`, a model
 thinks before it answers and shows what it thinks, for as long as the `effort` lets it, except when it is spoken to.
-Claude and the models of OpenAI keep what they think to themselves.
+With `can_think`, it only does so when the effort is `high` or `max`. Claude and the models of OpenAI keep what they
+think to themselves. With `sees`, it takes [pictures](#pictures) as well as words.
 
 The context has three sizes: the one in use (`context_window`), the one that the model starts with
 (`default_context_window`), and the largest that it takes (`max_context_window`). Each token of context needs about
@@ -341,6 +361,7 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 | `learn_about_me` | `true` | Pick up what the user says about themselves. When it is off, "Remember that…" is not kept either, and new conversations are not told what is known |
 | `web_access` | `true` | Let the agent search the internet and read its pages |
 | `guardrails` | all of them | See [guardrails](#guardrails) |
+| `roles` | `{}` | Who does what, by the id of the model. `sight` looks at [pictures](#pictures) for the models that cannot see. Without one, the lightest on this computer that can |
 | `release_after` | `1` | Minutes without use after which the model and the voice leave the memory and the graphics card, up to 480 |
 | `transcriber` | | Who understands speech, by its `id`, in the languages that it knows. Without one, the best there is for each |
 | `voices` | `{}` | Who reads the answers in each language, as in `{"en": "omnivoice/alice"}`. Without one, the first that speaks it |
@@ -396,7 +417,7 @@ local models. It keeps nothing, and has nothing to do with the conversations abo
 | | |
 |---|---|
 | Taken into account | `model`, `messages`, `max_tokens`, `system`, `tools`, `stream`, `stop_sequences`, `temperature`, `top_p`, `thinking`, `output_config` with `format` and `effort`, and `tool_choice` with `auto` or `none` |
-| Refused | Images and documents, a `tool_choice` that forces a tool, and a last message that is not from the user |
+| Refused | Documents, pictures for a model that does not [see](#models-folders-and-settings), a `tool_choice` that forces a tool, and a last message that is not from the user |
 | Accepted, and of no effect | Everything else, such as `metadata` and `cache_control` |
 
 In `usage`, `cache_read_input_tokens` is how much of the prompt had already been read, and `input_tokens` is the rest.

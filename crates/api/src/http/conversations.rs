@@ -6,6 +6,7 @@ use astor_core::{
         Problem,
         conversation::{Conversation, ConversationPatch, ConversationSummary, Effort, Mode},
         message::{Block, Message},
+        prompt::ImageSource,
         run::RunStatus,
         transcript,
     },
@@ -95,6 +96,14 @@ pub async fn delete(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Statu
 enum Input {
     Text { text: String },
     Attachment { name: String, text: String },
+    Image { source: Sent },
+}
+
+/// A picture is sent once, and then goes by its id.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Sent {
+    File { file_id: Uuid },
 }
 
 #[derive(Deserialize)]
@@ -136,6 +145,7 @@ pub async fn send(
     let content = body.content.into_iter().map(|input| match input {
         Input::Text { text } => Block::Text { text },
         Input::Attachment { name, text } => Block::Attachment { name, text },
+        Input::Image { source: Sent::File { file_id } } => Block::Image { source: ImageSource::File { file_id } },
     });
     let outgoing =
         Outgoing { content: content.collect(), pasted: body.pasted, place: body.parent_id, spoken: body.spoken };

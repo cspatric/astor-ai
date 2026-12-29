@@ -6,11 +6,14 @@ use std::{
     time::Duration,
 };
 
-use astor_core::domain::{
-    memory::{COMPARE, PICK},
-    promise,
-    thread::SUMMARIZE,
-    title, unasked,
+use astor_core::{
+    domain::{
+        memory::{COMPARE, PICK},
+        promise,
+        thread::SUMMARIZE,
+        title, unasked,
+    },
+    sighted::DESCRIBE,
 };
 use axum::{
     Json, Router,
@@ -72,6 +75,11 @@ impl Reply {
 /// The model that judges what is said, served by the same program.
 pub const JUDGE: &str = "judge:latest";
 
+/// A model that sees, for the tests that want one next to the other.
+pub const EYES: &str = "eyes:latest";
+/// What it tells about any picture.
+pub const SEEN: &str = "A red kite over a field.";
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Summary {
     Fails,
@@ -83,6 +91,8 @@ pub struct Model {
     replies: Mutex<VecDeque<Reply>>,
     /// What it was asked, and how much it was allowed to write.
     prompts: Mutex<Vec<(String, u64)>>,
+    /// Who was shown pictures, and which.
+    shown: Mutex<Vec<(String, Value)>>,
     /// The context size of the latest request.
     pub context: Mutex<u64>,
     /// How long that request wants the model to stay, in seconds.
@@ -139,13 +149,18 @@ impl Model {
         self.asked(false).into_iter().map(|(_, limit)| limit).collect()
     }
 
-    /// The titles, and what it is asked about its own answers.
+    /// Who was shown pictures, and which.
+    pub fn shown(&self) -> Vec<(String, Value)> {
+        self.shown.lock().unwrap().clone()
+    }
+
+    /// The titles, and what it is asked about its own answers and about pictures.
     pub fn asides(&self) -> Vec<String> {
         self.asked(true).into_iter().map(|(prompt, _)| prompt).collect()
     }
 
     fn asked(&self, aside: bool) -> Vec<(String, u64)> {
-        let asides = [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system];
+        let asides = [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system, DESCRIBE];
         let is_aside = |prompt: &str| asides.iter().any(|aside| prompt.contains(aside));
         self.prompts.lock().unwrap().iter().filter(|(prompt, _)| is_aside(prompt) == aside).cloned().collect()
     }
@@ -167,10 +182,23 @@ fn given_up_at(pieces: &[String]) -> Option<usize> {
 
 type Shared = State<Arc<Model>>;
 
-pub fn ollama(model: Arc<Model>, window: u32, thinks: bool) -> Router {
+pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Router {
     let (name, title) =
         if thinks { ("thinker:latest", "Qwen3 Next 80B A3B Thinking") } else { ("coder:latest", "Qwen3 Coder Next") };
-    let tags = json!({ "models": [{ "name": name, "digest": "d", "size": 1 }] });
+    let mut tags = vec![json!({ "name": name, "digest": "d", "size": 25 })];
+    if sees {
+        tags.push(json!({ "name": EYES, "digest": "e", "size": 6 }));
+    }
+    let tags = json!({ "models": tags });
+    let eyes = json!({
+        "capabilities": ["completion", "vision"],
+        "parameters": "num_ctx    16384",
+        "details": { "parameter_size": "9.7B", "quantization_level": "Q4_K_M" },
+        "model_info": {
+            "general.architecture": "qwen35", "general.base_model.0.name": "Qwen3.5 9B Base",
+            "qwen35.context_length": 262_144
+        }
+    });
     let show = json!({
         "parameters": format!("num_ctx    {window}\ntemperature 0.3"),
         "details": { "parameter_size": "79.7B", "quantization_level": "IQ2_M" },
@@ -182,7 +210,10 @@ pub fn ollama(model: Arc<Model>, window: u32, thinks: bool) -> Router {
     Router::new()
         .route("/api/generate", post(generate))
         .route("/api/tags", get(async || Json(tags)))
-        .route("/api/show", post(async || Json(show)))
+        .route(
+            "/api/show",
+            post(async move |Json(asked): Json<Value>| Json(if asked["model"] == EYES { eyes } else { show })),
+        )
         .route("/api/ps", get(running))
         .with_state(model)
 }
@@ -236,11 +267,16 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     assert_eq!(body["think"], false, "or the thoughts would not be where they are looked for");
     *model.context.lock().unwrap() = body["options"]["num_ctx"].as_u64().unwrap();
     *model.linger.lock().unwrap() = body["keep_alive"].as_u64();
+    if body.get("images").is_some() {
+        model.shown.lock().unwrap().push((body["model"].as_str().unwrap().to_owned(), body["images"].clone()));
+    }
     let about_the_user = prompt.contains(PICK) || prompt.contains(COMPARE);
     let reply = if about_the_user {
         assert!(body["format"].is_object());
         let opinion = model.opinions.lock().unwrap().pop_front();
         Reply::text(&opinion.unwrap_or_else(|| json!({ "facts": [] })).to_string())
+    } else if prompt.contains(DESCRIBE) {
+        Reply::text(SEEN)
     } else if prompt.contains(title::REQUEST) {
         Reply::text("A better title")
     } else if prompt.contains(promise::ANSWERS.system) {

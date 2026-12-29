@@ -79,6 +79,26 @@ impl Cloud {
         self.replies.lock().unwrap().push_back((200, named.collect()));
     }
 
+    /// Answers with a few words, as the Messages API does.
+    pub fn will_say(&self, text: &str) {
+        let usage = json!({
+            "input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1
+        });
+        let message = json!({
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-test", "content": [],
+            "stop_reason": null, "stop_sequence": null, "stop_details": null, "usage": usage
+        });
+        let end = json!({ "stop_reason": "end_turn", "stop_sequence": null, "stop_details": null });
+        self.will_stream(&[
+            json!({ "type": "message_start", "message": message }),
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "message_delta", "delta": end, "usage": { "output_tokens": 3 } }),
+            json!({ "type": "message_stop" }),
+        ]);
+    }
+
     pub fn will_refuse(&self, status: u16, kind: &str) {
         let error = json!({ "type": kind, "code": kind, "message": "no" });
         let body = json!({ "type": "error", "error": error, "request_id": "req_1" });

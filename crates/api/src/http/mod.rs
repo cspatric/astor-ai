@@ -7,6 +7,7 @@ mod conversations;
 mod error;
 mod events;
 mod extract;
+mod files;
 mod guard;
 mod guardrails;
 mod health;
@@ -25,8 +26,8 @@ use astor_core::{
     gateway::ModelGateway,
     memory::MemoryEngine,
     ports::{
-        Changes, Conversations, GuardrailLog, Health, Jobs, Judge, LanguageModel, Memories, Messages, RunLog, Runs,
-        SettingsStore, Signals, Web, Workspace,
+        Changes, Conversations, Files, GuardrailLog, Health, Jobs, Judge, LanguageModel, Memories, Messages, RunLog,
+        Runs, SettingsStore, Signals, Web, Workspace,
     },
 };
 use axum::{
@@ -60,6 +61,7 @@ pub struct App {
     pub memory: Arc<MemoryEngine>,
     pub conversations: Arc<dyn Conversations>,
     pub messages: Arc<dyn Messages>,
+    pub files: Arc<dyn Files>,
     pub runs: Arc<dyn Runs>,
     pub changes: Arc<dyn Changes>,
     pub memories: Arc<dyn Memories>,
@@ -69,7 +71,7 @@ pub struct App {
     pub jobs: Arc<dyn Jobs>,
     pub health: Arc<dyn Health>,
     pub signals: Arc<dyn Signals>,
-    /// Answers, behind the guardrails.
+    /// Answers, behind the guardrails, and with pictures put within its reach.
     pub model: Arc<dyn LanguageModel>,
     pub judge: Arc<dyn Judge>,
     /// Tells which models there are.
@@ -106,6 +108,9 @@ pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
         .route("/v1/conversations/{id}/changes", get(changes::list))
         .route("/v1/conversations/{id}/file", get(conversations::file))
         .route("/v1/conversations/{id}/export", get(conversations::export))
+        .route("/v1/files", post(files::upload))
+        .route("/v1/files/{id}", get(files::show))
+        .route("/v1/files/{id}/content", get(files::content))
         .route("/v1/runs/{id}/events", get(runs::events))
         .route("/v1/runs/{id}/cancel", post(runs::cancel))
         .route("/v1/runs/{id}/approvals/{tool_use_id}", post(runs::decide))

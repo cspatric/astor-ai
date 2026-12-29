@@ -228,6 +228,21 @@ while they are being written.
 
 [Decision 12](decisions/0012-thinking-has-a-budget.md) has the reasons.
 
+### Pictures
+
+The thread only knows the id of a picture. [`SightedModel`](../crates/core/src/sighted.rs) stands between the agent and
+the models, and puts something in its place just before asking: the picture for a model that sees, or what is in it, in
+words, for one that does not. So the user can go on with another model in the middle of a conversation, and it knows
+what the first one was shown.
+
+Whoever tells is asked for all the text, word for word, and for what the picture shows, because it does not know what
+the question is going to be. What it says is written next to the picture, and looking again costs nothing. The same
+words in every prompt also keep the part that has been read [the same](#the-context-window).
+
+Looking is slow. On the card that this was made for, a picture of a million pixels takes 17 to 24 seconds, and one of
+1120 by 576 takes 7. The text of a screen could still be read in that one, and no longer at half the width. A page
+should shrink what it sends to about a million pixels.
+
 ### The internet
 
 What a model knows ends on the day it was trained, and people ask about what came later. `web_search` and `web_fetch`
