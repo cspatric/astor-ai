@@ -5,27 +5,26 @@ use std::sync::Arc;
 use astor_protocol::{FileChange, ToolRequest};
 use serde_json::Value;
 
-use super::{AgentError, Work};
+use super::{AgentError, Work, context::Scene};
 use crate::{
     domain::{
         conversation::{Conversation, ConversationPatch, Mode},
         diff,
-        message::{Call, Defect},
+        guardrails::{self, NewEvent, Outcome, Reason, Rulebooks, Source, Stage, Warning, excerpt, starts_by_itself},
+        message::{Block, Call, Defect, Message},
         run::{Decision, Phase, RunEvent},
         tools::Access,
     },
-    ports::{Calls, Conversations, Signal, Signals, StoreResult, Workspace},
+    ports::{Calls, Conversations, GuardrailLog, Signal, Signals, StoreResult, Workspace},
 };
-
-/// Editors and git run what these folders say, on the user's computer and
-/// without asking. That makes them a way out of the runner's container.
-const RUN_BY_OTHERS: [&str; 3] = [".vscode", ".idea", ".husky"];
 
 pub struct PermissionManager {
     pub conversations: Arc<dyn Conversations>,
     pub calls: Arc<dyn Calls>,
     pub signals: Arc<dyn Signals>,
     pub workspace: Arc<dyn Workspace>,
+    pub rules: Arc<Rulebooks>,
+    pub log: Arc<dyn GuardrailLog>,
 }
 
 /// What came out of asking.
@@ -35,6 +34,8 @@ pub enum Verdict {
     Refused(String),
     /// The user said no, perhaps with something to say about it.
     Denied(String),
+    /// A guardrail stopped it, and nobody was asked.
+    Blocked(Warning),
 }
 
 /// What the rules say, before anybody is asked.
@@ -51,6 +52,7 @@ impl PermissionManager {
     pub(super) async fn review(
         &self,
         work: &Work<'_>,
+        scene: &Scene,
         conversation: &Conversation,
         call: &Call,
         access: Access,
@@ -66,15 +68,26 @@ impl PermissionManager {
         }
         // The path that the model wrote may be a link to another place.
         let file = planned.as_ref().map(|change| change.path.as_str());
-        match rule(conversation.mode, access, call, file, &conversation.allowed_commands) {
-            Rule::Allow => return Ok(Verdict::Granted),
-            Rule::Deny => {
-                let reason = "this conversation is in read-only mode, so nothing can be changed.";
-                return Ok(Verdict::Refused(reason.to_owned()));
-            }
-            Rule::Ask => {}
+        let rule = rule(conversation.mode, access, call, file, &conversation.allowed_commands);
+        if rule == Rule::Deny {
+            let reason = "this conversation is in read-only mode, so nothing can be changed.";
+            return Ok(Verdict::Refused(reason.to_owned()));
         }
-        match self.ask(work, call, planned.as_ref()).await? {
+        let warning = self.warning(scene, call, access, file);
+        if let Some(warning) = warning.filter(|warning| warning.reason.outcome() == Outcome::Blocked) {
+            self.record(conversation, call, warning).await?;
+            return Ok(Verdict::Blocked(warning));
+        }
+        // What the user has allowed for good, they have seen.
+        let is_known = access == Access::Execute && is_allowed(call, &conversation.allowed_commands);
+        let warning = warning.filter(|_| !is_known);
+        if rule == Rule::Allow && warning.is_none() {
+            return Ok(Verdict::Granted);
+        }
+        if let Some(warning) = warning {
+            self.record(conversation, call, warning).await?;
+        }
+        match self.ask(work, call, planned.as_ref(), warning).await? {
             Some(Decision::Deny { feedback }) => return Ok(Verdict::Denied(feedback.trim().to_owned())),
             Some(Decision::AllowAlways) => self.stop_asking(work, conversation, call, access).await?,
             Some(Decision::Allow) | None => {}
@@ -83,8 +96,49 @@ impl PermissionManager {
         Ok(Verdict::Granted)
     }
 
+    /// The most serious of the objections that the user wants to hear about.
+    fn warning(&self, scene: &Scene, call: &Call, access: Access, file: Option<&str>) -> Option<Warning> {
+        let guardrails = &scene.settings.guardrails;
+        let mut found = guardrails::objections(call, file);
+        if access != Access::Read && self.gave_orders(&scene.thread) {
+            found.push(Reason::AfterHiddenOrders);
+        }
+        let mut by_gravity = Reason::ALL.iter().copied();
+        by_gravity.find(|reason| found.contains(reason) && guardrails.covers(reason.category())).map(Warning::from)
+    }
+
+    /// Whether something that came with the last request, or that was read for it,
+    /// tells the model what to do.
+    fn gave_orders(&self, thread: &[Message]) -> bool {
+        let start = thread.iter().rposition(Message::is_request).unwrap_or(0);
+        thread[start..].iter().flat_map(|message| &message.content).any(|block| match block {
+            Block::ToolResult { content: text, .. } | Block::Attachment { text, .. } => self.rules.gives_orders(text),
+            _ => false,
+        })
+    }
+
+    async fn record(&self, conversation: &Conversation, call: &Call, warning: Warning) -> StoreResult<()> {
+        let subject = ["command", "path", "url", "query"].iter().find_map(|name| call.input.get(name)?.as_str());
+        self.log
+            .record(NewEvent {
+                conversation_id: Some(conversation.id),
+                stage: Stage::Action,
+                category: warning.category,
+                outcome: warning.reason.outcome(),
+                source: Source::Rule,
+                excerpt: subject.and_then(|subject| excerpt(warning.category, subject)),
+            })
+            .await
+    }
+
     /// `None` when it was told to stop before an answer came.
-    async fn ask(&self, work: &Work<'_>, call: &Call, planned: Option<&FileChange>) -> StoreResult<Option<Decision>> {
+    async fn ask(
+        &self,
+        work: &Work<'_>,
+        call: &Call,
+        planned: Option<&FileChange>,
+        warning: Option<Warning>,
+    ) -> StoreResult<Option<Decision>> {
         let run = work.run.id;
         let mut signals = self.signals.subscribe();
         let mut decision = self.calls.ask(work.ticket, &call.id).await?;
@@ -96,7 +150,7 @@ impl PermissionManager {
             tool_use_id: call.id.clone(),
             path: planned.map(|change| change.path.clone()),
             preview: planned.map(|change| diff::between(change.before.as_deref(), change.after.as_deref())),
-            warning: None,
+            warning,
         });
         while decision.is_none() && work.stop.reason().is_none() {
             tokio::select! {
@@ -136,6 +190,12 @@ fn command(call: &Call) -> Option<&str> {
     call.input.get("command").and_then(Value::as_str).map(str::trim)
 }
 
+/// Exact match only: a prefix rule would let "npm test; rm -rf ." through.
+fn is_allowed(call: &Call, commands: &[String]) -> bool {
+    call.defect != Some(Defect::Quoted)
+        && command(call).is_some_and(|command| commands.iter().any(|allowed| allowed == command))
+}
+
 /// `file` is the one that an edit would change.
 fn rule(mode: Mode, access: Access, call: &Call, file: Option<&str>, allowed_commands: &[String]) -> Rule {
     if access == Access::Read {
@@ -147,18 +207,12 @@ fn rule(mode: Mode, access: Access, call: &Call, file: Option<&str>, allowed_com
     let allowed = call.defect != Some(Defect::Quoted)
         && match (access, mode) {
             (_, Mode::Auto) => true,
-            (Access::Edit, Mode::AcceptEdits) => !file.is_some_and(is_run_by_others),
-            // Exact match only: a prefix rule would let "npm test; rm -rf ." through.
-            (Access::Execute, _) => {
-                command(call).is_some_and(|command| allowed_commands.iter().any(|allowed| allowed == command))
-            }
+            // Whoever runs what is in those is outside of the runner's container.
+            (Access::Edit, Mode::AcceptEdits) => !file.is_some_and(starts_by_itself),
+            (Access::Execute, _) => is_allowed(call, allowed_commands),
             _ => false,
         };
     if allowed { Rule::Allow } else { Rule::Ask }
-}
-
-fn is_run_by_others(file: &str) -> bool {
-    file.split('/').any(|part| RUN_BY_OTHERS.iter().any(|folder| part.eq_ignore_ascii_case(folder)))
 }
 
 #[cfg(test)]

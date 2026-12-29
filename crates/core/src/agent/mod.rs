@@ -24,6 +24,7 @@ use crate::{
         Kind, Problem,
         budget::Budget,
         change,
+        guardrails::Rulebooks,
         message::{Block, NewMessage},
         progress::{Progress, Step},
         prompt::{self, Role, StopReason, plain_text},
@@ -33,8 +34,9 @@ use crate::{
         tools::ToolRegistry,
     },
     ports::{
-        Calls, Changes, Completion, Conversations, LanguageModel, Messages, ModelError, Models, Request, Runs,
-        SettingsStore, Signals, StoreError, StoreResult, Ticket, Urgency, Workspace, WorkspaceError, Written,
+        Calls, Changes, Completion, Conversations, GuardrailLog, LanguageModel, Messages, ModelError, Models, Purpose,
+        Request, Runs, SettingsStore, Signals, StoreError, StoreResult, Ticket, Urgency, Workspace, WorkspaceError,
+        Written,
     },
     recorder::Recorder,
     stop::{Reason, Stop},
@@ -119,15 +121,18 @@ impl AgentRuntime {
         models: Arc<dyn Models>,
         workspace: Arc<dyn Workspace>,
         tools: Arc<ToolRegistry>,
+        rules: Arc<Rulebooks>,
     ) -> Self
     where
-        S: Conversations + Messages + Runs + Calls + Changes + SettingsStore + 'static,
+        S: Conversations + Messages + Runs + Calls + Changes + SettingsStore + GuardrailLog + 'static,
     {
         let permissions = PermissionManager {
             conversations: store.clone(),
             calls: store.clone(),
             signals,
             workspace: workspace.clone(),
+            rules,
+            log: store.clone(),
         };
         Self {
             conversations: store.clone(),
@@ -206,7 +211,7 @@ impl AgentRuntime {
         budget: &Budget,
     ) -> Result<bool, AgentError> {
         let mut results = Vec::new();
-        let ended = self.executor.answer(work, &scene.conversation, progress, budget, &mut results).await;
+        let ended = self.executor.answer(work, scene, progress, budget, &mut results).await;
         // However it ended, what was done has to be known. When others go on
         // with the run, they find it in the record of the calls.
         let others_go_on = work.stop.is_out_of_hands() || matches!(ended, Err(AgentError::Store(_)));
@@ -329,7 +334,8 @@ impl AgentRuntime {
         let budget = scene.budget();
         let request = self.context.request(&scene, scene.compaction(), &budget);
         if budget.tokens(length(&request)) < budget.prompt_limit() {
-            self.model.complete(Request { max_tokens: 1, ..request }, stop.token(), &mut |_| {}).await?;
+            let request = Request { max_tokens: 1, purpose: Purpose::Chore, ..request };
+            self.model.complete(request, stop.token(), &mut |_| {}).await?;
         }
         Ok(())
     }
@@ -338,14 +344,15 @@ impl AgentRuntime {
     pub async fn suggest_title(&self, conversation: Uuid, stop: &Stop) -> Result<(), AgentError> {
         let scene = self.scene(conversation).await?;
         let requests = scene.thread.iter().filter(|message| message.is_request()).count();
-        if scene.conversation.titled_by_user || requests != 1 {
+        let was_declined = scene.thread.iter().any(|message| message.stop_reason == Some(StopReason::Refusal));
+        if scene.conversation.titled_by_user || requests != 1 || was_declined {
             return Ok(());
         }
         // At the end of the very prompt that the model has just read, which
         // costs almost nothing.
         let mut request = self.context.request(&scene, scene.compaction(), &scene.budget());
         request.messages.push(prompt::Message::user(title::REQUEST));
-        let request = Request { max_tokens: 32, urgency: Urgency::Background, ..request };
+        let request = Request { max_tokens: 32, urgency: Urgency::Background, purpose: Purpose::Chore, ..request };
         let written = self.model.complete(request, stop.token(), &mut |_| {}).await?;
         if stop.reason().is_none()
             && let Some(title) = title::clean(&plain_text(&written.blocks))

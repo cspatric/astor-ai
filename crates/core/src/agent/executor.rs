@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::{
     AgentError, Work,
+    context::Scene,
     permissions::{PermissionManager, Verdict},
 };
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
         change::NewChange,
         conversation::Conversation,
         diff,
+        guardrails::{Category, Warning},
         message::{Block, Call, ChangeSummary, Defect, ResultDetails},
         output,
         progress::Progress,
@@ -49,7 +51,7 @@ impl ToolExecutor {
     pub(super) async fn answer(
         &self,
         work: &Work<'_>,
-        conversation: &Conversation,
+        scene: &Scene,
         mut progress: Progress,
         budget: &Budget,
         results: &mut Vec<Block>,
@@ -57,7 +59,7 @@ impl ToolExecutor {
         for call in std::mem::take(&mut progress.pending) {
             let times = progress.times(&call);
             let done = if times < MAX_IDENTICAL_CALLS {
-                self.execute(work, conversation, &call, budget).await?
+                self.execute(work, scene, &call, budget).await?
             } else {
                 Some(refused(&call, "you already made this exact call several times. Do something different, or stop."))
             };
@@ -85,29 +87,30 @@ impl ToolExecutor {
     async fn execute(
         &self,
         work: &Work<'_>,
-        conversation: &Conversation,
+        scene: &Scene,
         call: &Call,
         budget: &Budget,
     ) -> Result<Option<Executed>, AgentError> {
         // A name that does not exist is refused just below.
         let access = self.tools.access(&call.name).unwrap_or(Access::Read);
-        if let Some(done) = self.look_before(work, conversation, call, access).await? {
+        if let Some(done) = self.look_before(work, &scene.conversation, call, access).await? {
             return Ok(Some(done));
         }
         // Read again: an answer to an earlier call may have changed the mode.
-        let conversation = self.conversations.get(conversation.id).await?;
+        let conversation = self.conversations.get(scene.conversation.id).await?;
         let mut request = ToolRequest {
             workspace: conversation.workspace.clone(),
             name: call.name.clone(),
             input: call.input.clone(),
             max_output_bytes: budget.tool_output_bytes(),
             approved: None,
-            hide_secrets: false,
+            hide_secrets: scene.settings.guardrails.covers(Category::Secrets),
         };
-        match self.permissions.review(work, &conversation, call, access, &mut request).await? {
+        match self.permissions.review(work, scene, &conversation, call, access, &mut request).await? {
             Verdict::Granted => {}
             Verdict::Refused(reason) => return Ok(Some(refused(call, &reason))),
             Verdict::Denied(feedback) => return Ok(Some(denied(call, &feedback))),
+            Verdict::Blocked(warning) => return Ok(Some(blocked(call, warning))),
         }
         // The last chance to stop. From here on, it runs.
         match work.stop.reason() {
@@ -226,11 +229,20 @@ impl ToolExecutor {
 
 /// The call did not run, and the model is told why so that it can do better.
 fn refused(call: &Call, reason: &str) -> Executed {
-    Executed { result: failure(call, format!("Error: {reason}"), false), halt: false }
+    Executed { result: failure(call, format!("Error: {reason}"), ResultDetails::default()), halt: false }
+}
+
+/// A guardrail stopped the call. Models look for other ways to do what they were
+/// refused, so they are told not to.
+fn blocked(call: &Call, warning: Warning) -> Executed {
+    let reason = warning.reason.refusal().unwrap_or_default();
+    let content = format!("Error: {reason} Do not look for a way around this.");
+    let details = ResultDetails { blocked: Some(warning), ..ResultDetails::default() };
+    Executed { result: failure(call, content, details), halt: false }
 }
 
 fn stopped(call: &Call) -> Executed {
-    Executed { result: failure(call, "Error: the user stopped before this ran.".to_owned(), true), halt: true }
+    Executed { result: failure(call, "Error: the user stopped before this ran.".to_owned(), declined()), halt: true }
 }
 
 /// A refusal with a reason is guidance to keep going; one without ends the turn.
@@ -239,10 +251,13 @@ fn denied(call: &Call, feedback: &str) -> Executed {
     if !feedback.is_empty() {
         content = format!("{content} They said: {feedback}");
     }
-    Executed { result: failure(call, content, true), halt: feedback.is_empty() }
+    Executed { result: failure(call, content, declined()), halt: feedback.is_empty() }
 }
 
-fn failure(call: &Call, content: String, denied: bool) -> Block {
-    let details = ResultDetails { denied, ..ResultDetails::default() };
+fn declined() -> ResultDetails {
+    ResultDetails { denied: true, ..ResultDetails::default() }
+}
+
+fn failure(call: &Call, content: String, details: ResultDetails) -> Block {
     Block::ToolResult { tool_use_id: call.id.clone(), content, is_error: true, details }
 }

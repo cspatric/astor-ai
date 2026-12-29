@@ -8,6 +8,7 @@ use astor_core::{
     agent::AgentRuntime,
     conversations::ConversationService,
     domain::{
+        guardrails::Rulebooks,
         memory::{Lexicon, Sieve},
         tools::ToolRegistry,
     },
@@ -35,6 +36,7 @@ pub struct Parts {
     tools: Arc<ToolRegistry>,
     lexicons: Arc<[Lexicon]>,
     sieve: Arc<Sieve>,
+    rules: Arc<Rulebooks>,
     speech: Option<Speech>,
     hanging_up: CancellationToken,
 }
@@ -59,12 +61,13 @@ impl Parts {
     /// `name` tells this process apart from the others that share the database.
     pub async fn connect(config: &Config, name: &str) -> anyhow::Result<Self> {
         let lexicons = lexicons::memory(config.lexicon_dir.as_deref())?;
+        let rules = lexicons::guardrails(config.lexicon_dir.as_deref())?;
         let store = Store::open(config.database_url.reveal(), name).await.context("cannot use the database")?;
         let speech = config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new);
         let ollama = Endpoint::new(&config.ollama_url)?;
         let runner = Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned());
         let others = others(config.anthropic.as_ref(), config.openai.as_ref())?;
-        Self::join(store, ollama, others, runner, speech, lexicons).await
+        Self::join(store, ollama, others, runner, speech, lexicons, rules).await
     }
 
     pub async fn join(
@@ -74,6 +77,7 @@ impl Parts {
         runner: Runner,
         speech: Option<Speech>,
         lexicons: Vec<Lexicon>,
+        rules: Rulebooks,
     ) -> anyhow::Result<Self> {
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
@@ -96,6 +100,7 @@ impl Parts {
             tools: Arc::new(ToolRegistry::builtin()),
             sieve: Arc::new(Sieve::new(&lexicons)),
             lexicons: lexicons.into(),
+            rules: Arc::new(rules),
             speech,
             hanging_up,
         })
@@ -134,6 +139,7 @@ impl Parts {
             self.gateway.clone(),
             self.runner.clone(),
             self.tools.clone(),
+            self.rules.clone(),
         ));
         let learner = Learner {
             conversations: self.store.clone(),

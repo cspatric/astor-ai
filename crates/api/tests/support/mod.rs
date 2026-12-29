@@ -18,7 +18,10 @@ use astor_api::{
     http::{AllowedHosts, router},
     parts::{Parts, others},
 };
-use astor_core::{domain::memory::Lexicon, jobs::Timing};
+use astor_core::{
+    domain::{guardrails::Rulebook, memory::Lexicon},
+    jobs::Timing,
+};
 use astor_store::{Store, WORKER, testing::TestDatabase};
 use axum::Router;
 use serde_json::{Value, json};
@@ -53,9 +56,10 @@ impl Around {
     async fn parts(&self, store: Store) -> Parts {
         let at = |address: &String| Endpoint::new(&address.parse::<Address>().unwrap()).unwrap();
         let (runner, speech) = (Runner::new(at(&self.runner), TOKEN.into()), self.speech.as_ref().map(at));
-        let lexicons = vec![Lexicon::english()];
+        let (lexicons, rules) = (vec![Lexicon::english()], vec![Rulebook::english()].into());
         let others = others(self.anthropic.as_ref(), self.openai.as_ref()).unwrap();
-        Parts::join(store, at(&self.ollama), others, runner, speech.map(Speech::new), lexicons).await.unwrap()
+        let speech = speech.map(Speech::new);
+        Parts::join(store, at(&self.ollama), others, runner, speech, lexicons, rules).await.unwrap()
     }
 }
 
