@@ -46,7 +46,7 @@ async fn a_question_about_something_new_is_answered_with_what_is_found() {
 
     let asked = browser.asked();
     assert_eq!(asked[0], ("/v1/search".to_owned(), json!({ "query": "doom film", "limit": 6 })));
-    let read = |offset| ("/v1/read".to_owned(), json!({ "url": FILM, "offset": offset, "max_chars": 19_659 }));
+    let read = |offset| ("/v1/read".to_owned(), json!({ "url": FILM, "offset": offset, "max_chars": 12_000 }));
     assert_eq!(asked[1..], [read(0), read(4000)]);
 
     let found = results(&events);

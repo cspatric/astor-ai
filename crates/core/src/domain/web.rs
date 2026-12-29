@@ -14,9 +14,9 @@ pub const MOST_RESULTS: usize = 6;
 const LONGEST_TITLE: usize = 160;
 const LONGEST_EXCERPT: usize = 320;
 const LONGEST_DATE: usize = 40;
-/// In characters, about as much as a long article. The model takes a while to
-/// read it, and somebody is waiting.
-const LONGEST_PART: usize = 20_000;
+/// In characters, as much as most articles have. On a laptop, a model reads a
+/// thousand of them in about a second, and somebody is waiting.
+const LONGEST_PART: usize = 12_000;
 
 /// For this long, how old something is says more than its date.
 const RECENT_DAYS: i32 = 60;
