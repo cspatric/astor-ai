@@ -4,7 +4,11 @@
 //! no chats, no files, no keys.
 
 mod error;
+mod fetch;
 mod reach;
+mod recent;
+mod robots;
 
 pub use error::{Failure, Kind};
+pub use fetch::Limits;
 pub use reach::{Internet, Reach};
