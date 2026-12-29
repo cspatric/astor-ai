@@ -19,6 +19,7 @@ Tests do not need Ollama. The ones that do are ignored unless you ask for them, 
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_model -- --ignored --nocapture     # does it call tools well?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_memory -- --ignored --nocapture    # does it learn well?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_internet -- --ignored --nocapture  # does it look things up?
+MODEL=qwen3-coder:30b cargo test -p astor-api --test live_creations -- --ignored --nocapture # does it make what can be shown?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_asides -- --ignored --nocapture    # does it judge itself well?
 just eval --models qwen3-coder:30b                                                            # does it do the job?
 ```
