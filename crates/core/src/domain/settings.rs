@@ -41,6 +41,20 @@ pub struct Settings {
     /// Let the agent search the web and read pages.
     pub web_access: bool,
     pub guardrails: GuardrailSettings,
+    pub roles: Roles,
+}
+
+/// Who does what, by the id of the model. Without a choice it is the most fitting
+/// one on this computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Roles {
+    /// Programs, and works in the folder.
+    pub code: Option<String>,
+    /// Talks about everything else.
+    pub talk: Option<String>,
+    /// Looks at pictures, for itself and for the models that cannot.
+    pub sight: Option<String>,
 }
 
 impl Default for Settings {
@@ -60,6 +74,7 @@ impl Default for Settings {
             learn_about_me: true,
             web_access: true,
             guardrails: GuardrailSettings::default(),
+            roles: Roles::default(),
         }
     }
 }

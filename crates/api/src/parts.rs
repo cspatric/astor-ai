@@ -17,7 +17,8 @@ use astor_core::{
     jobs::{self, Clean, DoRun, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::TurnQueue,
     memory::{Learner, MemoryEngine},
-    ports::{Jobs as _, Judge as _, Signals, StoreResult, Web},
+    ports::{Jobs as _, Judge, Signals, StoreResult, Web},
+    sighted::SightedModel,
 };
 use astor_store::{PostgresSignals, Store};
 use tokio_util::sync::CancellationToken;
@@ -34,7 +35,8 @@ pub struct Parts {
     signals: Arc<dyn Signals>,
     gateway: Arc<ModelGateway>,
     /// The same models, behind the guardrails. It is the only way to them.
-    model: Arc<GuardedModel>,
+    model: Arc<SightedModel>,
+    judge: Arc<dyn Judge>,
     runner: Arc<Runner>,
     tools: Arc<ToolRegistry>,
     lexicons: Arc<[Lexicon]>,
@@ -111,12 +113,19 @@ impl Parts {
             models: ollama,
         };
         let (gateway, rules) = (Arc::new(ModelGateway::new(home, others)), Arc::new(rules));
-        let model = Arc::new(GuardedModel {
+        let judge: Arc<dyn Judge> = Arc::new(judge);
+        let guarded = GuardedModel {
             model: gateway.clone(),
-            judge: Arc::new(judge),
+            judge: judge.clone(),
             rules: rules.clone(),
             settings: store.clone(),
             log: store.clone(),
+        };
+        let model = Arc::new(SightedModel {
+            model: Arc::new(guarded),
+            models: gateway.clone(),
+            files: store.clone(),
+            settings: store.clone(),
         });
         let tools = ToolRegistry::builtin();
         Ok(Self {
@@ -124,6 +133,7 @@ impl Parts {
             signals: Arc::new(signals),
             gateway,
             model,
+            judge,
             runner: Arc::new(runner),
             tools: Arc::new(if browser.is_some() { tools.with_web() } else { tools }),
             sieve: Arc::new(Sieve::new(&lexicons)),
@@ -153,7 +163,7 @@ impl Parts {
             health: self.store.clone(),
             signals: self.signals.clone(),
             model: self.model.clone(),
-            judge: self.model.judge.clone(),
+            judge: self.judge.clone(),
             gateway: self.gateway.clone(),
             tools: self.tools.clone(),
             workspace: self.runner.clone(),

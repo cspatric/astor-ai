@@ -45,6 +45,8 @@ words! {
         Queued = "queued",
         LoadingModel = "loading_model",
         ReadingPrompt = "reading_prompt",
+        /// At a picture, to tell a model that cannot see it what it shows.
+        Looking = "looking",
         /// Before the first word of the answer.
         Thinking = "thinking",
         Writing = "writing",

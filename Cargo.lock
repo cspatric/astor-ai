@@ -179,6 +179,7 @@ dependencies = [
  "astor-core",
  "astor-protocol",
  "async-trait",
+ "base64 0.23.1",
  "futures-util",
  "jiff",
  "percent-encoding",
