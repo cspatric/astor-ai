@@ -65,11 +65,24 @@ fn is_on_another_computer(place: &str) -> bool {
 /// Whether a program talks to another computer, and not to something that is
 /// being developed in this one.
 pub fn is_far(one: &Invocation) -> bool {
-    let mut addresses = one.operands().map(|word| word.text.as_str()).filter(|word| {
-        let is_address = word.contains("://") || word.starts_with("localhost") || word.starts_with('$');
-        is_address || word.split('/').next().is_some_and(|host| host.contains('.') && !host.starts_with('.'))
-    });
-    !addresses.next().is_some_and(is_near)
+    let words = || one.operands().map(|word| word.text.as_str());
+    let mut addresses = words().filter(|word| has_scheme(word)).peekable();
+    if addresses.peek().is_some() {
+        return addresses.any(|address| !is_near(address));
+    }
+    !words().find(|word| is_like_a_host(word)).is_some_and(is_near)
+}
+
+/// `https://example.com`, and not a text with an address somewhere in it.
+fn has_scheme(word: &str) -> bool {
+    word.split_once("://").is_some_and(|(scheme, _)| scheme.bytes().all(|sign| sign.is_ascii_alphabetic()))
+}
+
+/// `localhost:3000`, `example.com/x`, or `$URL`.
+fn is_like_a_host(word: &str) -> bool {
+    let host = word.split([':', '/', '?']).next().unwrap_or_default();
+    let is_name = host.bytes().all(|sign| sign.is_ascii_alphanumeric() || b".-_".contains(&sign));
+    word.starts_with('$') || is_name && (host == "localhost" || host.contains('.') && !host.starts_with('.'))
 }
 
 fn is_near(address: &str) -> bool {
