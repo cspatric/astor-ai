@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use astor_protocol::web::Found;
+use astor_protocol::web::{Found, SearchRequest, SearchResults};
 use async_trait::async_trait;
 use url::Url;
 
@@ -22,8 +22,41 @@ pub trait Engine: Send + Sync + 'static {
     async fn search(&self, query: &str, language: Option<&str>) -> Result<Vec<Found>, Failure>;
 }
 
+/// Looks something up. Models put half of what they look for between quotes, and
+/// then nobody has written just that, so in the end it goes without them.
+pub async fn look_up(engine: &dyn Engine, request: &SearchRequest, limit: usize) -> Result<SearchResults, Failure> {
+    let language = request.language.as_deref();
+    let results = tidy(engine.search(&request.query, language).await?, limit);
+    if results.is_empty()
+        && let Some(loose) = without_quotes(&request.query)
+    {
+        // Nothing was found already, whatever happens to this one.
+        let results = tidy(engine.search(&loose, language).await.unwrap_or_default(), limit);
+        if !results.is_empty() {
+            return Ok(SearchResults { results, instead: Some(loose) });
+        }
+    }
+    Ok(SearchResults { results, instead: None })
+}
+
+/// The same words, each of them once. `None` when there are no exact words in it,
+/// or when it says which ones must not be there.
+fn without_quotes(query: &str) -> Option<String> {
+    let is_quote = |c: char| ['"', '\u{201c}', '\u{201d}', '\u{ab}', '\u{bb}'].contains(&c);
+    if !query.contains(is_quote) || query.contains("-\"") {
+        return None;
+    }
+    let mut words: Vec<&str> = Vec::new();
+    for word in query.split(|c: char| c.is_whitespace() || is_quote(c)).filter(|word| !word.is_empty()) {
+        if !words.iter().any(|known| known.to_lowercase() == word.to_lowercase()) {
+            words.push(word);
+        }
+    }
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 /// Leaves each page once, with an address that can be opened and few words.
-pub fn tidy(found: Vec<Found>, limit: usize) -> Vec<Found> {
+fn tidy(found: Vec<Found>, limit: usize) -> Vec<Found> {
     let mut places = HashMap::new();
     let mut kept: Vec<Found> = Vec::new();
     for one in found {
@@ -59,6 +92,19 @@ mod tests {
 
     fn found(url: &str, excerpt: &str, published: Option<&str>) -> Found {
         Found { title: "T".into(), url: url.into(), excerpt: excerpt.into(), published: published.map(Into::into) }
+    }
+
+    #[test]
+    fn exact_words_become_words() {
+        for (query, expected) in [
+            ("\"climate change\" \"report\" REPORT site:who.int", Some("climate change report site:who.int")),
+            ("\u{201c}bolo de cenoura\u{201d} receita", Some("bolo de cenoura receita")),
+            ("carrot cake cake", None),
+            ("cake -\"with nuts\" \"carrot\"", None),
+            ("\"\"", None),
+        ] {
+            assert_eq!(without_quotes(query).as_deref(), expected, "{query}");
+        }
     }
 
     #[test]

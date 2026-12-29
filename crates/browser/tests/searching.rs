@@ -58,8 +58,12 @@ impl Engines {
     }
 
     async fn search(&self, query: &str, language: Option<&str>) -> Result<Vec<Found>, (u16, String)> {
+        self.look_up(query, language).await.map(|found| found.results)
+    }
+
+    async fn look_up(&self, query: &str, language: Option<&str>) -> Result<SearchResults, (u16, String)> {
         let request = SearchRequest { query: query.into(), language: language.map(str::to_owned), limit: 5 };
-        self.service.ask("/v1/search", &request).await.map(|found: SearchResults| found.results)
+        self.service.ask("/v1/search", &request).await
     }
 
     /// The engines of each question so far.
@@ -157,6 +161,23 @@ async fn others_take_the_place_of_those_that_do_not_answer() {
     assert_eq!(engines.asked(), ["one,two,today", "three,four", "five"], "until there are enough results");
     assert_eq!(engines.search("b", None).await.unwrap().len(), 5);
     assert_eq!(engines.asked()[3..], ["three,five"], "the others are resting");
+}
+
+#[tokio::test]
+async fn exact_words_that_nobody_wrote_are_looked_for_as_words() {
+    let engines = Engines::new(|_| pages(0, &["today"])).await;
+    assert_eq!(engines.look_up("\"a b\" c", None).await, Ok(SearchResults::default()), "finding nothing is an answer");
+    let queries: Vec<_> = engines.questions.lock().unwrap().iter().map(|q| value(q, "q").to_owned()).collect();
+    assert_eq!(queries, ["\"a b\" c", "\"a b\" c", "a b c", "a b c"]);
+
+    let calls = Mutex::new(0);
+    let engines = Engines::new(move |_| {
+        let mut calls = calls.lock().unwrap();
+        *calls += 1;
+        pages(if *calls > 2 { 9 } else { 0 }, &[])
+    });
+    let found = engines.await.look_up("\"a b\" c", None).await.unwrap();
+    assert_eq!((found.results.len(), found.instead.as_deref()), (5, Some("a b c")));
 }
 
 #[tokio::test]

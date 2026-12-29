@@ -11,7 +11,7 @@ use astor_core::domain::{
     prompt::{Block, Message, Role, plain_text},
     web::{self, Moment},
 };
-use astor_protocol::web::Found;
+use astor_protocol::web::{Found, SearchResults};
 use live::{Talk, calls};
 use serde_json::json;
 
@@ -91,6 +91,7 @@ async fn looks_for_opinions_instead_of_making_them_up() {
         ),
     ];
     let moment = Moment { today: "2026-12-29".parse().unwrap(), is_plenty: false };
+    let results = SearchResults { results: results.into(), instead: None };
     let (searched, _) = web::describe_results(&results, 5000, moment);
     let (mut made_up, mut wrong) = (Vec::new(), Vec::new());
     for (said, asks_for_an_opinion) in ABOUT_A_FILM {

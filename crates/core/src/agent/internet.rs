@@ -81,7 +81,7 @@ fn looked_up(thread: &[Message]) -> usize {
 async fn search(web: &dyn Web, call: &Call, max: usize, moment: Moment) -> Result<Reading, WebError> {
     let query = call.input.get("query").and_then(Value::as_str).unwrap_or_default().to_owned();
     let found = web.search(&SearchRequest { query, language: None, limit: web::MOST_RESULTS }).await?;
-    Ok(web::describe_results(&found.results, max, moment))
+    Ok(web::describe_results(&found, max, moment))
 }
 
 async fn read(web: &dyn Web, call: &Call, thread: &[Message], max: usize, moment: Moment) -> Result<Reading, WebError> {

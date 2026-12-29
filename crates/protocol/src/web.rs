@@ -15,6 +15,10 @@ pub struct SearchRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchResults {
     pub results: Vec<Found>,
+    /// What it was looked for with instead, when nobody had written the exact words
+    /// of the query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,7 +17,7 @@ use crate::{
     fetch::Limits,
     reach::Reach,
     read::Reader,
-    search::{Engine, tidy},
+    search::{Engine, look_up},
 };
 
 /// A question or an address, and never more than that.
@@ -66,10 +66,11 @@ async fn search(State(browser): Shared, Json(request): Json<SearchRequest>) -> R
         return Err(Failure::refused("Say what to search for."));
     }
     let started = Instant::now();
-    let found = browser.engine.search(&request.query, request.language.as_deref()).await;
+    let found = look_up(browser.engine.as_ref(), &request, request.limit.min(MOST_RESULTS)).await;
+    let count = found.as_ref().map_or(0, |found| found.results.len());
     // What somebody looks for is not for the log.
-    tracing::info!(found = found.as_ref().map_or(0, Vec::len), ms = started.elapsed().as_millis(), "searched");
-    Ok(Json(SearchResults { results: tidy(found?, request.limit.min(MOST_RESULTS)) }))
+    tracing::info!(found = count, ms = started.elapsed().as_millis(), "searched");
+    found.map(Json)
 }
 
 async fn read(State(browser): Shared, Json(request): Json<ReadRequest>) -> Result<Json<Page>, Failure> {
