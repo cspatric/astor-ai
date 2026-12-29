@@ -22,7 +22,7 @@ pub use context::ContextManager;
 pub use executor::ToolExecutor;
 pub use permissions::PermissionManager;
 
-use context::{Scene, length};
+use context::{Functions, Scene, length};
 
 use crate::{
     domain::{
@@ -31,7 +31,7 @@ use crate::{
         change,
         guardrails::{Category, Rulebooks, Stage},
         message::{Block, NewMessage},
-        progress::{Progress, Step},
+        progress::{self, Progress, Step},
         promise,
         prompt::{self, Role, StopReason, plain_text},
         run::{Delta, Ending, Phase, Run, RunEvent, RunKind, RunStatus},
@@ -197,6 +197,7 @@ impl AgentRuntime {
                     return Err(AgentError::TooManySteps(effort.max_steps()));
                 }
                 Step::Ask => self.ask(work, &scene, &mut budget).await?,
+                Step::Conclude => self.conclude(work, scene, &mut budget).await?,
                 Step::Act => {
                     let halt = self.act(work, &scene, progress, &budget).await?;
                     if halt && work.stopped()?.is_none() {
@@ -222,7 +223,7 @@ impl AgentRuntime {
             Some(leaf) => self.messages.thread(leaf).await?,
             None => Vec::new(),
         };
-        Ok(Scene { conversation, thread, model, settings, aside: None })
+        Ok(Scene { conversation, thread, model, settings, aside: None, functions: Functions::default() })
     }
 
     /// Does what the last message asked for, and saves the results as one
@@ -267,6 +268,36 @@ impl AgentRuntime {
     async fn ask(&self, work: &Work<'_>, scene: &Scene, budget: &mut Budget) -> Result<(), AgentError> {
         let started = Instant::now();
         let written = self.write(work, scene, budget).await?;
+        self.keep(work, scene, written, started).await
+    }
+
+    /// Has the model answer with what it has, because its functions lead nowhere.
+    async fn conclude(&self, work: &Work<'_>, scene: Scene, budget: &mut Budget) -> Result<(), AgentError> {
+        let started = Instant::now();
+        let mut scene = Scene { aside: Some(progress::CONCLUDE), functions: Functions::Withheld, ..scene };
+        let mut written = self.write(work, &scene, budget).await?;
+        if written.stop_reason == StopReason::ToolUse && !scene.model.is_remote {
+            // It called one all the same. What it does not know, it cannot call.
+            scene.functions = Functions::Hidden;
+            written = self.write(work, &scene, budget).await?;
+        }
+        if written.stop_reason == StopReason::ToolUse {
+            if plain_text(&written.blocks).trim().is_empty() {
+                return Err(AgentError::Stuck);
+            }
+            written.blocks.retain(|block| !matches!(block, prompt::Block::ToolUse { .. }));
+            written = Completion { raw: None, stop_reason: StopReason::EndTurn, ..written };
+        }
+        self.keep(work, &scene, written, started).await
+    }
+
+    async fn keep(
+        &self,
+        work: &Work<'_>,
+        scene: &Scene,
+        written: Completion,
+        started: Instant,
+    ) -> Result<(), AgentError> {
         let nothing = written.stop_reason == StopReason::Cancelled && written.blocks.is_empty();
         if nothing || work.stop.is_out_of_hands() {
             return Ok(());
@@ -334,10 +365,19 @@ impl AgentRuntime {
         let length = length(&request);
         work.emit(RunEvent::MessageStart { model: request.model.clone() });
         let sorting = request.sorting(&unasked::REQUESTS);
-        let mut completion =
-            self.model.complete(request, work.stop.token(), &mut |written| work.emit(written.into())).await?;
+        // Apart, because a model that may not call anything is stopped when it does.
+        let (hush, may_call) = (work.stop.token().child_token(), scene.functions == Functions::Offered);
+        let mut on_written = |written: Written| match written {
+            Written::Start { block: prompt::Block::ToolUse { .. }, .. } if !may_call => hush.cancel(),
+            _ if hush.is_cancelled() && !work.stop.token().is_cancelled() => {}
+            written => work.emit(written.into()),
+        };
+        let mut completion = self.model.complete(request, &hush, &mut on_written).await?;
+        if hush.is_cancelled() && !work.stop.token().is_cancelled() {
+            completion.stop_reason = StopReason::ToolUse;
+        }
         budget.calibrate(length, completion.usage.input_tokens);
-        if self.only_wanted_words(work, scene, &completion, sorting).await {
+        if may_call && self.only_wanted_words(work, scene, &completion, sorting).await {
             completion = say_instead(completion, |written| work.emit(written.into()));
         }
         let delta = Ending { stop_reason: completion.stop_reason, stop_details: completion.refusal.clone() };

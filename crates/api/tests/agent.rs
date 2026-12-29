@@ -2,7 +2,7 @@
 
 mod support;
 
-use astor_core::domain::promise::REMINDER;
+use astor_core::domain::{progress::CONCLUDE, promise::REMINDER};
 use serde_json::{Value, json};
 use support::{
     Setup, TestApp, eventually,
@@ -316,8 +316,45 @@ async fn a_model_going_in_circles_is_stopped() {
     let chat = app.conversation("auto").await;
     let events = app.exchange(&chat, "read it").await;
     assert_eq!((status(&events), problem(&events)), ("failed", "stuck"));
-    assert!(app.model.turns().len() <= 6);
-    assert!(app.model.turns().last().unwrap().contains("already made this exact call"));
+    let turns = app.model.turns();
+    assert_eq!(turns.len(), 7, "three times it is done, twice it is refused, and twice it may still answer");
+    assert!(turns[6].contains("already made this exact call"));
+}
+
+#[tokio::test]
+async fn a_model_that_gets_nowhere_answers_with_what_it_has() {
+    let app = TestApp::new().await;
+    let read = || Reply::call("read_file", &[("path", "info.md")]);
+    let says = |turn: &str| (turn.contains(CONCLUDE), turn.contains("<name>read_file</name>"));
+    // It listens, or it has to be told twice, and then it does not even know that there are functions.
+    for (calls, last) in [(5, vec![(true, true)]), (6, vec![(true, true), (true, false)])] {
+        app.model.forget();
+        app.model.will_reply((0..calls).map(|_| read()).chain([Reply::text("It has old content.")]));
+        let chat = app.conversation("auto").await;
+        assert_eq!(status(&app.exchange(&chat, "read it").await), "completed");
+        let told: Vec<_> = app.model.turns().iter().map(|turn| says(turn)).collect();
+        assert_eq!((&told[..5], &told[5..]), (&[(false, true); 5][..], &last[..]));
+        let saved = app.get(&chat).await;
+        let answer = saved["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(answer["content"], json!([{ "type": "text", "text": "It has old content." }]));
+        assert_eq!(answer["stop_reason"], "end_turn");
+        assert!(!saved.to_string().contains(CONCLUDE), "nobody wrote that");
+    }
+}
+
+#[tokio::test]
+async fn what_it_says_while_it_goes_on_calling_is_better_than_nothing() {
+    let app = TestApp::new().await;
+    let read = || Reply::call("read_file", &[("path", "info.md")]);
+    let insists = || Reply::text("It has old content. Let me look again.").and(&read());
+    app.model.will_reply((0..5).map(|_| read()).chain([insists(), insists()]));
+    let chat = app.conversation("auto").await;
+    let events = app.exchange(&chat, "read it").await;
+    assert_eq!((status(&events), app.model.turns().len()), ("completed", 7));
+    let saved = app.get(&chat).await;
+    let answer = saved["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(answer["content"].as_array().unwrap().len(), 1);
+    assert!(answer["content"][0]["text"].as_str().unwrap().starts_with("It has old content."));
 }
 
 #[tokio::test]
@@ -563,12 +600,12 @@ async fn what_was_done_before_a_failure_is_not_forgotten() {
     let app = TestApp::new().await;
     let read = || Reply::call("read_file", &[("path", "info.md")]);
     let command = Reply::call("run_command", &[("command", "echo once | tee -a log.txt")]);
-    app.model.will_reply([read(), read(), read(), read(), command.and(&read())]);
+    app.model.will_reply([read(), read(), read(), read(), command.and(&read()).and(&read()), read(), read()]);
     let chat = app.conversation("auto").await;
     assert_eq!(problem(&app.exchange(&chat, "read it").await), "stuck");
     let messages = app.get(&chat).await["messages"].take();
     let results = messages.as_array().unwrap().last().unwrap()["content"].as_array().unwrap().clone();
-    assert_eq!(results.iter().map(|result| result["is_error"] == true).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(results.iter().map(|result| result["is_error"] == true).collect::<Vec<_>>(), [false, true, true]);
     app.exchange(&chat, "go on").await;
     assert!(app.model.turns().pop().unwrap().contains("once\n[exit code: 0]"));
 

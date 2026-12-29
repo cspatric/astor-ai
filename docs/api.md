@@ -95,7 +95,7 @@ a message is sending another one with the same `parent_id`, so the old one is st
 | `thinking` | `thinking`, what the model thought before the rest, and `duration_ms`, for how long. It always comes first, and is not part of the answer: it is not exported, found by a search, or read out loud |
 | `attachment` | `name` and `text` of a file that came with the message |
 | `tool_use` | `id`, `name`, and `input` of something the model wants done. With a `defect`, it is not trusted as it is: `cut_off` and `unreadable` calls are refused, and a `quoted` one, which may be only an example, always needs permission to change anything |
-| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `sources`, the pages that it comes from, each with its `url` and `title`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
+| `tool_result` | `tool_use_id`, `content`, `is_error`, and `duration_ms`. When they apply, also `change` (`id`, `path`, `kind`, `added`, `removed`), `exit_code`, `timed_out`, `dead_end` (`no_engine`, `offline`, `enough`, `repeated`), `sources`, the pages that it comes from, each with its `url` and `title`, `denied`, and `blocked`, the [warning](#guardrails) for which it was not done and nobody was asked |
 | `review` | `changes`, a diff that the agent gives back to the model for it to check its own work |
 
 When something is [declined](#guardrails), the `stop_reason` is `refusal`, and `stop_details` has the `category`, an
@@ -453,5 +453,5 @@ of an answer that failed looks the same, without `type`.
 | 502 | `api_error` | `model_failed`, `model_unauthorized`, `answer_incomplete`, `speech_failed` |
 | 503 | `overloaded_error` | `model_unreachable`, `model_rate_limited`, `model_busy`, `runner_unreachable`, `speech_unreachable`, `database_unavailable` |
 
-An answer can also fail with `stuck`, when the model keeps repeating itself, with `too_many_steps`, or with
-`nothing_to_summarize`, when a conversation is too short to be summarized.
+An answer can also fail with `stuck`, when the model gets nowhere and does not answer either, with `too_many_steps`, or
+with `nothing_to_summarize`, when a conversation is too short to be summarized.

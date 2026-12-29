@@ -5,6 +5,7 @@ mod support;
 
 use std::{sync::Arc, time::Instant};
 
+use astor_core::domain::progress::CONCLUDE;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use support::{Setup, TestApp, browser::Browser, eventually, model::Reply, of_kind, status};
@@ -303,6 +304,29 @@ async fn what_cannot_be_read_is_explained_to_the_model() {
     assert!(content[1].starts_with("Error: that is not the address of a page."), "{}", content[1]);
     assert!(content[2].starts_with("Nothing was found."), "{}", content[2]);
     assert_eq!((status(&events), browser.asked().len()), ("completed", 2));
+}
+
+#[tokio::test]
+async fn when_nobody_answers_the_searches_the_user_still_gets_an_answer() {
+    let (app, browser) = online().await;
+    let search = |query| Reply::call("web_search", &[("query", query)]);
+    browser.will_find(&[("Doom, a review", FILM, "It opened on Thursday.")]);
+    for _ in 0..3 {
+        browser.will_refuse(StatusCode::SERVICE_UNAVAILABLE, "No search engine is answering, so do not search again.");
+    }
+    app.model.will_reply([
+        search("doom film"),
+        search("doom site:a.example").and(&search("doom site:b.example")).and(&search("doom site:c.example")),
+        Reply::text("It opened on Thursday, and I could not find more."),
+    ]);
+    let chat = app.conversation("ask").await;
+    let events = app.exchange(&chat, "Tell me all about Doom").await;
+    let dead_ends: Vec<_> = results(&events).iter().map(|result| result["dead_end"].clone()).collect();
+    assert_eq!(dead_ends, [Value::Null, json!("no_engine"), json!("no_engine"), json!("no_engine")]);
+    assert_eq!(status(&events), "completed");
+    let turns = app.model.turns();
+    assert_eq!(turns.iter().map(|turn| turn.contains(CONCLUDE)).collect::<Vec<_>>(), [false, false, true]);
+    assert!(turns[2].contains("It opened on Thursday.") && turns[2].contains("do not search again"), "{}", turns[2]);
 }
 
 #[tokio::test]

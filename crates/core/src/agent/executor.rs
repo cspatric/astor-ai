@@ -18,7 +18,7 @@ use crate::{
         conversation::Conversation,
         diagram, diff,
         guardrails::{Category, Warning},
-        message::{Block, Call, ChangeSummary, Defect, Message, ResultDetails},
+        message::{Block, Call, ChangeSummary, DeadEnd, Defect, Message, ResultDetails},
         output,
         progress::Progress,
         run::{Phase, RunEvent},
@@ -28,7 +28,7 @@ use crate::{
     stop::Reason,
 };
 
-/// One more gets a warning instead, and the one after that ends the run.
+/// One more gets a warning instead.
 const MAX_IDENTICAL_CALLS: usize = 3;
 
 pub struct ToolExecutor {
@@ -64,7 +64,7 @@ impl ToolExecutor {
             let done = if times < MAX_IDENTICAL_CALLS {
                 self.execute(work, scene, &call, budget).await?
             } else {
-                Some(refused(&call, "you already made this exact call several times. Do something different, or stop."))
+                Some(repeated(&call))
             };
             let Some(Executed { result, halt }) = done else { break };
             progress.repeated(&call);
@@ -73,9 +73,6 @@ impl ToolExecutor {
             }
             work.emit(RunEvent::ToolResult { result: Box::new(result.clone()) });
             results.push(result);
-            if times > MAX_IDENTICAL_CALLS {
-                return Err(AgentError::Stuck);
-            }
             if halt {
                 return Ok(true);
             }
@@ -257,6 +254,12 @@ fn show_diagram(call: &Call) -> ToolOutcome {
 /// The call did not run, and the model is told why so that it can do better.
 fn refused(call: &Call, reason: &str) -> Executed {
     Executed { result: failure(call, format!("Error: {reason}"), ResultDetails::default()), halt: false }
+}
+
+fn repeated(call: &Call) -> Executed {
+    let content = "Error: you already made this exact call several times. Do something different, or stop.".to_owned();
+    let details = ResultDetails { dead_end: Some(DeadEnd::Repeated), ..ResultDetails::default() };
+    Executed { result: failure(call, content, details), halt: false }
 }
 
 /// A guardrail stopped the call. Models look for other ways to do what they were

@@ -7,6 +7,9 @@ pub enum WebError {
     /// This search or this page did not work out, and why.
     #[error("{0}")]
     Refused(String),
+    /// There is nobody to ask for a search, whatever it is about.
+    #[error("{0}")]
+    NoEngine(String),
     #[error(
         "the internet cannot be reached now, so do not try again. Tell the user that you could not look it up, and \
          that what you know may be out of date."

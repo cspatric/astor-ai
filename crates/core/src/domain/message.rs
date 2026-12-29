@@ -110,7 +110,25 @@ pub struct ResultDetails {
     /// The pages that it found or read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<Source>,
+    /// Why nothing came of it, when trying again would not change that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dead_end: Option<DeadEnd>,
     pub duration_ms: u64,
+}
+
+/// The result has the words for the model. This is for whoever shows it to a
+/// person, and tells when a model is getting nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeadEnd {
+    /// No search engine is answering for now.
+    NoEngine,
+    /// The internet cannot be reached.
+    Offline,
+    /// Too much was looked up for one answer already.
+    Enough,
+    /// The same call was made before, with the same result.
+    Repeated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -35,6 +35,19 @@ pub(super) struct Scene {
     pub settings: Settings,
     /// Said to the model after the thread, for one step only, and never kept.
     pub aside: Option<&'static str>,
+    pub functions: Functions,
+}
+
+/// What the model may do in the next step.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Functions {
+    #[default]
+    Offered,
+    /// It reads about them as before, so that it does not have to read everything
+    /// again, but it is stopped when it begins to call one.
+    Withheld,
+    /// It does not know that there are any.
+    Hidden,
 }
 
 impl Scene {
@@ -55,7 +68,10 @@ pub struct ContextManager {
 
 impl ContextManager {
     pub(super) fn request(&self, scene: &Scene, compaction: Option<&Compaction>, budget: &Budget) -> Request {
-        let tools = self.tools.offered(scene.conversation.mode, scene.settings.web_access);
+        let tools = match scene.functions {
+            Functions::Hidden => Arc::default(),
+            _ => self.tools.offered(scene.conversation.mode, scene.settings.web_access),
+        };
         let system = system_prompt(&tools, &scene.settings.custom_instructions);
         let mut messages = prompt(&scene.thread, compaction, &scene.model.id);
         messages.extend(scene.aside.map(prompt::Message::user));

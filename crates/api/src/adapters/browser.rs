@@ -9,6 +9,7 @@ use astor_protocol::{
     web::{Page, ReadRequest, SearchRequest, SearchResults},
 };
 use async_trait::async_trait;
+use reqwest::StatusCode;
 use serde::{Serialize, de::DeserializeOwned};
 
 use super::Endpoint;
@@ -32,7 +33,8 @@ impl Browser {
         // Whatever the status, it explains itself. Only something else on the way
         // would answer without a word for the model.
         let refusal: ErrorBody = response.json().await.map_err(|_| unreachable(status))?;
-        Err(WebError::Refused(refusal.error))
+        let is_for_all = status == StatusCode::SERVICE_UNAVAILABLE;
+        Err(if is_for_all { WebError::NoEngine(refusal.error) } else { WebError::Refused(refusal.error) })
     }
 }
 

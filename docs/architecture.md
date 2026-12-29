@@ -175,8 +175,11 @@ calling. The model has eleven tools: read, list, find, search, edit, write, dele
   safe: it refuses to erase something newer.
 - **Effort** buys real things, since most of these models do not think before they answer: more steps, a plan first, and
   one or two rounds of the model reviewing its own diff. [Those that do](#models-that-think) also get more time for it.
-- **Going in circles is noticed.** The same call may run three times with no file changed in between. The fourth time,
-  the model gets a warning instead, and the fifth ends the run.
+- **Going in circles ends in an answer.** The same call may run three times with no file changed in between. From the
+  fourth on, the model gets a warning instead. That is a dead end, and so is a search when no engine answers, or one more
+  after far too many. Two in a row and the model has to answer with what it has: it is told so, and it is stopped when it
+  begins to call something. If it does, it is asked once more, in a prompt without any function. Before this, a small
+  model that had been told to stop searching went on for 40 more searches, and the user got nothing.
 - **An announcement is not an answer.** Small models say what they are going to do, and end their turn there. So after a
   short message that calls nothing and is not a question, a model on this computer is asked what kind of message it was.
   It is asked apart from the conversation: in the middle of it, with every function at hand, the smaller Qwen3-Coder

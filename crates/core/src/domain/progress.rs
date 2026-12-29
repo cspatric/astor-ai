@@ -8,16 +8,29 @@ use uuid::Uuid;
 
 use crate::domain::{
     conversation::Effort,
-    message::{Block, Call, Message, ResultDetails, visible_text},
+    message::{Block, Call, DeadEnd, Message, visible_text},
     promise,
     prompt::{Role, StopReason},
 };
+
+/// When a model gets this far without anything to show for it, going on would only
+/// be more of the same.
+const NOWHERE: usize = 2;
+
+/// Said to a model that is getting nowhere, along with taking its functions away.
+/// Without it, one that sees its last calls fail makes them again, and again.
+pub const CONCLUDE: &str = "No function can be called from here on, so there is nothing else to look up or to do for \
+                            now. Write the answer, in the language of the user, with what you have found or done so \
+                            far, and say plainly what you could not find or do. Do not make anything up, and do not \
+                            announce anything else.";
 
 /// What a run does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     /// Have the model write the next message.
     Ask,
+    /// Have it answer with what it has, without its functions.
+    Conclude,
     /// Do what the model asked for.
     Act,
     /// Have the model go over its own changes.
@@ -38,6 +51,8 @@ pub struct Progress {
     pub unreviewed: Vec<Uuid>,
     /// Calls that nobody has answered.
     pub pending: Vec<Call>,
+    /// Calls that led nowhere, since the last one that did lead somewhere.
+    dead_ends: usize,
     /// The model wrote last, and said all it had to say.
     settled: bool,
     /// The model wrote last.
@@ -70,8 +85,13 @@ impl Progress {
                         progress.reviews += 1;
                         progress.unreviewed.clear();
                     }
-                    Block::ToolResult { details: ResultDetails { change: Some(change), .. }, .. } => {
-                        progress.unreviewed.push(change.id);
+                    Block::ToolResult { details, .. } => {
+                        progress.unreviewed.extend(details.change.as_ref().map(|change| change.id));
+                        progress.dead_ends = match details.dead_end {
+                            None => 0,
+                            Some(DeadEnd::Enough) => NOWHERE,
+                            Some(_) => progress.dead_ends + 1,
+                        };
                     }
                     _ => {}
                 }
@@ -82,10 +102,13 @@ impl Progress {
     }
 
     pub fn next(&self, effort: Effort) -> Step {
+        let is_nowhere = self.dead_ends >= NOWHERE;
         if !self.answered {
-            Step::Ask
+            if is_nowhere { Step::Conclude } else { Step::Ask }
         } else if !self.pending.is_empty() {
             Step::Act
+        } else if is_nowhere {
+            Step::Finish
         } else if self.settled && !self.unreviewed.is_empty() && self.reviews < effort.reviews() {
             Step::Review
         } else if self.settled && self.may_be_a_promise {
@@ -140,7 +163,7 @@ mod tests {
     use super::*;
     use crate::domain::{
         diff::DiffStat,
-        message::ChangeSummary,
+        message::{ChangeSummary, ResultDetails},
         thread::tests::{call, message, result, text},
     };
 
@@ -182,6 +205,33 @@ mod tests {
         thread.push(of_run(run, Role::User, vec![Block::Review { changes: "+a".into() }]));
         let progress = Progress::of(&thread, run);
         assert_eq!((progress.reviews, progress.unreviewed.len()), (1, 0));
+    }
+
+    #[test]
+    fn a_model_that_gets_nowhere_is_told_to_answer() {
+        let run = Uuid::now_v7();
+        let led = |dead_end| Block::ToolResult {
+            tool_use_id: "t".into(),
+            content: "…".into(),
+            is_error: true,
+            details: ResultDetails { dead_end, ..ResultDetails::default() },
+        };
+        let next = |results: &[Option<DeadEnd>]| {
+            let results = results.iter().map(|dead_end| of_run(run, Role::User, vec![led(*dead_end)]));
+            let turns = results.flat_map(|result| [of_run(run, Role::Assistant, vec![call("t")]), result]);
+            let mut thread: Vec<_> = turns.collect();
+            let before = Progress::of(&thread, run).next(Effort::Medium);
+            let answer = of_run(run, Role::Assistant, vec![text("I will look again.")]);
+            thread.push(Message { stop_reason: Some(StopReason::EndTurn), ..answer });
+            (before, Progress::of(&thread, run).next(Effort::Medium))
+        };
+        let (engine, again, enough) = (Some(DeadEnd::NoEngine), Some(DeadEnd::Repeated), Some(DeadEnd::Enough));
+        for results in [&[engine, engine][..], &[None, again, engine], &[enough]] {
+            assert_eq!(next(results), (Step::Conclude, Step::Finish), "{results:?}");
+        }
+        for results in [&[None, None, None][..], &[engine], &[again, None, again]] {
+            assert_eq!(next(results), (Step::Ask, Step::Confirm), "{results:?}");
+        }
     }
 
     #[test]

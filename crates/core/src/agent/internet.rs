@@ -13,7 +13,7 @@ use crate::{
         addresses,
         conversation::Effort,
         guardrails::{Reason, has_key},
-        message::{Call, Message, ResultDetails},
+        message::{Call, DeadEnd, Message, ResultDetails},
         web::{self, Moment, Reading},
     },
     ports::{Web, WebError},
@@ -53,20 +53,35 @@ pub(super) async fn look_up(
     let (plenty, so_far) = (appetite.effort.plenty_of_lookups(), looked_up(thread));
     let moment = Moment { today: jiff::ZonedDateTime::now().date(), is_plenty: so_far >= plenty };
     let max = appetite.max_bytes;
+    if so_far > FAR_TOO_MUCH * plenty {
+        return Some(nothing("nothing else is looked up for this answer.", Some(DeadEnd::Enough), moment));
+    }
     let looking = async {
-        if so_far > FAR_TOO_MUCH * plenty {
-            Err(WebError::Refused("nothing else is looked up for this answer.".to_owned()))
-        } else if call.name == tool::WEB_SEARCH {
+        if call.name == tool::WEB_SEARCH {
             search(web, call, max, moment).await
         } else {
             read(web, call, thread, max, moment).await
         }
     };
-    let ((content, sources), is_error) = match stop.run_until_cancelled(looking).await? {
-        Ok(reading) => (reading, false),
-        Err(error) => ((web::describe_failure(&error.to_string(), moment), Vec::new()), true),
-    };
-    Some((ToolOutcome { content, is_error, change: None }, ResultDetails { sources, ..ResultDetails::default() }))
+    Some(match stop.run_until_cancelled(looking).await? {
+        Ok((content, sources)) => {
+            let details = ResultDetails { sources, ..ResultDetails::default() };
+            (ToolOutcome { content, is_error: false, change: None }, details)
+        }
+        Err(error) => {
+            let dead_end = match error {
+                WebError::NoEngine(_) => Some(DeadEnd::NoEngine),
+                WebError::Unreachable => Some(DeadEnd::Offline),
+                WebError::Refused(_) => None,
+            };
+            nothing(&error.to_string(), dead_end, moment)
+        }
+    })
+}
+
+fn nothing(reason: &str, dead_end: Option<DeadEnd>, moment: Moment) -> (ToolOutcome, ResultDetails) {
+    let content = web::describe_failure(reason, moment);
+    (ToolOutcome { content, is_error: true, change: None }, ResultDetails { dead_end, ..ResultDetails::default() })
 }
 
 /// Searches and pages asked for since the user last wrote, up to this one.
