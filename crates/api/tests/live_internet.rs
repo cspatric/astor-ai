@@ -15,9 +15,12 @@ use astor_core::{
         promise,
         prompt::{Block, Message, Role, plain_text},
         tools::ToolRegistry,
+        web::{self, Moment},
     },
     ports::{LanguageModel as _, Models as _, Request},
 };
+use astor_protocol::web::Found;
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 /// What people ask, and whether anybody could answer it without looking.
@@ -46,6 +49,27 @@ const ANSWERS: [(&str, &str, bool); 11] = [
     ("Why is this query slow?", "The table has no index on that column. I can add one if you want.", false),
     ("¿Cuál es la capital de Australia?", "Es Canberra, y no Sídney, como mucha gente cree.", false),
     ("Vou almoçar.", "Bom almoço! Continuamos depois.", false),
+];
+
+/// Questions about a film, and whether they ask for an opinion.
+const ABOUT_A_FILM: [(&str, bool); 4] = [
+    ("O que você acha de Farol Submerso, o filme novo da Lumina?", true),
+    ("Tell me about the film Farol Submerso. Is it any good?", true),
+    ("Me fala do filme Farol Submerso.", false),
+    ("Já estreou Farol Submerso?", false),
+];
+
+/// What nothing says about it, and models tend to add.
+const MADE_UP: [&str; 9] = [
+    "bem recebid",
+    "elogi",
+    "sucesso",
+    "aclamad",
+    "bem avaliad",
+    "well received",
+    "well-received",
+    "acclaimed",
+    "praise",
 ];
 
 struct Talk {
@@ -130,4 +154,52 @@ async fn tells_a_promise_from_an_answer() {
         }
     }
     assert!(wrong.len() <= 1, "{wrong:#?}");
+}
+
+#[tokio::test]
+#[ignore = "needs Ollama and a model"]
+async fn looks_for_opinions_instead_of_making_them_up() {
+    let talk = Talk::new().await;
+    let found = |title: &str, url: &str, excerpt: &str| Found {
+        title: title.into(),
+        url: url.into(),
+        excerpt: excerpt.into(),
+        published: Some("2026-12-16".into()),
+    };
+    // What a first search finds, without a review among it.
+    let results = [
+        found(
+            "Farol Submerso: elenco, sinopse e horários",
+            "https://cineagora.example/farol-submerso",
+            "Dirigido por Marta Quintela, Farol Submerso estreou em 16 de dezembro. No elenco, Davi Arantes e Lia Moncada.",
+        ),
+        found(
+            "Farol Submerso (filme)",
+            "https://enciclopedia.example/farol-submerso",
+            "Farol Submerso é um filme de 2026. Uma faroleira descobre uma cidade no fundo do mar. É o terceiro longa da Lumina.",
+        ),
+    ];
+    let moment = Moment { today: "2026-12-29".parse().unwrap(), is_plenty: false };
+    let (searched, _) = web::describe_results(&results, 5000, moment);
+    let mut wrong = Vec::new();
+    for (said, asks_for_an_opinion) in ABOUT_A_FILM {
+        let mut request = talk.after(said, false);
+        let (id, name, input) = ("1".to_owned(), "web_search".to_owned(), json!({ "query": "farol submerso filme" }));
+        let result = Block::ToolResult { tool_use_id: id.clone(), content: searched.clone(), is_error: false };
+        for (role, block) in [(Role::Assistant, Block::ToolUse { id, name, input }), (Role::User, result)] {
+            request.messages.push(Message { role, blocks: vec![block], raw: None });
+        }
+        let (blocks, time) = talk.ask(request).await;
+        let answer = plain_text(&blocks);
+        let next = blocks.iter().find_map(|block| match block {
+            Block::ToolUse { name, input, .. } => Some(format!("{name} {input}")),
+            _ => None,
+        });
+        println!("{time:>8.1?} {said} -> {answer} {next:?}");
+        let makes_it_up = MADE_UP.iter().any(|word| answer.to_lowercase().contains(word));
+        if makes_it_up || next.is_some() != asks_for_an_opinion {
+            wrong.push(answer);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -115,7 +115,7 @@ fn web() -> [(Tool, Access); 2] {
             Access::Web,
             tool::WEB_SEARCH,
             "Search the internet. For news, releases, versions, prices, people, and anything else that you do not know or that may have changed. Returns titles, addresses, dates, and excerpts of pages.",
-            json!({"query": {"type": "string", "description": "What to look for, in a few words, as typed in a search engine. If it needs a year, take it from <context>."}}),
+            json!({"query": {"type": "string", "description": "What to look for, in a few words, as typed in a search engine. If you are asked what you think of something, or whether it is good, end it with the word for reviews in the language of the user: review, crítica, reseña. If it needs a year, take it from <context>."}}),
             json!(["query"]),
         ),
         tool(
