@@ -15,6 +15,7 @@ path = "src/main.rs"
 astor-core.workspace = true
 astor-protocol.workspace = true
 astor-store.workspace = true
+anthropic.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum = { workspace = true, features = ["macros"] }
