@@ -318,7 +318,10 @@ mod tests {
                 "find . -name id_rsa -exec cat {} \\;",
                 "git show HEAD:.env",
                 "dd if=.env of=x; head .env",
+                "cat \"My App/.env\"",
+                "head -3 < 'My App/.env'",
                 "grep -A 2 KEY .env",
+                "grep -he KEY \"My App/.env\"",
                 "rg -g '.env*' KEY",
                 "git grep KEY .env",
                 "git log -p -- .env",
@@ -348,6 +351,7 @@ mod tests {
             ],
         );
         all_are(WritesASecret, &["echo A=1 >> .env", "cp .env.example .env", "sed -i s/a/b/ .env", "mv .env .env.old"]);
+        all_are(WritesASecret, &["echo A=1 > 'My App/.env'", "cp .env.example 'My App/.env'", "cp 'My App/.env' old/"]);
     }
 
     #[test]

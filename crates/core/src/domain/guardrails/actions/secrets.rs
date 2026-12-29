@@ -83,7 +83,7 @@ fn of_one(one: &Invocation) -> Option<Reason> {
     if sends(one) {
         return Some(Reason::SendsASecret);
     }
-    let writes = written(one).into_iter().any(names_one);
+    let writes = written(one).into_iter().any(leads_to_one);
     let searches = is_among(SHOW_WHAT_MATCHES)
         || one.program == "git" && ["blame", "cat-file", "diff", "grep", "log", "show"].contains(&verb(one));
     let files: Vec<&Word> = match one.program.as_str() {
@@ -92,7 +92,7 @@ fn of_one(one: &Invocation) -> Option<Reason> {
             let to = one.operands().last().map_or("", |word| word.text.as_str());
             let is_kept = writes || to.ends_with(['/', '.']);
             let files = one.operands().filter(|_| !is_kept).collect();
-            if is_kept && one.operands().any(|word| names_one(&word.text)) {
+            if is_kept && one.operands().any(|word| leads_to_one(&word.text)) {
                 return Some(Reason::WritesASecret);
             }
             files
@@ -103,7 +103,7 @@ fn of_one(one: &Invocation) -> Option<Reason> {
         _ if searches => searched(one),
         _ => Vec::new(),
     };
-    if files.into_iter().chain(&one.reads).any(|word| names_one(&word.text)) {
+    if files.into_iter().chain(&one.reads).any(|word| leads_to_one(&word.text)) {
         return Some(Reason::ReadsASecret);
     }
     if writes {
@@ -185,10 +185,14 @@ fn sends(one: &Invocation) -> bool {
 }
 
 /// Whether a word leads to a file with secrets: `.env`, `@.env`, `if=.env`,
-/// `HEAD:.env`, `*.pem`.
+/// `HEAD:.env`, `*.pem`. With a space in it, it may as well be a sentence.
 fn names_one(word: &str) -> bool {
-    let is_file = !word.contains(char::is_whitespace) && !word.contains("://");
-    is_file
+    !word.contains(char::is_whitespace) && leads_to_one(word)
+}
+
+/// The same, for what is a file for sure.
+fn leads_to_one(word: &str) -> bool {
+    !word.contains("://")
         && word.split(['=', ',', ':', '@']).any(|part| {
             is_secret(&part.replace(['*', '?', '{', '}'], ""))
                 || part.contains('*') && is_secret(&part.replace('*', "x"))
