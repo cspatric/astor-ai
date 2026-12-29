@@ -175,7 +175,12 @@ fn opens_a_back_door(line: &[Invocation], one: &Invocation) -> bool {
         _ => one.runs_its_input() && upstream(line, one.fed_by).any(talks),
     };
     let code = || one.code().or(one.input.as_ref()).filter(|_| one.is_interpreter());
-    words().any(|word| ["/dev/tcp/", "/dev/udp/", "stratum+"].iter().any(|sign| word.contains(sign)))
+    // To a program of this computer, it is only a way to know that it is there.
+    let leaves = |word: &str| {
+        let mut places = ["/dev/tcp/", "/dev/udp/"].iter().filter_map(|sign| word.split_once(sign));
+        places.any(|(_, place)| !["localhost/", "127.0.0.1/"].iter().any(|here| place.starts_with(here)))
+    };
+    words().any(|word| leaves(word) || word.contains("stratum+"))
         || is_connected()
         || code().is_some_and(|code| REMOTE_SHELL.is_match(&code.text))
 }
