@@ -58,7 +58,7 @@ pub fn others(anthropic: Option<&Remote>, openai: Option<&Remote>) -> anyhow::Re
 impl Parts {
     /// `name` tells this process apart from the others that share the database.
     pub async fn connect(config: &Config, name: &str) -> anyhow::Result<Self> {
-        let lexicons = lexicons::load(config.lexicon_dir.as_deref())?;
+        let lexicons = lexicons::memory(config.lexicon_dir.as_deref())?;
         let store = Store::open(config.database_url.reveal(), name).await.context("cannot use the database")?;
         let speech = config.speech_url.as_ref().map(Endpoint::new).transpose()?.map(Speech::new);
         let ollama = Endpoint::new(&config.ollama_url)?;
