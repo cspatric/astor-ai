@@ -29,7 +29,7 @@ use crate::{
         Kind, Problem,
         budget::Budget,
         change,
-        guardrails::Rulebooks,
+        guardrails::{Category, Rulebooks},
         message::{Block, NewMessage},
         progress::{Progress, Step},
         promise,
@@ -336,7 +336,8 @@ impl AgentRuntime {
         for id in unreviewed {
             changes.push(self.changes.get(*id).await?.file);
         }
-        let changes = shorten(&change::as_patch(changes), budget.tool_output_bytes());
+        let hides_secrets = scene.settings.guardrails.covers(Category::Secrets);
+        let changes = shorten(&change::as_patch(changes, hides_secrets), budget.tool_output_bytes());
         let message = NewMessage::from_user(scene.conversation.active_leaf_id, vec![Block::Review { changes }]);
         Ok(self.save(work, message).await?)
     }

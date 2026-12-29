@@ -64,6 +64,23 @@ async fn passwords_never_reach_the_model() {
 }
 
 #[tokio::test]
+async fn a_review_does_not_show_what_is_in_a_file_with_passwords() {
+    let app = TestApp::new().await;
+    std::fs::write(app.path(".env"), "PASSWORD=hunter2\nPORT=1\n").unwrap();
+    let write = |path, content| Reply::call("write_file", &[("path", path), ("content", content)]);
+    app.model.will_reply([write(".env", "PORT=2"), write("info.md", "flower"), Reply::text("Ready.")]);
+    let chat = app.start(json!({ "mode": "auto", "effort": "high" })).await;
+    let id = app.say(&chat, "change the port").await;
+    let mut events = app.follow(&id, 0);
+    let (_, answer) = app.asked(&id, &mut events).await;
+    app.send("POST", &answer, json!({ "decision": "allow" })).await;
+    assert_eq!(status(&events.rest().await), "completed");
+    let read = app.model.turns().pop().unwrap();
+    assert!(read.contains("review your own work") && read.contains("+flower"), "{read}");
+    assert!(read.contains(".env") && !read.contains("hunter2"), "{read}");
+}
+
+#[tokio::test]
 async fn some_commands_are_asked_about_even_when_nothing_else_is() {
     let app = TestApp::new().await;
     let chat = app.conversation("auto").await;
