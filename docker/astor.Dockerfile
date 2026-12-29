@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# The brain and the hands come from one build, so they always speak the same protocol.
+# The brain, the hands, and the eyes come from one build, so they always speak the same protocol.
 FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -8,8 +8,8 @@ COPY crates crates
 # Few jobs at a time, to spare the memory of a computer that is in use.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked --jobs 4 -p astor-api -p astor-runner \
-    && install -D -t /out target/release/astor target/release/astor-runner
+    cargo build --release --locked --jobs 4 -p astor-api -p astor-runner -p astor-browser \
+    && install -D -t /out target/release/astor target/release/astor-runner target/release/astor-browser
 
 # --- The brain: no shell, no tools, no access to the user's files. ---
 FROM gcr.io/distroless/cc-debian13:nonroot AS astor
@@ -41,3 +41,9 @@ USER agent
 ENV HOME=/home/agent PIP_BREAK_SYSTEM_PACKAGES=1 PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin:/bin
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s CMD ["astor-runner", "health"]
 ENTRYPOINT ["astor-runner"]
+
+# --- The eyes on the web: no shell either, and nothing worth stealing. ---
+FROM gcr.io/distroless/cc-debian13:nonroot AS browser
+COPY --from=build /out/astor-browser /usr/local/bin/
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s CMD ["astor-browser", "health"]
+ENTRYPOINT ["astor-browser"]
