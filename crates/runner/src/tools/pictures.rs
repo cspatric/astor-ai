@@ -18,7 +18,12 @@ use crate::{error::ToolError, paths::Workspace};
 const CHANGEABLE: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 /// What the name of a picture may end in. Anything else after a dot is a part
 /// of the name.
-const ENDINGS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"];
+const ENDINGS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+
+/// Whoever asks for an `.svg` nearly always wants an icon, which is written in a
+/// moment and looks better than one that took minutes to paint.
+const NOT_PAINTED: &str = "An .svg cannot be painted. An icon, a logo, or a simple drawing is written, with write_file. \
+                           A photo, a painting, or an illustration needs a path that ends in .png.";
 
 #[derive(Deserialize)]
 pub struct Input {
@@ -31,6 +36,9 @@ pub struct Input {
 pub fn plan(ws: &Workspace, input: &Input, made: &[u8]) -> Result<Plan, ToolError> {
     if let Some(picture) = input.picture.as_deref().filter(|picture| Uuid::parse_str(picture).is_err()) {
         check_original(ws, picture)?;
+    }
+    if ends_in(Path::new(&input.path), &["svg"]) {
+        return Err(ToolError::new(NOT_PAINTED));
     }
     let asked = ws.resolve_for_writing(&input.path)?;
     if asked.is_dir() {

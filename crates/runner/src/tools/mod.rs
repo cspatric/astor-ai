@@ -481,6 +481,8 @@ mod tests {
         assert_eq!(change("beach.png").change.unwrap().path, "pink.png");
         assert!(change("beech.png").content.contains("Did you mean: beach.png?"));
         assert!(change("logo.svg").content.contains("use edit_file"));
+        let icon = f.call_as(tool::CREATE_IMAGE, json!({ "path": "gear.SVG" }), Mode::Preview);
+        assert!(icon.is_error && icon.content.contains("with write_file"));
         // One that the user sent, which others look for.
         assert!(!change("0190f6a4-0000-7000-8000-000000000001").is_error);
     }
