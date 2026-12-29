@@ -101,6 +101,23 @@ curl -s $api/settings | jq '.web_access = false' | curl -X PUT $api/settings -H 
 Searches and pages go through a service of their own, whose address the API and the worker get in `BROWSER_URL`. Without
 it, the agent has no internet, and everything else works.
 
+### A model for each thing
+
+New conversations are in `auto`: for each message, Astor chooses the model that does it best. One is enough. These two go
+well with the one that programs, even on a small computer:
+
+```bash
+ollama pull qwen3.5:9b       # talks, and sees pictures: 6.6 GB, and fast on a card of 6 GB
+ollama pull glm-4.7-flash    # knows about security: 19 GB
+```
+
+Unless you say who does what, the largest one that was made to program does the programming, and the lightest one does
+the talking:
+
+```bash
+curl -s $api/settings | jq '.roles.security = "glm-4.7-flash:latest"' | curl -X PUT $api/settings -H "$json" -d @-
+```
+
 ### Other models
 
 Local models are always there. Next to them, Astor can use Claude, or any server of the Chat Completions API, such as
