@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Downloads the models that listen and speak. Every file is pinned and checked.
-# usage: scripts/models [--guard] [--lifelike] [--omnivoice] [FOLDER]
+# usage: scripts/models [--languages] [--guard] [--lifelike] [--omnivoice] [FOLDER]
 #
+# With --languages, also gets a transcriber that knows 16 more languages, such as
+# Russian, Turkish, and Hindi.
 # With --guard, also gives Ollama the small model that judges what is said, for the
 # guardrails. It runs on the processor.
 # With --lifelike, also gets the voices that breathe, which need a graphics card.
@@ -12,11 +14,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 # Where the settings say, unless they say nothing.
 setting() { sed -n "s/^$1=//p" "$here/.env" 2> /dev/null || true; }
-folder=$(setting MODELS) guard= lifelike= omnivoice=
+folder=$(setting MODELS) languages= guard= lifelike= omnivoice=
 folder=${folder:-models}
 [[ $folder = /* ]] || folder=$here/$folder
 for argument; do
   case $argument in
+    --languages) languages=yes ;;
     --guard) guard=yes ;;
     --lifelike) lifelike=yes ;;
     --omnivoice) omnivoice=yes ;;
@@ -49,6 +52,11 @@ fetch ears/silero-vad-v6.2-F32.gguf \
 fetch ears/smart-turn-v3.2-Q8_0.gguf \
   23ff4cde7f41b2466cfe39ef273ef67d84c00fe203a732b808eafceecdb25982 \
   handy-computer/smart-turn-v3.2-gguf/resolve/c298dfe77553dc2f15a2b2ffee6d256abf96e82a/smart-turn-v3.2-Q8_0.gguf
+if [ "$languages" ]; then
+  fetch ears/Qwen3-ASR-0.6B-Q8_0.gguf \
+    f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8 \
+    handy-computer/Qwen3-ASR-0.6B-gguf/resolve/7e7c69a577fa2725dfedbe34b5e999336e30a19b/Qwen3-ASR-0.6B-Q8_0.gguf
+fi
 
 # Speaks on the processor.
 phonon=gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f

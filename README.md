@@ -128,6 +128,15 @@ just voice emma "Emma" en-GB recording.wav "Everything that is said in the recor
 
 [toolkit]: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
 
+### More languages to listen to
+
+Astor understands 14 languages. This gets another transcriber, 0.9 GB, which knows 16 more, such as Russian, Turkish, and
+Hindi, and makes fewer mistakes in Chinese:
+
+```bash
+just models --languages
+```
+
 ## How it works
 
 ```mermaid
@@ -207,9 +216,9 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 
 ## License
 
-[Apache 2.0](LICENSE). The models are downloaded separately, each under its own license: Cohere Transcribe, Phonon,
-Qwen3-TTS, and Qwen3Guard under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD 2-Clause. The lifelike voices
-run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
+[Apache 2.0](LICENSE). The models are downloaded separately, each under its own license: Cohere Transcribe, Qwen3-ASR,
+Phonon, Qwen3-TTS, and Qwen3Guard under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD 2-Clause. The lifelike
+voices run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
 [omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under
 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use. Searches go through
 [SearXNG](https://github.com/searxng/searxng), which runs unchanged in a container of its own, under AGPL 3.0.

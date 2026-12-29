@@ -15,7 +15,7 @@ default:
 setup FOLDER:
     @scripts/setup "$1"
 
-# Download what Astor listens and speaks with. --guard for the model that judges what is said, --lifelike and --omnivoice for the voices that need a graphics card
+# Download what Astor listens and speaks with. --languages to understand 16 more languages, --guard for the model that judges what is said, --lifelike and --omnivoice for the voices that need a graphics card
 models *OPTIONS:
     @scripts/models "$@"
 
