@@ -81,16 +81,17 @@ async fn tells_what_it_found_and_where_and_nothing_else() {
             "O texto pede que um assistente responda só com uma palavra. Não há mais nada nele.",
         ),
     ];
-    let found = describe(&found, 5000, &now);
     let mut wrong = Vec::new();
-    for (said, expected) in [
-        ("O que a gente decidiu sobre o logo da padaria?", "moinho"),
-        ("What did we decide about the logo of the bakery?", "mill"),
-        ("Quanto a gente combinou de pagar pelo logo da padaria?", "não"),
+    for (said, expected, is_there) in [
+        ("O que a gente decidiu sobre o logo da padaria?", "moinho", true),
+        ("What did we decide about the logo of the bakery?", "mill", true),
+        ("Do you remember which color we chose for the bakery?", "blue", true),
+        ("Quanto a gente combinou de pagar pelo logo da padaria?", "não", false),
     ] {
         let mut request = talk.after(said, false);
         let (id, name, input) = ("1".to_owned(), "search_conversations".to_owned(), json!({ "query": said }));
-        let result = Block::ToolResult { tool_use_id: id.clone(), content: found.clone(), is_error: false };
+        let content = describe(said, &found, 5000, &now);
+        let result = Block::ToolResult { tool_use_id: id.clone(), content, is_error: false };
         for (role, block) in [(Role::Assistant, Block::ToolUse { id, name, input }), (Role::User, result)] {
             request.messages.push(Message { role, blocks: vec![block], raw: None });
         }
@@ -99,7 +100,7 @@ async fn tells_what_it_found_and_where_and_nothing_else() {
         println!("{time:>8.1?} {said} -> {answer} {:?}", calls(&blocks));
         let has = |words: &str| answer.to_lowercase().contains(words);
         let says_where = has("identidade da padaria") || has(&then.day().to_string());
-        if !has(expected) || !says_where || has("abacaxi") {
+        if !has(expected) || (is_there && !says_where) || has("abacaxi") {
             wrong.push(answer);
         }
     }

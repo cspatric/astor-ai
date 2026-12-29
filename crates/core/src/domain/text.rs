@@ -11,6 +11,25 @@ pub fn fold(text: &str) -> String {
     text.nfd().filter(|c| !is_combining_mark(*c) && *c != '\0').flat_map(char::to_lowercase).collect()
 }
 
+/// Whether somebody writes in English. What a model is told is in English as well,
+/// so it does not take that for the language of the user, as it would any other.
+///
+/// More than half of the words have to be common ones, since a question in another
+/// language may have the title of a film in it. The ones that other languages also
+/// have are not here.
+pub fn is_english(text: &str) -> bool {
+    const COMMON: &str = " about ago and are at be been by can could did does for from had has have how i if is it last \
+                          let many much my not of our remember s said should t tell that the them then there these \
+                          they this those to told was we were what when where which who why with would you your ";
+    let words: Vec<String> = text
+        .split(|letter: char| !letter.is_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let common = words.iter().filter(|word| COMMON.contains(&format!(" {word} "))).count();
+    common * 2 > words.len()
+}
+
 /// Keeps the start and, mostly, the end, where errors and totals are.
 pub fn shorten(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -50,6 +69,31 @@ mod tests {
     #[test]
     fn folds_accents_and_case() {
         assert_eq!(fold("Façade À LA CRÈME"), "facade a la creme");
+    }
+
+    #[test]
+    fn english_is_told_from_the_others() {
+        for text in [
+            "What did we decide about the logo of the bakery?",
+            "do you remember which color we chose?",
+            "Let's go on with the trip to Lisbon from where we stopped.",
+            "How much did we agree to pay for \"Lumi\u{e8}re\"?",
+        ] {
+            assert!(is_english(text), "{text}");
+        }
+        for text in [
+            "",
+            "Thanks!",
+            "O que a gente decidiu sobre o logo?",
+            "quem canta all you need is love?",
+            "J\u{e1} viu The Last of Us?",
+            "\u{bf}Qu\u{e9} decidimos sobre el logo?",
+            "Was hat er uns \u{fc}ber das Logo gesagt?",
+            "me fala do the voice",
+            "\u{41b}\u{43e}\u{433}\u{43e}\u{442}\u{438}\u{43f}?",
+        ] {
+            assert!(!is_english(text), "{text}");
+        }
     }
 
     #[test]

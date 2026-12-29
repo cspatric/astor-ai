@@ -19,7 +19,7 @@ use crate::{
         conversation::{Conversation, ConversationSummary},
         diagram, diff,
         guardrails::{Category, Warning},
-        message::{Block, Call, ChangeSummary, DeadEnd, Defect, Mention, Message, ResultDetails},
+        message::{Block, Call, ChangeSummary, DeadEnd, Defect, Mention, Message, ResultDetails, visible_text},
         output, picture,
         progress::Progress,
         recall::describe,
@@ -195,7 +195,7 @@ impl ToolExecutor {
                 }
             }
             tool::SEARCH_CONVERSATIONS if let Some(recall) = &self.recall => {
-                let searching = search_conversations(recall, call, conversation, budget.tool_output_bytes());
+                let searching = search_conversations(recall, call, conversation, thread, budget.tool_output_bytes());
                 match work.stop.token().run_until_cancelled(searching).await {
                     Some(found) => found?,
                     None => return Ok(None),
@@ -267,16 +267,19 @@ impl ToolExecutor {
     }
 }
 
-/// `reader` is the conversation that wants to know.
+/// `reader` is the conversation that wants to know, and `thread` what was said in it.
 async fn search_conversations(
     recall: &Recall,
     call: &Call,
     reader: &Conversation,
+    thread: &[Message],
     max: usize,
 ) -> StoreResult<(ToolOutcome, ResultDetails)> {
     let query = call.input.get("query").and_then(Value::as_str).unwrap_or_default();
     let found = recall.find(query, reader).await?;
-    let content = describe(&found, max, &jiff::ZonedDateTime::now());
+    let asked = thread.iter().rfind(|message| message.is_request());
+    let asked = asked.map_or_default(|message| visible_text(&message.content));
+    let content = describe(&asked, &found, max, &jiff::ZonedDateTime::now());
     let mut conversations: Vec<Mention> = Vec::new();
     for ConversationSummary { id, title, .. } in found.into_iter().map(|found| found.conversation) {
         if conversations.iter().all(|known| known.id != id) {
