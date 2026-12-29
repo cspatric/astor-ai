@@ -23,6 +23,7 @@ bytes = "1"
 futures-util = "0.3"
 http-body-util = "0.1"
 jiff = { version = "1", features = ["serde"] }
+percent-encoding = "2"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "query", "rustls"] }
 serde = { version = "1", features = ["derive"] }
@@ -37,6 +38,7 @@ tower-http = { version = "0.7", features = ["trace", "request-id", "util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 unicode-normalization = "0.1"
+url = "2"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 
 [workspace.lints.rust]

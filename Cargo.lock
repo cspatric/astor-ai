@@ -153,6 +153,7 @@ dependencies = [
  "async-trait",
  "futures-util",
  "jiff",
+ "percent-encoding",
  "regex",
  "serde",
  "serde_json",
@@ -163,6 +164,7 @@ dependencies = [
  "toml",
  "tracing",
  "unicode-normalization",
+ "url",
  "uuid",
 ]
 

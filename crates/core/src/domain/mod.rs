@@ -5,6 +5,7 @@
 #[macro_use]
 mod words;
 
+pub mod addresses;
 pub mod budget;
 pub mod change;
 pub mod conversation;
