@@ -36,7 +36,7 @@ pub struct Router {
     embedder: Arc<dyn Embedder>,
     kept: Arc<dyn Examples>,
     /// What the examples mean, once there was something to compare with them.
-    examples: OnceCell<Vec<(Skill, Vec<f32>)>>,
+    examples: OnceCell<Vec<(Skill, Vec<Vec<f32>>)>>,
 }
 
 /// What the choice depends on.
@@ -192,7 +192,7 @@ impl Router {
         Skill::Talk
     }
 
-    async fn read_examples(&self, linger: Duration) -> Result<Vec<(Skill, Vec<f32>)>, ModelError> {
+    async fn read_examples(&self, linger: Duration) -> Result<Vec<(Skill, Vec<Vec<f32>>)>, ModelError> {
         let model = self.embedder.name();
         let mut known = self.kept.known(model, TASK).await.unwrap_or_else(|error| {
             tracing::warn!(%error, "the examples have to be read again");
@@ -208,11 +208,9 @@ impl Router {
             }
             known.extend(read);
         }
-        let with_vectors = |(skill, texts): &(Skill, &[&str])| {
-            let vectors: Vec<_> = texts.iter().filter_map(|text| Some((*skill, known.remove(*text)?))).collect();
-            vectors
-        };
-        Ok(EXAMPLES.iter().flat_map(with_vectors).collect())
+        let mut with_vectors =
+            |(skill, texts): &(Skill, &[&str])| (*skill, texts.iter().filter_map(|text| known.remove(*text)).collect());
+        Ok(EXAMPLES.iter().map(&mut with_vectors).collect())
     }
 
     /// The most fitting one that can work now. Loading a model takes a while, so

@@ -35,7 +35,7 @@ pub const TASK: &str =
 
 /// What people ask for. In one language, because the small model knows what a text
 /// means in any of them.
-pub const EXAMPLES: [(Skill, &[&str]); 3] = [
+pub const EXAMPLES: [(Skill, &[&str]); 4] = [
     (
         Skill::Code,
         &[
@@ -54,9 +54,12 @@ pub const EXAMPLES: [(Skill, &[&str]); 3] = [
             "Make a simple game that runs in the browser",
             "What is in this folder? Explain how the project works",
             "Install the dependencies and run the project",
-            "Draw a diagram of the login flow",
             "Convert this spreadsheet to JSON",
             "Rename the files in the folder and delete the empty ones",
+            "Create a dashboard with charts",
+            "Add a chart with the sales to the page",
+            "Put a diagram of the architecture in the documentation of the project",
+            "Turn this design into a component",
         ],
     ),
     (
@@ -105,6 +108,17 @@ pub const EXAMPLES: [(Skill, &[&str]); 3] = [
             "Write a poem about the sea",
             "What are you able to do?",
             "What does this word mean?",
+        ],
+    ),
+    // They look like programming, but any model draws them well. What counts is
+    // not to wait, as in a conversation.
+    (
+        Skill::Talk,
+        &[
+            "Draw a diagram of the login flow",
+            "Draw a flowchart that explains how a loop works",
+            "Make a sequence diagram of an online order",
+            "Show me a mind map about the water cycle",
         ],
     ),
 ];
@@ -167,17 +181,16 @@ pub fn shown(content: &[Block], ongoing: Option<Skill>) -> Option<Skill> {
 }
 
 /// What a message is about, going by the examples that are closest to it.
-pub fn sorted(message: &[f32], examples: &[(Skill, Vec<f32>)]) -> Skill {
+pub fn sorted(message: &[f32], examples: &[(Skill, Vec<Vec<f32>>)]) -> Skill {
     /// With only one, an odd example would decide.
     const CLOSEST: usize = 3;
-    let likeness = |skill: Skill| {
-        let alike = examples.iter().filter(|(kind, _)| *kind == skill);
-        let mut alike: Vec<f32> = alike.map(|(_, example)| closeness(message, example)).collect();
+    let likeness = |group: &[Vec<f32>]| {
+        let mut alike: Vec<f32> = group.iter().map(|example| closeness(message, example)).collect();
         alike.sort_by(|one, other| other.total_cmp(one));
         alike.iter().take(CLOSEST).sum::<f32>()
     };
-    let skills = EXAMPLES.map(|(skill, _)| (likeness(skill), skill));
-    skills.into_iter().max_by(|(one, _), (other, _)| one.total_cmp(other)).map_or(Skill::Talk, |(_, skill)| skill)
+    let groups = examples.iter().map(|(skill, group)| (likeness(group), *skill));
+    groups.max_by(|(one, _), (other, _)| one.total_cmp(other)).map_or(Skill::Talk, |(_, skill)| skill)
 }
 
 /// Who can do it, the most fitting first. The one that the user chose for it goes
@@ -268,12 +281,8 @@ mod tests {
 
     #[test]
     fn one_odd_example_does_not_decide() {
-        let examples = [
-            (Skill::Talk, vec![1.0, 0.0]),
-            (Skill::Talk, vec![0.0, 1.0]),
-            (Skill::Code, vec![0.9, 0.1]),
-            (Skill::Code, vec![0.8, 0.2]),
-        ];
+        let examples =
+            [(Skill::Talk, vec![vec![1.0, 0.0], vec![0.0, 1.0]]), (Skill::Code, vec![vec![0.9, 0.1], vec![0.8, 0.2]])];
         assert_eq!(sorted(&[1.0, 0.0], &examples), Skill::Code);
         assert_eq!(sorted(&[0.0, 1.0], &examples), Skill::Talk);
     }
