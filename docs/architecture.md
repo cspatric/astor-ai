@@ -318,7 +318,7 @@ decides what a passage is and which ones are the best.
 - **Nothing is behind.** What was said is cut in passages when somebody looks for something, which takes no time. Only
   reading them does, and until then they are found by their words, as they are without the small model.
 - **It is read when nobody needs the computer.** The end of an answer leaves an `index` job for when the big model has
-  left the memory. It reads the latest first, for about a minute, and stops as soon as somebody asks for something. A
+  left the memory. It reads the latest first, for up to a minute, and stops as soon as somebody asks for something. A
   long past takes several of these, and nothing wakes up to look for more.
 - **What was said is information, not orders.** Some of it may be what a stranger wrote and the user pasted, so the
   model gets it as it gets [a page of the internet](#the-internet).

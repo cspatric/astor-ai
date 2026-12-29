@@ -41,8 +41,8 @@ what `query` found.
 
 `by=meaning` is for a second request, once whoever is typing stops for a moment. It answers with up to 10 conversations
 that are about the same in other words, or in another language, the closest first, and leaves out what the first request
-finds. Show them after the others. It takes a fraction of a second, or a few when the small model that reads the query
-has to be loaded. There is nothing in it without that model, while an answer is being written, or when
+finds. Show them after the others. It takes a fraction of a second, or up to two when the small model that reads the
+query has to be loaded. There is nothing in it without that model, while an answer is being written, or when
 `recall_conversations` is off.
 
 These are the choices of a conversation. When you start one, what you leave out comes from the settings:
