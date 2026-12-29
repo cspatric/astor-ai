@@ -153,6 +153,7 @@ Jobs are rows, taken with `for update skip locked`, so any number of workers can
 | Nobody looked after a run for more than 10 minutes | It ends as `interrupted`. Nobody wants yesterday's task to start running commands because the computer was turned on |
 | The database goes away | Workers stop at the first write that fails, and try again when it returns |
 | Ollama or the runner goes away | The run fails and says so, and can be answered again |
+| Ollama takes a drawing for a loop, and gives up | Astor asks the model to go on from there, up to 12 times in an answer. What Astor itself takes for a loop ends there, and what was written stays |
 | The browser goes away, or a site does not answer | The model is told what happened, so that it says so instead of guessing. Everything else keeps working |
 | The speech service goes away | Everything else keeps working |
 

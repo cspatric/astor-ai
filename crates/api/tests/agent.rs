@@ -208,6 +208,61 @@ async fn a_write_cut_in_the_middle_never_touches_the_file() {
 }
 
 #[tokio::test]
+async fn a_drawing_that_ollama_takes_for_a_loop_comes_out_whole() {
+    let app = TestApp::new().await;
+    let drawing = format!("```\n┌{}┐\n│{}│\n```", "─".repeat(200), " ".repeat(200));
+    app.model.will_reply([Reply::text(&drawing), Reply::text("You are welcome.")]);
+    let chat = app.conversation("ask").await;
+    let events = app.exchange(&chat, "draw a box").await;
+    let [first, second, third] = &app.model.turns()[..] else { panic!("asked three times") };
+    let far = second.strip_prefix(first.as_str()).unwrap();
+    let further = third.strip_prefix(first.as_str()).unwrap();
+    assert!(drawing.starts_with(further) && further.starts_with(far) && !far.is_empty(), "{far}\n{further}");
+    // Each time there is less left to write, by as many pieces as came.
+    let [all, less, least] = app.model.limits()[..] else { panic!("asked three times") };
+    let pieces = |text: &str| text.chars().count() as u64 / 5;
+    assert_eq!((all - less, all - least), (pieces(far), pieces(further)));
+
+    let deltas = of_kind(&events, "content_block_delta");
+    let shown: String = deltas.iter().map(|event| event["delta"]["text"].as_str().unwrap()).collect();
+    assert_eq!((shown.as_str(), of_kind(&events, "content_block_start").len()), (drawing.as_str(), 1));
+    let saved = &app.get(&chat).await["messages"][1];
+    assert_eq!(saved["content"], json!([{ "type": "text", "text": drawing }]));
+    assert_eq!((status(&events), &saved["stop_reason"]), ("completed", &json!("end_turn")));
+    let last = (drawing.chars().count() as u64 - pieces(further) * 5) / 4;
+    assert_eq!(saved["output_tokens"], pieces(further) + last);
+    app.exchange(&chat, "thanks").await;
+    assert!(app.model.turns()[3].starts_with(&format!("{first}{drawing}<|im_end|>\n")));
+}
+
+#[tokio::test]
+async fn a_drawing_without_an_end_is_a_loop() {
+    // Astor sees it after some three thousand bytes, or after having been patient for
+    // as long as it can be.
+    for (line, times) in [("─", 7), ("=", 13)] {
+        let app = TestApp::new().await;
+        app.model.will_reply([Reply::text(&line.repeat(20_000))]);
+        let chat = app.conversation("ask").await;
+        let events = app.exchange(&chat, "draw a line").await;
+        let saved = &app.get(&chat).await["messages"][1];
+        assert_eq!((status(&events), &saved["stop_reason"]), ("completed", &json!("repetition")));
+        let kept = saved["content"][0]["text"].as_str().unwrap();
+        assert!(kept.len() > 1500 && kept.replace(line, "").is_empty(), "{kept}");
+        assert_eq!(app.model.turns().len(), times);
+    }
+
+    // What has to be in a format would begin again instead of going on.
+    let app = TestApp::new().await;
+    app.model.will_reply([Reply::text(&"=".repeat(20_000))]);
+    let body = json!({
+        "model": "coder", "max_tokens": 4000, "messages": [{ "role": "user", "content": "draw a line" }],
+        "output_config": { "format": { "type": "json_schema", "schema": { "type": "object" } } }
+    });
+    let (code, message) = app.send("POST", "/v1/messages", body).await;
+    assert_eq!((code, &message["stop_reason"], app.model.turns().len()), (200, &json!("max_tokens"), 1));
+}
+
+#[tokio::test]
 async fn failed_edits_go_back_to_the_model_without_bothering_the_user() {
     let app = TestApp::new().await;
     let edit = |old: &str| Reply::call("edit_file", &[("path", "info.md"), ("old_string", old), ("new_string", "new")]);

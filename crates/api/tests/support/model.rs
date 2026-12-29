@@ -155,6 +155,16 @@ impl Model {
     }
 }
 
+/// The first piece that Ollama does not send, because there were too many like it
+/// before. The model never knows, and would have gone on.
+fn given_up_at(pieces: &[String]) -> Option<usize> {
+    let mut alike = 0;
+    (1..pieces.len()).find(|at| {
+        alike = if pieces[*at].trim() == pieces[at - 1].trim() { alike + 1 } else { 0 };
+        alike > 30
+    })
+}
+
 type Shared = State<Arc<Model>>;
 
 pub fn ollama(model: Arc<Model>, window: u32, thinks: bool) -> Router {
@@ -260,15 +270,18 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
         model.prompts.lock().unwrap().push((prompt, body["options"]["num_predict"].as_u64().unwrap()));
     }
     let letters: Vec<char> = reply.text.chars().collect();
-    let mut lines: Vec<String> = letters
-        .chunks(5)
-        .map(|chunk| json!({ "response": chunk.iter().collect::<String>(), "done": false }).to_string())
-        .collect();
-    let last = json!({
+    let mut pieces: Vec<String> = letters.chunks(5).map(|piece| piece.iter().collect()).collect();
+    let mut last = json!({
         "response": "", "done": true, "done_reason": reply.done_reason,
         "prompt_eval_count": tokens, "prompt_eval_cached_count": 0, "eval_count": letters.len() / 4
     });
-    lines.push(last.to_string());
+    if let Some(at) = given_up_at(&pieces) {
+        let rest = Reply { text: pieces.split_off(at).concat(), ..reply };
+        model.replies.lock().unwrap().push_front(rest);
+        last = json!({ "error": "prediction aborted, token repeat limit reached" });
+    }
+    let pieces = pieces.iter().map(|piece| json!({ "response": piece, "done": false }));
+    let lines: Vec<String> = pieces.chain([last]).map(|line| line.to_string()).collect();
     Body::from_stream(stream::iter(lines).then(move |line| async move {
         tokio::time::sleep(reply.pause).await;
         Ok::<_, std::io::Error>(line + "\n")

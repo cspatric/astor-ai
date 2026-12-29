@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use self::{
-    answer::Answer,
+    answer::{Answer, End},
     card::{Described, Tag},
 };
 use super::{
@@ -169,12 +169,12 @@ impl Ollama {
         let prompt = found.dialect.render(request.system.as_deref(), &request.tools, &request.messages);
         self.load(&found.model, on_written).await?;
         loop {
-            let stop = match self.write(found, request, &prompt, answer, on_written).await {
+            let end = match self.write(found, request, &prompt, answer, on_written).await {
                 // It was not the prompt, but all that came after it.
                 Err(ModelError::ContextOverflow) if answer.has_begun() => return Ok(StopReason::MaxTokens),
-                stop => stop?,
+                end => end?,
             };
-            if let Some(stop) = answer.settle(stop, on_written) {
+            if let Some(stop) = answer.settle(end, on_written) {
                 return Ok(stop);
             }
         }
@@ -207,7 +207,7 @@ impl Ollama {
         prompt: &str,
         answer: &mut Answer,
         on_written: OnWritten<'_>,
-    ) -> Result<StopReason, ModelError> {
+    ) -> Result<End, ModelError> {
         let mut stop = vec!["<|im_start|>", "<|im_end|>", "<|endoftext|>", "<tool_response>"];
         stop.extend(request.stop.iter().map(String::as_str));
         let body = Generate {
@@ -237,12 +237,16 @@ impl Ollama {
         while let Some(line) = lines.next::<Chunk>().await {
             let chunk = line.map_err(broken)?;
             if let Some(error) = chunk.error {
+                if error.contains("token repeat limit") {
+                    tracing::info!("Ollama took an answer for a loop");
+                    return Ok(End::Interrupted);
+                }
                 return Err(ModelError::Upstream(error));
             }
             if !chunk.response.is_empty()
                 && let Some(stop) = answer.push(&chunk.response, on_written)
             {
-                return Ok(stop);
+                return Ok(End::Stopped(stop));
             }
             if chunk.done {
                 answer.count(Usage {
@@ -250,10 +254,10 @@ impl Ollama {
                     cached_tokens: chunk.prompt_eval_cached_count,
                     output_tokens: chunk.eval_count,
                 });
-                return Ok(match chunk.done_reason.as_deref() {
+                return Ok(End::Stopped(match chunk.done_reason.as_deref() {
                     Some("length") => StopReason::MaxTokens,
                     _ => StopReason::EndTurn,
-                });
+                }));
             }
         }
         Err(ModelError::Incomplete)

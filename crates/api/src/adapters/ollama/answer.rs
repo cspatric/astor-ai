@@ -2,7 +2,8 @@
 //!
 //! A model that thinks is only asked for as much as it may think. When it has not
 //! ended by then, the thought is ended for it, and it is asked to go on from there.
-//! For everybody else, that is still one answer.
+//! So it is when Ollama gives up on a drawing. For everybody else, that is still one
+//! answer.
 
 use std::time::Instant;
 
@@ -22,6 +23,19 @@ use super::{
     thought::{self, Parts, Splitter},
 };
 
+/// How often to go on after Ollama has given up on an answer.
+const MOST_INTERRUPTIONS: u32 = 12;
+
+/// How a request ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Stopped(StopReason),
+    /// Ollama does not let a model write the same thing more than 30 times in a row,
+    /// which is what drawings and wide tables are made of. Astor has its own idea of
+    /// what a loop is.
+    Interrupted,
+}
+
 pub struct Answer {
     splitter: Splitter,
     assembler: Assembler,
@@ -35,8 +49,10 @@ pub struct Answer {
     /// What was written before the current request.
     written: u32,
     max_tokens: u32,
-    /// How much it may still think. None, once it was told to stop.
+    /// How much of that it may think. None, once it no longer does.
     thinking_tokens: u32,
+    /// How many more times it may be interrupted.
+    patience: u32,
 }
 
 impl Answer {
@@ -58,6 +74,8 @@ impl Answer {
             written: 0,
             max_tokens: request.max_tokens,
             thinking_tokens: if thinks { request.thinking_tokens } else { 0 },
+            // What has to be in a format would begin again instead of going on.
+            patience: if request.format.is_none() { MOST_INTERRUPTIONS } else { 0 },
         }
     }
 
@@ -70,10 +88,10 @@ impl Answer {
         self.usage.output_tokens > 0
     }
 
-    /// How many tokens to ask for now.
+    /// How many tokens to ask for now. Whatever it thinks, it does first.
     pub fn room(&self) -> u32 {
-        let left = self.max_tokens.saturating_sub(self.usage.output_tokens);
-        if self.thinking_tokens > 0 { left.min(self.thinking_tokens) } else { left }
+        let limit = if self.thinking_tokens > 0 { self.max_tokens.min(self.thinking_tokens) } else { self.max_tokens };
+        limit.saturating_sub(self.usage.output_tokens)
     }
 
     /// Takes in what came, and says when it is better to stop there.
@@ -92,17 +110,34 @@ impl Answer {
     /// What the server counted, in the end of a request.
     pub fn count(&mut self, usage: Usage) {
         if self.usage.input_tokens == 0 {
-            // The prompt had what was written before.
+            // The prompt had what was written before. How much of it the first request
+            // had to read, only that one could tell.
             self.usage.input_tokens = usage.input_tokens.saturating_sub(self.written);
-            self.usage.cached_tokens = usage.cached_tokens.min(self.usage.input_tokens);
+            self.usage.cached_tokens = if self.written == 0 { usage.cached_tokens } else { 0 };
         }
         self.usage.output_tokens = self.written + usage.output_tokens;
     }
 
     /// Why the answer ends here, or nothing when the model has to be asked to go on
     /// from where it stopped.
-    pub fn settle(&mut self, stop: StopReason, on_written: OnWritten<'_>) -> Option<StopReason> {
+    pub fn settle(&mut self, end: End, on_written: OnWritten<'_>) -> Option<StopReason> {
+        let has_advanced = self.usage.output_tokens > self.written;
         self.written = self.usage.output_tokens;
+        let stop = match end {
+            End::Stopped(stop) => stop,
+            End::Interrupted if !has_advanced || self.patience == 0 => StopReason::Repetition,
+            End::Interrupted => {
+                self.patience -= 1;
+                if !self.splitter.is_thinking() {
+                    // It was done thinking, so that limit is of no use any more.
+                    self.thinking_tokens = 0;
+                }
+                if self.room() > 0 {
+                    return None;
+                }
+                StopReason::MaxTokens
+            }
+        };
         let had_a_limit = std::mem::take(&mut self.thinking_tokens) > 0;
         if self.splitter.is_thinking() {
             let parts = self.splitter.stop();

@@ -125,6 +125,26 @@ async fn a_thought_that_does_not_end_is_ended_for_it() {
 }
 
 #[tokio::test]
+async fn a_drawing_takes_no_time_away_from_a_thought_or_an_answer() {
+    let app = thinker().await;
+    let line = "=".repeat(200);
+    // Ollama gives up on each after 31 pieces, wherever it is.
+    let in_thought = (line.as_str(), "Hello!", 256 - 31);
+    // Here, after the four pieces with the thought.
+    let in_answer = ("A line.", line.as_str(), 256 + 8192 - 4 - 31);
+    for (thinking, said, left) in [in_thought, in_answer] {
+        app.model.forget();
+        app.model.will_reply([thought(thinking, said)]);
+        let chat = app.start(json!({ "effort": "low" })).await;
+        let events = app.exchange(&chat, "draw a line").await;
+        let saved = last_message(&app, &chat).await;
+        let what = json!([saved["content"][0]["thinking"], saved["content"][1]["text"], saved["stop_reason"]]);
+        assert_eq!((what, status(&events)), (json!([thinking, said, "end_turn"]), "completed"));
+        assert_eq!(app.model.limits(), [256, left]);
+    }
+}
+
+#[tokio::test]
 async fn nobody_waits_in_silence_while_it_thinks() {
     let app = thinker().await;
     let chat = app.conversation("ask").await;

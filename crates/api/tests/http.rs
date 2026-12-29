@@ -62,7 +62,7 @@ async fn conversations_can_be_listed_searched_changed_and_deleted() {
 #[tokio::test]
 async fn deleting_a_conversation_stops_its_answer() {
     let app = TestApp::new().await;
-    app.model.will_reply([Reply::text(&"word ".repeat(400)).slow()]);
+    app.model.will_reply([Reply::text(&"words ".repeat(400)).slow()]);
     let chat = app.conversation("ask").await;
     let run = app.say(&chat, "talk a lot").await;
     app.follow(&run, 0).until("content_block_delta").await;
@@ -232,7 +232,7 @@ async fn speaks_the_messages_api() {
 async fn a_long_answer_does_not_hold_the_shutdown() {
     for stream in [true, false] {
         let app = TestApp::with(Setup { worker: false, ..Setup::default() }).await;
-        app.model.will_reply([Reply::text(&"word ".repeat(900)).slow()]);
+        app.model.will_reply([Reply::text(&"words ".repeat(900)).slow()]);
         let messages = json!([{ "role": "user", "content": "talk a lot" }]);
         let body = json!({ "model": "coder", "max_tokens": 9000, "stream": stream, "messages": messages });
         let started = std::time::Instant::now();
@@ -343,7 +343,7 @@ async fn mistakes_are_told_apart() {
 #[tokio::test]
 async fn a_search_goes_on_and_says_what_is_running() {
     let app = TestApp::new().await;
-    app.model.will_reply([Reply::text(&"word ".repeat(2000)).slow()]);
+    app.model.will_reply([Reply::text(&"words ".repeat(2000)).slow()]);
     let chat = app.conversation("ask").await;
     app.say(&chat, "needle").await;
     let copies =
