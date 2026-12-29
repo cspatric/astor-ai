@@ -75,6 +75,8 @@ impl Around {
 pub struct Setup<'a> {
     /// The context window of the model.
     pub window: u32,
+    /// Whether it is one that thinks before it answers.
+    pub thinks: bool,
     pub speech: Option<&'a str>,
     pub browser: Option<&'a str>,
     /// Where else there are models.
@@ -86,7 +88,7 @@ pub struct Setup<'a> {
 
 impl Default for Setup<'_> {
     fn default() -> Self {
-        Self { window: 32_768, speech: None, browser: None, anthropic: None, openai: None, worker: true }
+        Self { window: 32_768, thinks: false, speech: None, browser: None, anthropic: None, openai: None, worker: true }
     }
 }
 
@@ -114,7 +116,7 @@ impl TestApp {
         let commands = astor_runner::Commands::new(runner_program());
         let runner = astor_runner::router(Arc::new(astor_runner::Runner { root, token: TOKEN.into(), commands }));
         let around = Around {
-            ollama: serve(model::ollama(model.clone(), setup.window)).await,
+            ollama: serve(model::ollama(model.clone(), setup.window, setup.thinks)).await,
             runner: serve(runner).await,
             speech: setup.speech.map(str::to_owned),
             browser: setup.browser.map(str::to_owned),

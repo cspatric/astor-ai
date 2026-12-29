@@ -41,6 +41,16 @@ impl Reply {
         Self::text(&format!("<tool_call>\n<function={name}>\n{}</function>\n</tool_call>", params.concat()))
     }
 
+    /// As the models that are not only for code write it.
+    pub fn json_call(name: &str, arguments: &Value) -> Self {
+        Self::text(&format!("<tool_call>\n{{\"name\": \"{name}\", \"arguments\": {arguments}}}\n</tool_call>"))
+    }
+
+    /// What a model that thinks writes before the rest. The prompt has the first tag.
+    pub fn thought(thinking: &str) -> Self {
+        Self::text(&format!("{thinking}\n</think>\n"))
+    }
+
     pub fn and(self, more: &Self) -> Self {
         Self { text: format!("{}\n{}", self.text, more.text), ..self }
     }
@@ -71,7 +81,8 @@ pub enum Summary {
 #[derive(Default)]
 pub struct Model {
     replies: Mutex<VecDeque<Reply>>,
-    prompts: Mutex<Vec<String>>,
+    /// What it was asked, and how much it was allowed to write.
+    prompts: Mutex<Vec<(String, u64)>>,
     /// The context size of the latest request.
     pub context: Mutex<u64>,
     /// How long that request wants the model to stay, in seconds.
@@ -120,9 +131,23 @@ impl Model {
     /// Everything it was asked in conversations, leaving out the titles and what
     /// it is asked about its own answers.
     pub fn turns(&self) -> Vec<String> {
+        self.asked(false).into_iter().map(|(prompt, _)| prompt).collect()
+    }
+
+    /// How many tokens it was allowed to write in each of those.
+    pub fn limits(&self) -> Vec<u64> {
+        self.asked(false).into_iter().map(|(_, limit)| limit).collect()
+    }
+
+    /// The titles, and what it is asked about its own answers.
+    pub fn asides(&self) -> Vec<String> {
+        self.asked(true).into_iter().map(|(prompt, _)| prompt).collect()
+    }
+
+    fn asked(&self, aside: bool) -> Vec<(String, u64)> {
         let asides = [title::REQUEST, promise::ANSWERS.system, unasked::REQUESTS.system];
         let is_aside = |prompt: &str| asides.iter().any(|aside| prompt.contains(aside));
-        self.prompts.lock().unwrap().iter().filter(|prompt| !is_aside(prompt)).cloned().collect()
+        self.prompts.lock().unwrap().iter().filter(|(prompt, _)| is_aside(prompt) == aside).cloned().collect()
     }
 
     pub fn forget(&self) {
@@ -132,13 +157,15 @@ impl Model {
 
 type Shared = State<Arc<Model>>;
 
-pub fn ollama(model: Arc<Model>, window: u32) -> Router {
-    let tags = json!({ "models": [{ "name": "coder:latest", "digest": "d", "size": 1 }] });
+pub fn ollama(model: Arc<Model>, window: u32, thinks: bool) -> Router {
+    let (name, title) =
+        if thinks { ("thinker:latest", "Qwen3 Next 80B A3B Thinking") } else { ("coder:latest", "Qwen3 Coder Next") };
+    let tags = json!({ "models": [{ "name": name, "digest": "d", "size": 1 }] });
     let show = json!({
         "parameters": format!("num_ctx    {window}\ntemperature 0.3"),
         "details": { "parameter_size": "79.7B", "quantization_level": "IQ2_M" },
         "model_info": {
-            "general.architecture": "qwen3next", "general.base_model.0.name": "Qwen3 Coder Next",
+            "general.architecture": "qwen3next", "general.base_model.0.name": title,
             "qwen3next.context_length": 262_144
         }
     });
@@ -227,7 +254,11 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
         return (StatusCode::BAD_REQUEST, Json(error)).into_response();
     }
     let tokens = prompt.len() / 4;
-    if about_the_user { &model.questions } else { &model.prompts }.lock().unwrap().push(prompt);
+    if about_the_user {
+        model.questions.lock().unwrap().push(prompt);
+    } else {
+        model.prompts.lock().unwrap().push((prompt, body["options"]["num_predict"].as_u64().unwrap()));
+    }
     let letters: Vec<char> = reply.text.chars().collect();
     let mut lines: Vec<String> = letters
         .chunks(5)
