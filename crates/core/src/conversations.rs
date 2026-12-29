@@ -300,22 +300,21 @@ impl ConversationService {
         Err(Problem::new(Kind::TooLarge, "message_too_long", message).with("tokens", tokens).with("max", max))
     }
 
-    /// What the folder looks like, for a message that needs to say it.
+    /// What the folder looks like and what day it is, for a message that needs to
+    /// say it.
     async fn describe_workspace(&self, thread: &[Message], workspace: &str) -> Option<String> {
         const LONGEST_INSTRUCTIONS: usize = 4000;
-        if notes::knows_workspace(thread, workspace) {
+        let today = jiff::ZonedDateTime::now().date().to_string();
+        if notes::knows_workspace(thread, workspace, &today) {
             return None;
         }
-        match self.workspace.summary(workspace).await {
-            Ok(summary) => {
-                let today = jiff::ZonedDateTime::now().date().to_string();
-                Some(notes::describe_workspace(&summary, &today, LONGEST_INSTRUCTIONS))
-            }
+        Some(match self.workspace.summary(workspace).await {
+            Ok(summary) => notes::describe_workspace(&summary, &today, LONGEST_INSTRUCTIONS),
             Err(error) => {
                 tracing::warn!(%error, "could not describe the folder");
-                None
+                notes::describe_day(&today)
             }
-        }
+        })
     }
 }
 

@@ -72,10 +72,10 @@ impl Notes {
     }
 }
 
-/// Facts about the folder, attached to a message the first time and whenever
-/// the folder changes. Kept out of the system prompt, which never changes.
+/// Facts about the folder and the day, attached to a message the first time and
+/// whenever one of them changes. Kept out of the system prompt, which never does.
 pub fn describe_workspace(summary: &WorkspaceSummary, today: &str, max_chars: usize) -> String {
-    let mut text = format!("{}Today: {today}\n", workspace_line(&summary.path));
+    let mut text = opening(&summary.path, today);
     if summary.entries.is_empty() {
         text.push_str("The folder is empty.\n");
     } else {
@@ -100,8 +100,14 @@ pub fn without_sections(text: &str) -> String {
     TAG.replace_all(text, "&lt;$1").into_owned()
 }
 
-fn workspace_line(path: &str) -> String {
-    format!("<context>\nWorking folder: {path}\n")
+fn opening(path: &str, today: &str) -> String {
+    format!("<context>\nWorking folder: {path}\nToday: {today}\n")
+}
+
+/// For when there is no way to describe the folder. The next message tries
+/// again, since this says nothing about it.
+pub fn describe_day(today: &str) -> String {
+    format!("<context>\nToday: {today}\n</context>")
 }
 
 /// The latest section with this tag in a thread, tags included.
@@ -115,8 +121,9 @@ pub fn latest<'a>(thread: &'a [Message], tag: &str) -> Option<&'a str> {
     })
 }
 
-pub fn knows_workspace(thread: &[Message], path: &str) -> bool {
-    latest(thread, "context").is_some_and(|context| context.starts_with(&workspace_line(path)))
+/// Whether the model was told about this folder, and today.
+pub fn knows_workspace(thread: &[Message], path: &str, today: &str) -> bool {
+    latest(thread, "context").is_some_and(|context| context.starts_with(&opening(path, today)))
 }
 
 /// The same notes with another effort, for a message that is answered again.
@@ -223,11 +230,14 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_is_described_once_until_it_changes() {
+    fn the_folder_is_described_once_until_it_or_the_day_changes() {
+        const TODAY: &str = "2026-12-27";
         let summary = WorkspaceSummary { path: "/a".into(), entries: vec!["src/".into()], instructions: None };
         let mut first = message(Role::User, vec![text("hi")]);
-        assert!(!knows_workspace(&[first.clone()], "/a"));
-        let folder = describe_workspace(&summary, "2026-12-27", 100);
+        assert!(!knows_workspace(&[first.clone()], "/a", TODAY));
+        first.notes = Some(describe_day(TODAY));
+        assert!(!knows_workspace(&[first.clone()], "/a", TODAY), "it says nothing about the folder");
+        let folder = describe_workspace(&summary, TODAY, 100);
         first.notes = Notes {
             workspace: Some(folder),
             memories: Some("<about_the_user>\n- x\n</about_the_user>".into()),
@@ -235,10 +245,11 @@ mod tests {
             ..Notes::default()
         }
         .write();
-        assert!(knows_workspace(&[first.clone()], "/a"));
+        assert!(knows_workspace(&[first.clone()], "/a", TODAY));
         let mut later = message(Role::User, vec![text("more")]);
         later.notes = Notes { effort: Effort::High, ..Notes::default() }.write();
-        assert!(knows_workspace(&[first.clone(), later], "/a"));
-        assert!(!knows_workspace(&[first], "/a/b"));
+        assert!(knows_workspace(&[first.clone(), later.clone()], "/a", TODAY));
+        assert!(!knows_workspace(&[first.clone(), later], "/a", "2026-12-28"));
+        assert!(!knows_workspace(&[first], "/a/b", TODAY));
     }
 }
