@@ -33,7 +33,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      # GitHub shows what a step printed only to who is signed in, and these notes to everybody.
+      - id: tests
+        shell: bash
+        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee tests.log
+      - if: failure() && steps.tests.outcome == 'failure'
+        run: |
+          grep -E -A1 --no-group-separator 'panicked at|^error: test failed' tests.log | sed -n 's/^./::error::&/p'
       - run: cargo doc --workspace --no-deps --document-private-items --locked
         env: { RUSTDOCFLAGS: -D warnings }
 
