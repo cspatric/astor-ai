@@ -219,13 +219,15 @@ pub mod queue {
     use std::{sync::Arc, time::Duration};
 
     use serde_json::json;
-    use tokio::time::sleep;
+    use tokio::time::{Instant, sleep};
 
     use crate::ports::{Claim, Job, Jobs, Lane, NewJob, QueueStats};
 
     const LANE: Lane = Lane::Interactive;
-    /// Long enough for a slow database, short enough for a test.
-    const LEASE: Duration = Duration::from_millis(400);
+    /// Longer than a check takes, however slow the database is.
+    const LEASE: Duration = Duration::from_secs(60);
+    /// Short enough to wait for. A slow database may only look when it is over.
+    const SOON: Duration = Duration::from_millis(400);
 
     fn job(name: &str) -> NewJob {
         NewJob {
@@ -248,13 +250,14 @@ pub mod queue {
     pub async fn serves_in_order_and_each_lane_apart(jobs: Arc<dyn Jobs>) {
         assert_eq!(jobs.claim(LANE, "one", &[], LEASE).await.unwrap(), Claim::Nothing { next_in: None });
         jobs.enqueue(NewJob { lane: Lane::Background, ..job("other lane") }).await.unwrap();
+        let before = Instant::now();
         for name in ["first", "second", "third"] {
             jobs.enqueue(job(name)).await.unwrap();
         }
         for name in ["first", "second", "third"] {
             let taken = take(&*jobs, "one").await.unwrap();
             assert_eq!((&taken.payload, taken.attempt, taken.failures), (&json!(name), 1, 0));
-            assert!(taken.idle_for < LEASE, "it was taken at once");
+            assert!(taken.idle_for <= before.elapsed(), "it was not there yet");
             jobs.complete(&taken).await.unwrap();
         }
         assert_eq!(take(&*jobs, "one").await, None);
@@ -269,7 +272,7 @@ pub mod queue {
             let jobs = jobs.clone();
             tokio::spawn(async move {
                 let (name, mut done) = (format!("worker {n}"), Vec::new());
-                while let Claim::Taken(job) = jobs.claim(LANE, &name, &[], Duration::from_secs(60)).await.unwrap() {
+                while let Claim::Taken(job) = jobs.claim(LANE, &name, &[], LEASE).await.unwrap() {
                     jobs.complete(&job).await.unwrap();
                     done.push(job.id);
                 }
@@ -292,10 +295,22 @@ pub mod queue {
         let Claim::Nothing { next_in: Some(next_in) } = jobs.claim(LANE, "one", &[], LEASE).await.unwrap() else {
             panic!("taken before its time");
         };
-        assert!(next_in <= LEASE);
+        assert!(next_in > SOON && next_in <= LEASE, "{next_in:?}");
         assert_eq!(jobs.stats().await.unwrap().oldest_waiting_seconds, 0);
-        sleep(next_in + Duration::from_millis(20)).await;
-        assert!(take(&*jobs, "one").await.is_some());
+
+        let before = Instant::now();
+        jobs.enqueue(NewJob { delay: SOON, ..job("soon") }).await.unwrap();
+        let taken = match jobs.claim(LANE, "one", &[], LEASE).await.unwrap() {
+            Claim::Taken(job) => job,
+            Claim::Nothing { next_in } => {
+                let next_in = next_in.unwrap();
+                assert!(next_in <= SOON, "{next_in:?}");
+                sleep(next_in + Duration::from_millis(20)).await;
+                take(&*jobs, "one").await.unwrap()
+            }
+        };
+        assert_eq!(taken.payload, json!("soon"));
+        assert!(before.elapsed() >= SOON, "taken before its time");
     }
 
     pub async fn keeps_a_single_copy_waiting(jobs: Arc<dyn Jobs>) {
@@ -333,8 +348,8 @@ pub mod queue {
         jobs.enqueue(job("work")).await.unwrap();
         let zombie = take(&*jobs, "zombie").await.unwrap();
         assert_eq!(take(&*jobs, "heir").await, None);
-        assert!(jobs.renew(&zombie, LEASE).await.unwrap());
-        sleep(LEASE + Duration::from_millis(50)).await;
+        assert!(jobs.renew(&zombie, SOON).await.unwrap());
+        sleep(SOON + Duration::from_millis(50)).await;
 
         let held = [zombie.id];
         let own = jobs.claim(LANE, "zombie", &held, LEASE).await.unwrap();
@@ -342,7 +357,7 @@ pub mod queue {
 
         let taken = take(&*jobs, "heir").await.unwrap();
         assert_eq!((taken.id, taken.attempt, taken.failures), (zombie.id, 2, 1));
-        assert!(taken.idle_for >= LEASE);
+        assert!(taken.idle_for >= SOON);
 
         // Whatever the first one says now, nobody listens.
         assert!(!jobs.renew(&zombie, LEASE).await.unwrap());
@@ -358,15 +373,16 @@ pub mod queue {
         jobs.enqueue(job("work")).await.unwrap();
         let taken = take(&*jobs, "one").await.unwrap();
         jobs.release(&taken, Duration::ZERO).await.unwrap();
-        sleep(LEASE).await;
+        sleep(SOON).await;
         let taken = take(&*jobs, "one").await.unwrap();
         assert_eq!((taken.attempt, taken.failures), (2, 0));
-        assert!(taken.idle_for >= LEASE, "nobody can tell how long it was left alone");
+        assert!(taken.idle_for >= SOON, "nobody can tell how long it was left alone");
         jobs.retry(&taken, Duration::ZERO, "failed").await.unwrap();
         let taken = take(&*jobs, "one").await.unwrap();
         assert_eq!((taken.attempt, taken.failures), (3, 1));
+        assert!(jobs.renew(&taken, SOON).await.unwrap());
         jobs.bury(&taken, "failed too many times").await.unwrap();
-        sleep(LEASE + Duration::from_millis(50)).await;
+        sleep(SOON + Duration::from_millis(50)).await;
         assert_eq!(take(&*jobs, "one").await, None);
         assert_eq!(jobs.stats().await.unwrap().dead, 1);
     }
