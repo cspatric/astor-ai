@@ -360,10 +360,10 @@ Models come as the Messages API has them, in the `data` of a page, with `id`, `d
 `max_tokens`. Astor adds who serves them, in `provider`, and whether what they read leaves this computer, in
 `is_remote`. For the ones on it, there are also `parameters`, `quantization`, and `size_bytes`. With `thinks`, a model
 thinks before it answers and shows what it thinks, for as long as the `effort` lets it, except when it is spoken to.
-With `can_think`, it only does so when the effort is `high` or `max`. Claude and the models of OpenAI keep what they
-think to themselves. With `sees`, it takes [pictures](#pictures) as well as words, and with `codes`, it was made to
-program. `roles` has what it does here, going by the settings below: any of `code`, `thinking`, `security`, `sight`, and
-`talk`.
+With `can_think`, it only does so when the effort is `high` or `max`, or when Astor chooses it for a hard question.
+Claude and the models of OpenAI keep what they think to themselves. With `sees`, it takes [pictures](#pictures) as well
+as words, and with `codes`, it was made to program. `roles` has what it does here, going by the settings below: any of
+`code`, `thinking`, `security`, `sight`, and `talk`.
 
 The context has three sizes: the one in use (`context_window`), the one that the model starts with
 (`default_context_window`), and the largest that it takes (`max_context_window`). Each token of context needs about
