@@ -187,7 +187,7 @@ hour that follows, since its messages have everything. When there is nothing lef
 
 | Event | What it has |
 |---|---|
-| `status` | `phase`: `queued`, `loading_model`, `reading_prompt`, `looking`, `thinking`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
+| `status` | `phase`: `queued`, while another answer or a picture has its turn, `loading_model`, `reading_prompt`, `looking`, `thinking`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
 | `model_chosen` | `model`, the one that answers when none was chosen by its id. When it is not the most fitting one, `instead_of` has the `model` that is, and the `reason` why it cannot: `memory`, `context`, or `unavailable`. It may come again, if the first one fails |
 | `message_start` | `model`. A message begins |
 | `content_block_start` | `index` and `content_block`. When an `index` comes again, the block takes the place of the one that had it, and of those after it |

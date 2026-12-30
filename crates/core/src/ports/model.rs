@@ -81,6 +81,8 @@ pub enum Urgency {
     /// Somebody, right now.
     #[default]
     Interactive,
+    /// Somebody who is about to ask. It is only worth something until they do.
+    Soon,
     /// Nobody: it runs when the model is loaded and idle, and gives way when it
     /// is not.
     Background,
