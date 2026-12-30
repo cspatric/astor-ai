@@ -100,6 +100,9 @@ pub enum Purpose {
     /// Something that Astor needs for itself, such as a title, about what was
     /// judged when it was said.
     Chore,
+    /// Nothing yet. The last message is not all there: the model reads up to where
+    /// the words of the user go, and writes nothing.
+    Reading,
 }
 
 #[derive(Debug, Clone, Default)]

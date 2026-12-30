@@ -1,7 +1,7 @@
 //! What sets one family of models apart from the next. To speak with one more, it
 //! begins here.
 
-use astor_core::domain::prompt::{Message, Tool};
+use astor_core::domain::prompt::{Block, Message, Tool};
 
 use super::{
     parser::Syntax,
@@ -143,6 +143,20 @@ impl Dialect {
         out
     }
 
+    /// The same up to where the words of the last message go, for when they are still
+    /// to come. It has to be the very start of what the model reads once they have.
+    pub fn render_open(self, system: Option<&str>, tools: &[Tool], messages: &[Message]) -> String {
+        /// Stands for them. It is in no text, and nobody takes it for a space.
+        const WORDS: &str = "\u{1}";
+        let mut messages = messages.to_vec();
+        if let Some(last) = messages.last_mut() {
+            last.blocks.push(Block::text(WORDS));
+        }
+        let mut prompt = self.render(system, tools, &messages);
+        prompt.truncate(prompt.rfind(WORDS).unwrap_or(prompt.len()));
+        prompt
+    }
+
     /// How the answer begins, before the model writes anything.
     pub fn opening(self, thinks: bool) -> &'static str {
         match self.reasoning() {
@@ -170,6 +184,8 @@ impl Dialect {
 
 #[cfg(test)]
 mod tests {
+    use astor_core::domain::prompt::Role;
+
     use super::*;
 
     #[test]
@@ -187,6 +203,28 @@ mod tests {
         assert_eq!(Dialect::of("qwen35", &["Huihui-Qwen3.8", "x:27b"]), Some(Dialect::Qwen38));
         assert_eq!(Dialect::of("glm4moelite", &["x-coder:latest"]), Some(Dialect::Glm));
         assert_eq!(Dialect::of("llama", &["Thinking Coder"]), None);
+    }
+
+    #[test]
+    fn what_is_read_ahead_is_the_start_of_what_comes_next() {
+        let user = |blocks: &[&str]| Message {
+            role: Role::User,
+            blocks: blocks.iter().map(|text| Block::text(*text)).collect(),
+            raw: None,
+        };
+        let answer = Message { role: Role::Assistant, ..user(&["Hello."]) };
+        let either = Dialect::General(Reasoning::Either);
+        for dialect in [Dialect::Coder, Dialect::CoderNext, either, Dialect::Qwen35, Dialect::Qwen38, Dialect::Glm] {
+            for (before, notes) in
+                [(vec![], vec!["<context>\nToday\n</context>"]), (vec![user(&["Hi."]), answer.clone()], vec![])]
+            {
+                let with = |more: &[&str]| [before.clone(), vec![user(&[&notes, more].concat())]].concat();
+                let ahead = dialect.render_open(Some("Be brief."), &[], &with(&[]));
+                let whole = dialect.render(Some("Be brief."), &[], &with(&["Fix <b>it</b>."]));
+                let rest = whole.strip_prefix(&ahead).unwrap_or_else(|| panic!("{dialect:?}: {ahead:?} {whole:?}"));
+                assert!(rest.starts_with("Fix <b>it</b>."), "{dialect:?}: {rest:?}");
+            }
+        }
     }
 
     #[test]

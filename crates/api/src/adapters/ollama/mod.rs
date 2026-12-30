@@ -27,7 +27,7 @@ use astor_core::{
         prompt::{StopReason, Usage},
         run::Phase,
     },
-    ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Request, Resources, Written},
+    ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Purpose, Request, Resources, Written},
 };
 use async_trait::async_trait;
 use futures_util::future::OptionFuture;
@@ -286,6 +286,15 @@ impl Ollama {
         }
     }
 
+    /// Has the model read up to where the words that are still to come go. When they
+    /// have, it goes on from there.
+    async fn read_ahead(&self, found: &Described, request: &Request) -> Result<(), ModelError> {
+        let prompt = found.dialect.render_open(request.system.as_deref(), &request.tools, &request.messages);
+        // It cannot be asked for less than a word.
+        self.ask_for(found, request, &prompt, 1, false).await?.bytes().await.map_err(failed)?;
+        Ok(())
+    }
+
     /// Has the model for a request in memory, if it is not there already, and makes room
     /// for it. It is asked for nothing else: once this is over, all that is left is to
     /// read.
@@ -488,6 +497,14 @@ impl LanguageModel for Ollama {
             () = cancel.cancelled() => return Ok(Completion::cancelled()),
             found = self.load(&request, on_written) => found?,
         };
+        if matches!(request.purpose, Purpose::Reading) {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => {}
+                read = self.read_ahead(&found, &request) => read?,
+            }
+            return Ok(Completion { stop_reason: StopReason::EndTurn, ..Completion::cancelled() });
+        }
         let mut answer = Answer::new(found.dialect, &request);
         let stop = tokio::select! {
             biased;

@@ -62,7 +62,7 @@ impl LanguageModel for GuardedModel {
         on_written: OnWritten<'_>,
     ) -> Result<Completion, ModelError> {
         let question = match &request.purpose {
-            Purpose::Chore => return self.model.complete(request, cancel, on_written).await,
+            Purpose::Chore | Purpose::Reading => return self.model.complete(request, cancel, on_written).await,
             Purpose::Answer(question) => question.clone(),
             Purpose::Reply => Question::in_prompt(&request.messages),
         };
