@@ -16,6 +16,8 @@ so and the old one stays.
 11. [Guardrails stand outside of the models](0011-guardrails-stand-outside-of-the-models.md)
 12. [Thinking has a budget](0012-thinking-has-a-budget.md)
 13. [A diagram is a call](0013-a-diagram-is-a-call.md)
+14. [Each message goes to the model that does it best](0014-each-message-goes-to-the-model-that-does-it-best.md)
 15. [What was said is found by its meaning](0015-what-was-said-is-found-by-its-meaning.md)
 16. [A picture is painted alone](0016-a-picture-is-painted-alone.md)
 17. [Two transcribers share the languages](0017-two-transcribers-share-the-languages.md)
+18. [A model that just fits has the card](0018-a-model-that-just-fits-has-the-card.md)
