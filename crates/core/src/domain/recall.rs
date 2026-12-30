@@ -127,6 +127,14 @@ pub fn words(text: &str) -> String {
     words
 }
 
+/// About how many words there are in a text. Where a script leaves no spaces, two
+/// characters make one.
+pub fn count_words(text: &str) -> usize {
+    let words = words(text);
+    let alone = words.split_whitespace().filter(|word| word.starts_with(stands_alone)).count();
+    words.split_whitespace().count() - alone + alone / 2
+}
+
 /// Thai, Lao, Burmese, Khmer, Japanese, and Chinese.
 const fn stands_alone(c: char) -> bool {
     matches!(c, '\u{e00}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' | '\u{3040}'..='\u{30ff}'

@@ -15,6 +15,7 @@ use crate::{
         model::Model,
         notes::was_spoken,
         prompt::Role,
+        recall::count_words,
         routing::{self, EXAMPLES, REPLIES, Skill, TASK},
         run::{Instead, Unfit},
         settings::Settings,
@@ -24,9 +25,11 @@ use crate::{
     ports::{Embedder, Examples, ModelError, Models, Resources, Side},
 };
 
-/// For the small model to say what a message is about. The answer waits for it, but
-/// only the very first one waits for long, while the examples are read.
-const PATIENCE: Duration = Duration::from_secs(15);
+/// For the small model to say what a message is about. Only the very first one takes
+/// long, while the examples are read, and one that comes while a large model is being
+/// loaded, as that is all that is done until it is over. It is most likely the one that
+/// has to answer, so there is no hurry to do without knowing.
+const PATIENCE: Duration = Duration::from_secs(45);
 /// How much of a message to compare, in bytes: how it starts and how it ends.
 const LONGEST: usize = 600;
 /// So that something is kept even when the patience ends in the middle.
@@ -102,6 +105,19 @@ impl Asked<'_> {
         installed.iter().find(|model| model.id == id)
     }
 
+    /// Whether a message that is still being written already tells what it is about.
+    fn says_enough(&self) -> bool {
+        /// Less than this could go on to be about anything.
+        const WORDS: usize = 3;
+        self.thread.last().is_some_and(|message| {
+            message.content.iter().any(|block| match block {
+                Block::Text { text } => count_words(text) >= WORDS,
+                Block::Attachment { .. } | Block::Image { .. } => true,
+                _ => false,
+            })
+        })
+    }
+
     /// Whether there is time to think. Who wants a quick answer has said so, and who
     /// speaks would wait in silence.
     fn has_time(&self) -> bool {
@@ -155,25 +171,57 @@ impl Router {
         able.into_iter().next().ok_or(ModelError::NoneInstalled)
     }
 
+    /// Who is about to answer, going by the part of the message that there is.
+    pub async fn expect(&self, asked: &Asked<'_>) -> Result<Model, ModelError> {
+        if asked.conversation.is_automatic() && asked.conversation.skill().is_none() && !asked.says_enough() {
+            return self.find(asked).await;
+        }
+        Ok(self.decide(asked, None, &[]).await?.0.model)
+    }
+
+    /// Has at hand what it takes to know what the next message is about.
+    pub async fn get_ready(&self, asked: &Asked<'_>) {
+        /// Any words will do.
+        const WORDS: &str = "Hello";
+        if asked.conversation.is_automatic() && asked.conversation.skill().is_none() {
+            self.meaning(WORDS, asked).await;
+        }
+    }
+
     /// Who answers in a run, without those that have failed in it already.
     pub async fn choose(&self, asked: &Asked<'_>, run: Uuid, failed: &[Instead]) -> Result<Chosen, ModelError> {
+        let (chosen, sorted) = self.decide(asked, Some(run), failed).await?;
+        if let Some(Sorted { skill, is_hard }) = sorted {
+            tracing::info!(?skill, is_hard, model = chosen.model.id, "chosen to answer");
+        }
+        Ok(chosen)
+    }
+
+    /// Who fits the last message best and, if there was something to find out about
+    /// it, what that was.
+    async fn decide(
+        &self,
+        asked: &Asked<'_>,
+        run: Option<Uuid>,
+        failed: &[Instead],
+    ) -> Result<(Chosen, Option<Sorted>), ModelError> {
         if !asked.conversation.is_automatic() {
-            return Ok(Chosen::simply(self.named(asked).await?));
+            return Ok((Chosen::simply(self.named(asked).await?), None));
         }
         let is_for_thinking = asked.conversation.skill() == Some(Skill::Thinking);
         let mut installed = self.installed(asked.settings).await?;
         installed.retain(|model| failed.iter().all(|one| one.model != model.id));
-        let answers = || asked.thread.iter().rev().filter(|message| message.run_id == Some(run));
+        let answers = || asked.thread.iter().rev().filter(|message| run.is_some() && message.run_id == run);
         let began = answers().find_map(|message| message.model.as_deref());
         if let Some(at) = installed.iter().position(|model| Some(model.id.as_str()) == began) {
             let is_hard = (is_for_thinking && asked.has_time()) || answers().any(thought);
-            return Ok(Chosen { is_hard, ..Chosen::simply(installed.swap_remove(at)) });
+            return Ok((Chosen { is_hard, ..Chosen::simply(installed.swap_remove(at)) }, None));
         }
         // With only one there is nothing to choose.
         if installed.len() < 2 {
             let model = installed.pop().ok_or(ModelError::NoneInstalled)?;
             let is_hard = is_for_thinking && asked.has_time();
-            return Ok(Chosen { instead_of: failed.first().cloned(), is_hard, ..Chosen::simply(model) });
+            return Ok((Chosen { instead_of: failed.first().cloned(), is_hard, ..Chosen::simply(model) }, None));
         }
         let last = asked.last(&installed).cloned();
         let ongoing = last.as_ref().and_then(|last| routing::ongoing(last, &asked.settings.roles));
@@ -184,10 +232,8 @@ impl Router {
             }
             None => self.sort(asked, ongoing, &installed).await,
         };
-        let Sorted { skill, is_hard } = sorted;
-        let chosen = self.pick(asked, skill, last.as_ref(), installed, failed).await?;
-        tracing::info!(?skill, is_hard, model = chosen.model.id, "chosen to answer");
-        Ok(Chosen { is_hard, ..chosen })
+        let chosen = self.pick(asked, sorted.skill, last.as_ref(), installed, failed).await?;
+        Ok((Chosen { is_hard: sorted.is_hard, ..chosen }, Some(sorted)))
     }
 
     async fn named(&self, asked: &Asked<'_>) -> Result<Model, ModelError> {
@@ -724,6 +770,34 @@ mod tests {
         assert_eq!(talk.choose(&router, &[("large", Unfit::Memory)]).await, ("large".into(), None));
         let Talk { conversation, thread, settings } = &talk;
         assert_eq!(router.find(&Asked { conversation, thread, settings }).await.unwrap().id, "large");
+    }
+
+    #[tokio::test]
+    async fn whoever_is_about_to_be_asked_is_known_before_the_end_of_the_message() {
+        let (around, router) = Around::new().router();
+        let expect = async |talk: &Talk| {
+            let Talk { conversation, thread, settings } = talk;
+            router.expect(&Asked { conversation, thread, settings }).await.unwrap().id
+        };
+        for short in ["Faz um", "siteを作っ"] {
+            assert_eq!(expect(&Talk::new().say(short)).await, "light", "it could be about anything");
+        }
+        assert_eq!(expect(&Talk::new().say("oi").answered("guard", 900).say("")).await, "guard");
+        assert_eq!(expect(&Talk::new().say("Faz").with(CODER)).await, "large", "there is nothing to find out");
+        assert_eq!(expect(&Talk::new().say("Faz").with("medium")).await, "medium");
+        assert!(around.read.lock().unwrap().is_empty());
+        assert_eq!(expect(&Talk::new().say("Faz um site")).await, "large");
+        assert_eq!(expect(&Talk::new().say("siteを作って")).await, "large");
+        assert_eq!(expect(&Talk::new().show_a_picture()).await, "light");
+
+        let read = around.read.lock().unwrap().len();
+        for (model, more) in [(AUTO, 1), (CODER, 0), ("medium", 0)] {
+            let Talk { conversation, thread, settings } = &Talk::new().say("").with(model);
+            let before = around.read.lock().unwrap().len();
+            router.get_ready(&Asked { conversation, thread, settings }).await;
+            assert_eq!(around.read.lock().unwrap().len(), before + more, "{model}");
+        }
+        assert_eq!(around.read.lock().unwrap().len(), read + 1, "the examples were there");
     }
 
     #[tokio::test]
