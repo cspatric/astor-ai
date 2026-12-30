@@ -230,6 +230,9 @@ starts with exactly the same bytes. Everything here protects that:
 - When the thread fills most of the window, 65% unless the settings say otherwise, its start gives way to a summary. The
   request for that summary extends the prompt that was just read, so it is cheap too.
 
+What has to be read anyway is read while the user is still writing: everything up to the words of the message, by the
+model that is about to answer. [Decision 19](decisions/0019-astor-gets-ready-while-a-message-is-written.md) tells how.
+
 A model made of experts, as the largest ones are, reads 2,048 tokens at once, and not the 512 that Ollama would give it.
 Most of it stays in the memory of the computer, and each time that it reads, those parts go through the card. With fewer
 trips, Qwen3 Coder Next reads 463 tokens a second instead of 264, and GLM 4.7 Flash 565 instead of 242. Other models

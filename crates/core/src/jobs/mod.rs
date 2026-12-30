@@ -21,6 +21,7 @@ pub use run::DoRun;
 pub use worker::{Timing, Worker};
 
 use crate::{
+    domain::conversation::{Upcoming, Within},
     memory::Lesson,
     ports::{Job, Lane, NewJob, StoreError, StoreResult},
     stop::Stop,
@@ -56,7 +57,8 @@ pub trait Handler: Send + Sync {
 
 /// Where the payload of a job has the id of its run.
 pub const RUN_KEY: &str = "run";
-/// Where the payload of a job has the id of its conversation.
+/// Where the payload of a job has the id of its conversation. An [`Upcoming`]
+/// message has it there too.
 pub const CONVERSATION_KEY: &str = "conversation";
 
 /// The kind of job that learns about the user. The store drops them when the
@@ -101,9 +103,20 @@ pub fn learn(lesson: &Lesson) -> NewJob {
     }
 }
 
-/// Gets the model ready to answer.
-pub fn warm_up(conversation: Uuid) -> NewJob {
-    NewJob { max_failures: 1, ..of_conversation(WARM_UP, Lane::Interactive, conversation, Duration::ZERO) }
+/// Gets a model ready to answer this message.
+pub fn warm_up(message: &Upcoming) -> NewJob {
+    let within = match &message.within {
+        Within::Conversation(id) => id.to_string(),
+        Within::New(_) => "new".to_owned(),
+    };
+    NewJob {
+        kind: WARM_UP,
+        lane: Lane::Interactive,
+        payload: json!(message),
+        delay: Duration::ZERO,
+        max_failures: 1,
+        unique_key: Some(format!("{WARM_UP}:{within}")),
+    }
 }
 
 /// Gets what was said ready to be found by what it means. The model that answers may
@@ -152,4 +165,36 @@ fn of_conversation(kind: &'static str, lane: Lane, conversation: Uuid, delay: Du
 fn id(job: &Job, name: &str) -> StoreResult<Uuid> {
     let id = job.payload.get(name).and_then(|id| serde_json::from_value(id.clone()).ok());
     id.ok_or_else(|| StoreError::Failed(format!("job {} has no {name}", job.id).into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{
+        conversation::{Effort, Mode, NewConversation},
+        message::Block,
+    };
+
+    #[test]
+    fn a_job_that_gets_ready_says_for_which_conversation() {
+        let new = NewConversation {
+            title: "New".into(),
+            model: "auto".into(),
+            workspace: "/x".into(),
+            mode: Mode::Ask,
+            effort: Effort::Low,
+        };
+        let id = Uuid::from_u128(7);
+        for (within, key, conversation) in [
+            (Within::Conversation(id), warm_ups(Some(id)), json!(id)),
+            (Within::New(new), format!("{WARM_UP}:new"), json!(null)),
+        ] {
+            let content = vec![Block::Text { text: "Fix the".into() }];
+            let message = Upcoming { within, content, pasted: Vec::new(), notes: Some("<voice>".into()) };
+            let job = warm_up(&message);
+            assert_eq!(job.unique_key, Some(key));
+            assert_eq!(job.payload.get(CONVERSATION_KEY).unwrap_or(&json!(null)), &conversation, "it goes with it");
+            assert_eq!(serde_json::from_value::<Upcoming>(job.payload).unwrap(), message);
+        }
+    }
 }

@@ -21,4 +21,5 @@ so and the old one stays.
 16. [A picture is painted alone](0016-a-picture-is-painted-alone.md)
 17. [Two transcribers share the languages](0017-two-transcribers-share-the-languages.md)
 18. [A model that just fits has the card](0018-a-model-that-just-fits-has-the-card.md)
+19. [Astor gets ready while a message is written](0019-astor-gets-ready-while-a-message-is-written.md)
 20. [A model opens its eyes when there is something to see](0020-a-model-opens-its-eyes-when-there-is-something-to-see.md)

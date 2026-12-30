@@ -4,7 +4,11 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::domain::routing::Skill;
+use crate::domain::{
+    message::{Block, Message},
+    prompt::Role,
+    routing::Skill,
+};
 
 /// What a conversation has in the place of a model when Astor chooses for each
 /// message: see `routing.rs`.
@@ -106,13 +110,84 @@ pub struct ConversationSummary {
     pub snippet: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewConversation {
     pub title: String,
     pub model: String,
     pub workspace: String,
     pub mode: Mode,
     pub effort: Effort,
+}
+
+impl NewConversation {
+    /// What it is going to be like, for who has to know it before there is one.
+    pub fn imagined(self) -> Conversation {
+        let Self { title, model, workspace, mode, effort } = self;
+        Conversation {
+            id: Uuid::nil(),
+            title,
+            titled_by_user: false,
+            model,
+            workspace,
+            mode,
+            effort,
+            allowed_commands: Vec::new(),
+            active_leaf_id: None,
+            compaction: None,
+            preview_token: Uuid::nil(),
+            pinned: false,
+            created_at: Timestamp::UNIX_EPOCH,
+            updated_at: Timestamp::UNIX_EPOCH,
+            run_id: None,
+        }
+    }
+}
+
+/// A message that the user is still writing, for a model that gets ready to answer it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Upcoming {
+    #[serde(flatten)]
+    pub within: Within,
+    /// What there is of it. It tells who is about to answer, and no model that does
+    /// gets to read it before it is sent.
+    pub content: Vec<Block>,
+    pub pasted: Vec<String>,
+    /// What will go along with it: see `notes.rs`.
+    pub notes: Option<String>,
+}
+
+/// The conversation that a message is written in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Within {
+    Conversation(Uuid),
+    /// One that begins with it.
+    New(NewConversation),
+}
+
+impl Upcoming {
+    /// As if it had been sent already.
+    pub fn into_message(self) -> Message {
+        let Self { content, pasted, notes, .. } = self;
+        Message {
+            id: Uuid::nil(),
+            parent_id: None,
+            run_id: None,
+            role: Role::User,
+            content,
+            raw: None,
+            notes,
+            pasted,
+            model: None,
+            stop_reason: None,
+            stop_details: None,
+            input_tokens: None,
+            cached_tokens: None,
+            output_tokens: None,
+            duration_ms: None,
+            created_at: Timestamp::UNIX_EPOCH,
+        }
+    }
 }
 
 /// Only what is present changes.

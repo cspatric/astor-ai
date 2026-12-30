@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use astor_core::{
-    conversations::{Choices, Outgoing, Place, Started},
+    conversations::{Choices, Draft, Outgoing, Place, Started},
     domain::{
         Problem,
         conversation::{Conversation, ConversationPatch, ConversationSummary, Effort, Mode},
@@ -72,10 +72,14 @@ pub struct New {
     effort: Option<Effort>,
 }
 
+impl From<New> for Choices {
+    fn from(New { model, workspace, mode, effort }: New) -> Self {
+        Self { model, workspace, mode, effort }
+    }
+}
+
 pub async fn create(State(app): Shared, Json(new): Json<New>) -> ApiResult<(StatusCode, Answer<Conversation>)> {
-    let New { model, workspace, mode, effort } = new;
-    let conversation = app.service.create(Choices { model, workspace, mode, effort }).await?;
-    Ok((StatusCode::CREATED, Answer(conversation)))
+    Ok((StatusCode::CREATED, Answer(app.service.create(new.into()).await?)))
 }
 
 #[derive(Serialize)]
@@ -114,6 +118,16 @@ enum Input {
     Text { text: String },
     Attachment { name: String, text: String },
     Image { source: Sent },
+}
+
+impl From<Input> for Block {
+    fn from(input: Input) -> Self {
+        match input {
+            Input::Text { text } => Self::Text { text },
+            Input::Attachment { name, text } => Self::Attachment { name, text },
+            Input::Image { source: Sent::File { file_id } } => Self::Image { source: ImageSource::File { file_id } },
+        }
+    }
 }
 
 /// A picture is sent once, and then goes by its id.
@@ -159,14 +173,9 @@ pub async fn send(
     Path(id): Path<Uuid>,
     Json(body): Json<SendMessage>,
 ) -> ApiResult<AcceptedAnswer> {
-    let content = body.content.into_iter().map(|input| match input {
-        Input::Text { text } => Block::Text { text },
-        Input::Attachment { name, text } => Block::Attachment { name, text },
-        Input::Image { source: Sent::File { file_id } } => Block::Image { source: ImageSource::File { file_id } },
-    });
-    let outgoing =
-        Outgoing { content: content.collect(), pasted: body.pasted, place: body.parent_id, spoken: body.spoken };
-    Ok(accepted(app.service.send(id, outgoing).await?))
+    let SendMessage { content, parent_id, spoken, pasted } = body;
+    let content = content.into_iter().map(Block::from).collect();
+    Ok(accepted(app.service.send(id, Outgoing { content, pasted, place: parent_id, spoken }).await?))
 }
 
 #[derive(Default, Deserialize)]
@@ -187,8 +196,42 @@ pub async fn compact(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<Acce
     Ok(accepted(app.service.compact(id).await?))
 }
 
-pub async fn warm_up(State(app): Shared, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
-    app.service.warm_up(id).await?;
+/// A message that is still being written: what there is of it.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Unfinished {
+    content: Vec<Input>,
+    spoken: bool,
+    pasted: Vec<String>,
+}
+
+impl From<Unfinished> for Draft {
+    fn from(Unfinished { content, spoken, pasted }: Unfinished) -> Self {
+        Self { content: content.into_iter().map(Block::from).collect(), pasted, spoken }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Beginning {
+    #[serde(flatten)]
+    conversation: New,
+    #[serde(flatten)]
+    message: Unfinished,
+}
+
+pub async fn warm_up(
+    State(app): Shared,
+    Path(id): Path<Uuid>,
+    Json(message): Json<Unfinished>,
+) -> ApiResult<StatusCode> {
+    app.service.warm_up(id, message.into()).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// For a conversation that begins with the message.
+pub async fn warm_up_new(State(app): Shared, Json(beginning): Json<Beginning>) -> ApiResult<StatusCode> {
+    app.service.warm_up_new(beginning.conversation.into(), beginning.message.into()).await?;
     Ok(StatusCode::ACCEPTED)
 }
 

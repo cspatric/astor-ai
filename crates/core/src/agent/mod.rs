@@ -32,8 +32,9 @@ use crate::{
         Kind, Problem,
         budget::Budget,
         change,
+        conversation::{Conversation, Upcoming, Within},
         guardrails::{Category, Rulebooks, Stage},
-        message::{Block, NewMessage},
+        message::{Block, Message, NewMessage},
         progress::{self, Progress, Step},
         promise,
         prompt::{self, Role, StopReason, plain_text},
@@ -294,10 +295,7 @@ impl AgentRuntime {
     async fn scene(&self, conversation: Uuid, answer: Option<(Uuid, &[Instead])>) -> Result<Scene, AgentError> {
         let conversation = self.conversations.get(conversation).await?;
         let settings = self.settings.load().await?;
-        let thread = match conversation.active_leaf_id {
-            Some(leaf) => self.messages.thread(leaf).await?,
-            None => Vec::new(),
-        };
+        let thread = self.thread(&conversation).await?;
         let asked = Asked { conversation: &conversation, thread: &thread, settings: &settings };
         let Chosen { model, instead_of, is_hard } = match answer {
             Some((run, failed)) => self.router.choose(&asked, run, failed).await?,
@@ -545,21 +543,56 @@ impl AgentRuntime {
         by.kind(&plain_text(&reply.ok()?.ok()?.blocks))
     }
 
-    /// Loads the model and has it read the conversation ahead of time, so that
-    /// the first answer of a spoken conversation starts sooner.
-    pub async fn warm_up(&self, conversation: Uuid, stop: &Stop) -> Result<(), AgentError> {
-        let scene = self.scene(conversation, None).await?;
-        // The others are always ready, and charge for reading.
-        if scene.model.is_remote {
+    /// Loads whoever is about to answer a message that is still being written, and has
+    /// them read, or look at, all that goes before its words.
+    pub async fn warm_up(&self, message: Upcoming, stop: &Stop) -> Result<(), AgentError> {
+        let conversation = match &message.within {
+            Within::Conversation(id) => self.conversations.get(*id).await?,
+            Within::New(new) => new.clone().imagined(),
+        };
+        // The message was sent in the meantime.
+        if conversation.run_id.is_some() {
             return Ok(());
         }
+        let settings = self.settings.load().await?;
+        let mut thread = self.thread(&conversation).await?;
+        let has_words = matches!(message.content.last(), Some(Block::Text { .. }));
+        thread.push(message.into_message());
+        let asked = Asked { conversation: &conversation, thread: &thread, settings: &settings };
+        let model = self.router.expect(&asked).await?;
+        let scene = Scene {
+            model,
+            instead_of: None,
+            is_hard: false,
+            aside: None,
+            functions: Functions::default(),
+            conversation,
+            thread,
+            settings,
+        };
         let budget = scene.budget();
-        let request = self.context.request(&scene, scene.compaction(), &budget);
+        let mut request = self.context.request(&scene, scene.compaction(), &budget);
+        // They come after all that goes with them, and there may be more of them.
+        if has_words && let Some(message) = request.messages.last_mut() {
+            message.blocks.pop();
+        }
+        // Otherwise it is summarized first, once the message is there.
         if budget.tokens(length(&request)) < budget.prompt_limit() {
-            let request = Request { max_tokens: 1, purpose: Purpose::Chore, aloud: true, ..request };
+            let request = Request { max_tokens: 1, urgency: Urgency::Soon, purpose: Purpose::Reading, ..request };
             self.model.complete(request, stop.token(), &mut |_| {}).await?;
         }
+        // Last, because the small model has to leave while a large one is loaded.
+        let Scene { conversation, thread, settings, .. } = &scene;
+        self.router.get_ready(&Asked { conversation, thread, settings }).await;
         Ok(())
+    }
+
+    /// From the first message to the last one in view.
+    async fn thread(&self, conversation: &Conversation) -> StoreResult<Vec<Message>> {
+        match conversation.active_leaf_id {
+            Some(leaf) => self.messages.thread(leaf).await,
+            None => Ok(Vec::new()),
+        }
     }
 
     /// Finds a better title after the first answer. Nobody waits for it.

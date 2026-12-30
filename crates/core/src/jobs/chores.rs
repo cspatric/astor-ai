@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use super::{CLEAN, CONVERSATION_KEY, Handler, INDEX, LEARN, Outcome, TITLE, WARM_UP, clean, id};
 use crate::{
     agent::{AgentError, AgentRuntime},
-    line::TurnQueue,
+    line::{SOON, TurnQueue},
     memory::{Learner, Lesson},
     ports::{Cleaning, Job, Jobs, ModelError, StoreError},
     recall::Recall,
@@ -71,16 +71,20 @@ impl Handler for WarmUp {
         WARM_UP
     }
 
+    /// However it goes, there is no second time: by then nobody is waiting for it, and
+    /// what they were writing has no business in the queue.
     async fn handle(&self, job: &Job, stop: &Stop) -> Outcome {
-        match id(job, CONVERSATION_KEY) {
-            // Whoever asked for it is not waiting any more once this is over.
-            Ok(conversation) => match self.0.warm_up(conversation, stop).await {
-                _ if stop.reason() == Some(Reason::Superseded) => Outcome::Lost,
-                Ok(()) | Err(AgentError::Store(StoreError::NotFound(_))) => Outcome::Done,
-                Err(error) => Outcome::Failed(error.to_string()),
-            },
-            Err(error) => Outcome::Hopeless(error.to_string()),
+        let done = match serde_json::from_value(job.payload.clone()) {
+            _ if job.idle_for > SOON => Ok(()),
+            Ok(message) => self.0.warm_up(message, stop).await,
+            Err(error) => Err(StoreError::Failed(error.into()).into()),
+        };
+        match done {
+            _ if stop.reason() == Some(Reason::Superseded) => return Outcome::Lost,
+            Ok(()) | Err(AgentError::Store(StoreError::NotFound(_)) | AgentError::Model(ModelError::Preempted)) => {}
+            Err(error) => tracing::warn!(%error, "no model is ready"),
         }
+        Outcome::Done
     }
 }
 

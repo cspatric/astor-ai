@@ -713,17 +713,48 @@ async fn answering_again_follows_the_new_effort() {
 async fn warming_up_reads_the_same_start_as_the_first_answer() {
     let app = TestApp::new().await;
     let chat = app.conversation("ask").await;
-    assert_eq!(app.send("POST", &format!("{chat}/warm-up"), Value::Null).await.0, 202);
+    let mut message = json!({ "content": [], "spoken": true });
+    // Before the first message, and before one that comes after an answer.
+    for (at, words) in ["what is in this folder", "and in the other one?"].into_iter().enumerate() {
+        app.model.forget();
+        assert_eq!(app.send("POST", &format!("{chat}/warm-up"), message.clone()).await.0, 202);
+        eventually(async || (app.model.turns().len() == 1).then_some(())).await;
+        message["content"] = json!([{ "type": "text", "text": words }]);
+        let run = app.run(&format!("{chat}/messages"), message.clone()).await;
+        let events = app.follow(&run, 0).rest().await;
+        let phases: Vec<_> = of_kind(&events, "status").iter().map(|event| event["phase"].clone()).collect();
+        assert_eq!(phases[0], "reading_prompt", "it was loaded already");
+        let turns = app.model.turns();
+        let rest = turns[1].strip_prefix(&turns[0]).expect("not a word is read twice");
+        assert!(rest.starts_with(words) && turns[0].contains("write_file"));
+        assert!(turns[0].contains("read aloud while you write it"), "and all that goes along with the message");
+        let saved = app.get(&chat).await["messages"].as_array().unwrap().len();
+        assert_eq!(saved, 2 * (at + 1), "getting ready leaves nothing behind");
+    }
+    assert_eq!(app.model.starts(), [("coder:latest".to_owned(), json!([32_768, 2048]))]);
+}
+
+#[tokio::test]
+async fn a_conversation_that_does_not_exist_yet_has_somebody_ready_to_answer() {
+    let app = TestApp::new().await;
+    let words = json!([{ "type": "text", "text": "Fix the tests" }]);
+    let choices = json!({ "model": "coder", "mode": "plan", "effort": "high" });
+    let mut beginning = choices.clone();
+    beginning["content"] = words.clone();
+    assert_eq!(app.send("POST", "/v1/conversations/warm-up", beginning).await.0, 202);
     eventually(async || (app.model.turns().len() == 1).then_some(())).await;
-    let spoken = json!({ "content": [{ "type": "text", "text": "what is in this folder" }], "spoken": true });
-    let run = app.run(&format!("{chat}/messages"), spoken).await;
+    assert_eq!(app.get("/v1/conversations").await, json!([]));
+
+    let chat = app.start(choices).await;
+    let run = app.run(&format!("{chat}/messages"), json!({ "content": words })).await;
     app.follow(&run, 0).rest().await;
     let turns = app.model.turns();
-    let shared = turns[0].strip_suffix("<|im_start|>assistant\n").unwrap();
-    assert!(shared.contains("write_file") && turns[1].starts_with(shared));
-    assert!(turns[1].contains("read aloud while you write it"));
-    let saved = app.get(&chat).await;
-    assert_eq!(saved["messages"].as_array().unwrap().len(), 2, "warming up leaves nothing behind");
+    let rest = turns[1].strip_prefix(&turns[0]).expect("not a word is read twice");
+    assert!(rest.starts_with("Fix the tests"));
+    assert!(turns[0].contains("Working folder:") && turns[0].contains("numbered plan"));
+
+    let wrong = app.send("POST", "/v1/conversations/warm-up", json!({ "workspace": "/nowhere" })).await;
+    assert_eq!(wrong.0, 400, "{}", wrong.1);
 }
 
 #[tokio::test]
@@ -733,7 +764,7 @@ async fn getting_ready_stops_when_nobody_wants_it_any_more() {
     for unload in [false, true] {
         app.model.forget();
         app.model.will_reply([Reply::text(&"a very long wait ".repeat(200)).slow(), Reply::text("Hello.")]);
-        app.send("POST", &format!("{chat}/warm-up"), Value::Null).await;
+        app.send("POST", &format!("{chat}/warm-up"), json!({})).await;
         eventually(async || (app.model.turns().len() == 1).then_some(())).await;
         let (method, path, body) = if unload {
             ("POST", "/v1/models/unload".to_owned(), json!({ "model": "coder:latest" }))

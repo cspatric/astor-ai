@@ -9,7 +9,9 @@ use crate::{
         Kind, Problem,
         budget::Budget,
         change::Change,
-        conversation::{AUTO, Conversation, ConversationPatch, Effort, Mode, NewConversation, is_for_astor},
+        conversation::{
+            AUTO, Conversation, ConversationPatch, Effort, Mode, NewConversation, Upcoming, Within, is_for_astor,
+        },
         memory::own_words,
         message::{Block, Message, NewMessage},
         notes::{self, Notes},
@@ -59,6 +61,14 @@ pub struct Outgoing {
     pub spoken: bool,
 }
 
+/// What there is of a message that is still being written.
+#[derive(Debug, Default)]
+pub struct Draft {
+    pub content: Vec<Block>,
+    pub pasted: Vec<String>,
+    pub spoken: bool,
+}
+
 /// Where a new message goes in the tree.
 #[derive(Debug, Default)]
 pub enum Place {
@@ -99,6 +109,10 @@ impl ConversationService {
     }
 
     pub async fn create(&self, choices: Choices) -> Result<Conversation, Problem> {
+        Ok(self.conversations.create(self.settle(choices).await?).await?)
+    }
+
+    async fn settle(&self, choices: Choices) -> Result<NewConversation, Problem> {
         let settings = self.settings.load().await?;
         let model = match choices.model.or(settings.default_model) {
             Some(id) if !is_for_astor(&id) => self.models.find(&id).await?.id,
@@ -107,14 +121,13 @@ impl ConversationService {
         };
         // Asking for the listing both checks the folder and resolves its path.
         let workspace = self.workspace.folders(&choices.workspace.unwrap_or_default()).await?;
-        let new = NewConversation {
+        Ok(NewConversation {
             title: title::UNTITLED.to_owned(),
             model,
             workspace: workspace.path,
             mode: choices.mode.unwrap_or(settings.default_mode),
             effort: choices.effort.unwrap_or(settings.default_effort),
-        };
-        Ok(self.conversations.create(new).await?)
+        })
     }
 
     pub async fn change(&self, id: Uuid, mut patch: ConversationPatch) -> Result<Conversation, Problem> {
@@ -167,28 +180,30 @@ impl ConversationService {
             }
             None => Vec::new(),
         };
-        let texts = content.iter().filter_map(|block| match block {
-            Block::Text { text } => Some(text.as_str()),
-            _ => None,
-        });
         // An earlier version may have the same pieces, and whoever sends this one
         // may not know any more that they were pasted.
         let earlier = versions.iter().flat_map(|version| &version.pasted);
         let pasted: Vec<String> = earlier.chain(&outgoing.pasted).cloned().collect();
-        let heard = self.memory.hear(id, parent, &own_words(texts, &pasted)).await?;
-        let notes = Notes {
-            workspace: self.describe_workspace(&thread, &conversation.workspace).await,
-            memories: heard.note,
-            voice: notes::voice(&thread, outgoing.spoken),
-            effort: conversation.effort,
-        };
+        let heard = self.memory.hear(id, parent, &own_words(texts(&content), &pasted)).await?;
+        let notes = self.notes(&conversation, &thread, heard.note, outgoing.spoken).await;
         let is_untitled = thread.is_empty() || conversation.title == title::UNTITLED;
         let title = title::provisional(&content).filter(|_| is_untitled);
-        let message =
-            NewMessage { notes: notes.write(), pasted: outgoing.pasted, ..NewMessage::from_user(parent, content) };
+        let message = NewMessage { notes, pasted: outgoing.pasted, ..NewMessage::from_user(parent, content) };
         let start = Start::Message { message: Box::new(message), memory: heard.changes, title };
         let is_worth_it = !heard.lesson.is_empty() || !versions.is_empty();
         self.start(id, RunKind::Answer, start, is_worth_it.then(|| jobs::learn(&heard.lesson))).await
+    }
+
+    /// What goes along with a message, after this thread.
+    async fn notes(
+        &self,
+        conversation: &Conversation,
+        thread: &[Message],
+        memories: Option<String>,
+        spoken: bool,
+    ) -> Option<String> {
+        let workspace = self.describe_workspace(thread, &conversation.workspace).await;
+        Notes { workspace, memories, voice: notes::voice(thread, spoken), effort: conversation.effort }.write()
     }
 
     /// The messages whose place would be taken by a new one after `parent`.
@@ -231,12 +246,33 @@ impl ConversationService {
         Ok(Started { run, message })
     }
 
-    /// Gets the model ready, for an answer that should start without delay.
-    pub async fn warm_up(&self, id: Uuid) -> Result<(), Problem> {
-        if self.conversations.get(id).await?.run_id.is_none() {
-            self.jobs.enqueue(jobs::warm_up(id)).await?;
+    /// Gets a model ready to answer a message that is still being written, or said.
+    pub async fn warm_up(&self, id: Uuid, draft: Draft) -> Result<(), Problem> {
+        let conversation = self.conversations.get(id).await?;
+        if conversation.run_id.is_some() {
+            return Ok(());
         }
-        Ok(())
+        self.get_ready(Within::Conversation(id), &conversation, draft).await
+    }
+
+    /// The same for a message that a new conversation begins with. The conversation is
+    /// not there until the message is.
+    pub async fn warm_up_new(&self, choices: Choices, draft: Draft) -> Result<(), Problem> {
+        let new = self.settle(choices).await?;
+        self.get_ready(Within::New(new.clone()), &new.imagined(), draft).await
+    }
+
+    async fn get_ready(&self, within: Within, conversation: &Conversation, draft: Draft) -> Result<(), Problem> {
+        let Draft { content, pasted, spoken } = draft;
+        let parent = conversation.active_leaf_id;
+        let thread = match parent {
+            Some(leaf) => self.messages.thread(leaf).await?,
+            None => Vec::new(),
+        };
+        // It is said again once the message is there, and nothing is kept until then.
+        let heard = self.memory.hear(conversation.id, parent, &own_words(texts(&content), &pasted)).await?;
+        let notes = self.notes(conversation, &thread, heard.note, spoken).await;
+        Ok(self.jobs.enqueue(jobs::warm_up(&Upcoming { within, content, pasted, notes })).await?)
     }
 
     /// Stops getting the model ready, for this conversation or for any.
@@ -323,6 +359,13 @@ impl ConversationService {
             }
         })
     }
+}
+
+fn texts(content: &[Block]) -> impl Iterator<Item = &str> {
+    content.iter().filter_map(|block| match block {
+        Block::Text { text } => Some(text.as_str()),
+        _ => None,
+    })
 }
 
 /// Drops blank texts, and the characters of a name that would confuse the model.

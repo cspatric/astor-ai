@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use support::{
     Setup, TestApp,
     cloud::Cloud,
+    eventually,
     model::{EYES, Reply, SEEN},
     of_kind,
     sent::{KITE, picture, show, shown, upload},
@@ -64,6 +65,28 @@ async fn who_sees_gets_the_picture_and_who_does_not_is_told_what_is_in_it() {
         assert!(prompt.contains(SEEN) && !prompt.contains("[img-"), "{prompt}");
     }
     assert!(app.model.shown().iter().all(|(who, what)| (who.as_str(), what) == (EYES, &there)));
+}
+
+#[tokio::test]
+async fn what_goes_with_a_message_is_looked_at_while_its_words_are_written() {
+    let app = TestApp::with(Setup { sees: true, ..Setup::default() }).await;
+    let kite = picture(&app).await;
+    let chat = app.start(json!({ "mode": "ask", "model": EYES })).await;
+    let source = json!({ "type": "file", "file_id": kite });
+    let mut content = vec![
+        json!({ "type": "attachment", "name": "wind.txt", "text": "Force 5." }),
+        json!({ "type": "image", "source": source }),
+    ];
+    let message = |content: &[Value]| json!({ "content": content });
+    assert_eq!(app.send("POST", &format!("{chat}/warm-up"), message(&content)).await.0, 202);
+    eventually(async || (app.model.shown().len() == 1).then_some(())).await;
+    content.push(json!({ "type": "text", "text": "Can it fly?" }));
+    let run = app.run(&format!("{chat}/messages"), message(&content)).await;
+    assert_eq!(status(&app.follow(&run, 0).rest().await), "completed");
+    let turns = app.model.turns();
+    let rest = turns[1].strip_prefix(&turns[0]).expect("not a word is read twice");
+    assert!(turns[0].contains("Force 5.") && turns[0].contains("[img-0]"), "{}", turns[0]);
+    assert!(rest.trim_start().starts_with("Can it fly?"), "{rest}");
 }
 
 #[tokio::test]

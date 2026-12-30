@@ -3,7 +3,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Setup, TestApp, cloud::Cloud, model::Reply, of_kind, status};
+use support::{Setup, TestApp, cloud::Cloud, eventually, model::Reply, of_kind, status};
 
 const THINKING: &str = "a signature that only the model can read";
 
@@ -90,6 +90,21 @@ async fn claude_edits_a_file_and_gets_its_own_thinking_back() {
     assert_eq!(status(&app.exchange(&chat, "is it there?").await), "completed");
     let prompt = app.model.turns().pop().unwrap();
     assert!(prompt.contains("flower") && !prompt.contains(THINKING), "{prompt}");
+}
+
+#[tokio::test]
+async fn nothing_leaves_this_computer_before_it_is_sent() {
+    let (claude, url) = Cloud::anthropic().await;
+    let app = TestApp::with(Setup { anthropic: Some(&url), ..Setup::default() }).await;
+    let chat = app.start(json!({ "model": "anthropic/claude-test" })).await;
+    let content = json!([{ "type": "text", "text": "I do not know yet whether to ask this" }]);
+    let draft = json!({ "content": content });
+    assert_eq!(app.send("POST", &format!("{chat}/warm-up"), draft).await.0, 202);
+    let draft = json!({ "content": content, "model": "anthropic/claude-test" });
+    assert_eq!(app.send("POST", "/v1/conversations/warm-up", draft).await.0, 202);
+    let left = "select count(*) from jobs where kind = 'warm_up'";
+    eventually(async || (app.database.count(left).await == 0).then_some(())).await;
+    assert_eq!((claude.asked(), app.model.turns()), (vec![], vec![]));
 }
 
 #[tokio::test]

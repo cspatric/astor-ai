@@ -101,6 +101,7 @@ pub fn router(app: Arc<App>, hosts: AllowedHosts) -> Router {
         .route("/v1/providers", get(models::providers))
         .route("/v1/tools", get(models::tools))
         .route("/v1/conversations", get(conversations::list).post(conversations::create))
+        .route("/v1/conversations/warm-up", post(conversations::warm_up_new))
         .route(
             "/v1/conversations/{id}",
             get(conversations::show).patch(conversations::update).delete(conversations::delete),

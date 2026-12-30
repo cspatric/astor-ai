@@ -4,9 +4,9 @@ mod support;
 
 use serde_json::{Value, json};
 use support::{
-    Setup, TestApp,
-    model::{EYES, Reply},
-    status,
+    Setup, TestApp, eventually,
+    model::{EYES, EYES_CLOSED, Reply},
+    of_kind, status,
 };
 
 const CODER: &str = "coder:latest";
@@ -37,8 +37,26 @@ async fn each_message_is_answered_by_whoever_does_it_best() {
     assert_eq!((status(&talk), chosen(&talk)), ("completed", vec![(EYES, &Value::Null)]));
     let work = app.exchange(&chat, "Make a website for a bakery").await;
     assert_eq!((author(&work), chosen(&work)), (CODER, vec![(CODER, &Value::Null)]));
+    assert_eq!(*app.model.unloads.lock().unwrap(), [EYES_CLOSED], "the small one that sorts them can stay");
     let thanks = app.exchange(&chat, "Tell me a joke while you are at it").await;
     assert_eq!(author(&thanks), CODER, "it is there, and knows what this is about");
+}
+
+#[tokio::test]
+async fn whoever_is_about_to_be_asked_gets_ready_while_the_message_is_written() {
+    const ASKED: &str = "Make a website for a bakery";
+    let (app, chat) = start().await;
+    // Its beginning could be about anything.
+    for (written, model) in [("Make", EYES_CLOSED), (ASKED, CODER)] {
+        let content = json!([{ "type": "text", "text": written }]);
+        assert_eq!(app.send("POST", &format!("{chat}/warm-up"), json!({ "content": content })).await.0, 202);
+        eventually(async || (*app.model.loaded.lock().unwrap() == [model]).then_some(())).await;
+    }
+    eventually(async || (app.model.turns().len() == 2).then_some(())).await;
+    let events = app.exchange(&chat, ASKED).await;
+    assert_eq!((author(&events), &of_kind(&events, "status")[0]["phase"]), (CODER, &json!("reading_prompt")));
+    let loaded: Vec<_> = app.model.starts().into_iter().map(|(model, _)| model).collect();
+    assert_eq!(loaded, [EYES_CLOSED, CODER], "each of them once");
 }
 
 #[tokio::test]

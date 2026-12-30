@@ -30,6 +30,9 @@ written in Rust.
 - **The right model for each message.** One programs, another talks and sees, and another knows about security. Astor
   chooses, says who answered, lets it think first about what is hard, and falls back on another one when the memory is
   not enough. Or you choose.
+- **Ready when you are.** While you write, it finds out who is going to answer, loads that model, and has it read all but
+  your words. On the laptop below, a model of 9 billion parameters then begins to answer in half a second, and one of
+  80 billion in 20.
 - **Pictures.** With that card, it also paints what you describe, and changes the pictures in your folder.
 - **The shape of the Claude API.** Content blocks, events, tools, stop reasons, and errors follow the Messages API, so
   its SDKs work with your local models, and Claude fits behind the same door as they do.

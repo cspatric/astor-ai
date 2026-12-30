@@ -122,6 +122,9 @@ pub struct Model {
     placed: Mutex<Vec<(String, Value)>>,
     /// Whether the one in memory has nothing outside of the graphics card.
     is_whole: Mutex<bool>,
+    /// What each one was loaded with, in order. As with the real one, that is whenever
+    /// it was not in memory, or was there in another shape.
+    starts: Mutex<Vec<(String, Value)>>,
     /// Whether the graphics card is too small for a whole model.
     pub is_tight: Mutex<bool>,
     /// The models that there is no memory for.
@@ -194,6 +197,11 @@ impl Model {
     /// Who was asked to be on the graphics card, and with how many layers.
     pub fn placed(&self) -> Vec<(String, Value)> {
         self.placed.lock().unwrap().clone()
+    }
+
+    /// What each one was loaded with: its window, and how much it reads at once.
+    pub fn starts(&self) -> Vec<(String, Value)> {
+        self.starts.lock().unwrap().clone()
     }
 
     /// The titles, and what it is asked about its own answers and about pictures.
@@ -385,8 +393,13 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     {
         let mut loaded = model.loaded.lock().unwrap();
         assert!(loaded.iter().all(|other| *other == name), "another model is still in memory");
+        let start = (name.clone(), json!([body["options"]["num_ctx"], body["options"]["num_batch"]]));
+        let mut starts = model.starts.lock().unwrap();
         if loaded.is_empty() {
             *model.is_whole.lock().unwrap() = body["options"].get("num_gpu").is_some();
+        }
+        if loaded.is_empty() || starts.last() != Some(&start) {
+            starts.push(start);
         }
         *loaded = vec![name];
     }

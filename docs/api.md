@@ -132,7 +132,8 @@ take a minute, and all that it would say is that the picture is there.
 | `POST` | `/v1/conversations/{id}/messages` | Sends a message |
 | `POST` | `/v1/conversations/{id}/runs` | Answers the message in `from_message_id` again, in another branch. With `{}`, answers the last one, if nobody has |
 | `POST` | `/v1/conversations/{id}/compact` | Summarizes the conversation now, to free room in the context |
-| `POST` | `/v1/conversations/{id}/warm-up` | Loads the model, so that the next answer starts sooner |
+| `POST` | `/v1/conversations/{id}/warm-up` | Gets ready to answer a message that is [still being written](#a-message-that-is-still-being-written) |
+| `POST` | `/v1/conversations/warm-up` | The same, for the message that a new conversation is going to begin with |
 | `DELETE` | `/v1/conversations/{id}/warm-up` | Stops doing so, when no answer is wanted after all. Answers `204` |
 | `POST` | `/v1/runs/{id}/cancel` | Stops an answer. What it already wrote stays |
 
@@ -148,6 +149,18 @@ A message can have:
 | `parent_id` | The message that it follows. Leave it out for the end of the branch in view, or send `null` for the start |
 | `spoken` | `true` when it was said out loud, so that the answer is good to hear |
 | `pasted` | The pieces of the text that came from the clipboard, exactly as they were. Nothing in them is taken as something that the user said about themselves |
+
+### A message that is still being written
+
+To load a model, and to have it read all that comes before a message, may take longer than to answer it. So say that
+there is going to be a message when its first letter is written, or its first word is said, and say it again when there
+is more of it. The page does it with 3, 4, 5, 6, 8, 12, 16, and 32 words, and when something is attached. Merely
+opening a conversation is no reason to: the graphics card is for whoever uses it.
+
+A warm-up takes `content`, `spoken`, and `pasted`, as in the message, as far as they are known. All of them can be left
+out. The one for a new conversation also takes the [choices](#conversations) that it is going to have. Astor finds out
+who would answer, loads that model, and has it read everything up to the words, which may still change. What is saved
+is only the message, once it is sent, and a model that is not on this computer hears nothing before that.
 
 ### Pictures
 
