@@ -46,6 +46,8 @@ up to 1024 tokens to think, in 49.
 
 - *Sending every hard question to the largest model that thinks.* It takes a minute to load and as long again to think,
   when the one that is already there gets nearly all of them. Whoever wants that one asks for `thinking`.
+- *Letting the one that knows about security think first as well.* Asked 7 questions, GLM 4.7 Flash got as many details
+  wrong as without it, and took half as long again. In one of them it opened the firewall that it was asked to close.
 - *Asking a large model where the message should go.* It would have to be loaded, and that is what takes long.
 - *Only words and patterns.* They know a file by its name, but "my page is ugly, make it better" has none, and there
   would be lists to keep in every language.
