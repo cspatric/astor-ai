@@ -64,6 +64,26 @@ async fn without_the_small_model_the_words_are_enough() {
 }
 
 #[tokio::test]
+async fn what_only_looks_like_an_answer_is_left_out_and_the_best_comes_first() {
+    let app = after_two_talks(&[]).await;
+    let chat = app.conversation("ask").await;
+    let titles = async || {
+        let result = find(&app, &chat, "drawing of a loaf").await.1;
+        let found = result["conversations"].as_array().unwrap().iter();
+        found.map(|found| found["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let as_found = titles().await;
+    assert_eq!(as_found.len(), 2);
+    app.model.takes_as_answers(&[("The shop", 0.02), ("Sunday", 0.9)]);
+    assert_eq!(titles().await, ["Sunday", "The shop"]);
+    let app = after_two_talks(&[]).await;
+    app.model.takes_as_answers(&[("Blue.", 0.9)]);
+    let chat = app.conversation("ask").await;
+    let read = find(&app, &chat, "drawing of a loaf").await.0;
+    assert!(read.contains("Astor: Blue.") && !read.contains("An hour."), "{read}");
+}
+
+#[tokio::test]
 async fn its_own_conversation_is_left_out_but_for_what_was_summarized() {
     let app = after_two_talks(MEANINGS).await;
     let chat = app.conversation("ask").await;

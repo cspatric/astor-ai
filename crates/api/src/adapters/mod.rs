@@ -13,6 +13,7 @@ mod openai;
 mod painter;
 mod qwen_embedding;
 mod qwen_guard;
+mod qwen_reranker;
 mod runner;
 pub mod speech;
 
@@ -25,5 +26,6 @@ pub use openai::OpenAi;
 pub use painter::{Easel, LonePainter};
 pub use qwen_embedding::QwenEmbedding;
 pub use qwen_guard::QwenGuard;
+pub use qwen_reranker::QwenReranker;
 pub use runner::Runner;
 pub use speech::{Seat, Speech};

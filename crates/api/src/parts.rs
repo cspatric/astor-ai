@@ -17,7 +17,7 @@ use astor_core::{
     jobs::{self, Clean, DoRun, Index, Learn, SuggestTitle, Timing, WarmUp, Worker},
     line::{PainterInLine, TurnQueue},
     memory::{Learner, MemoryEngine},
-    ports::{Embedder as _, Jobs as _, Judge, Painter, Resources, Signals, StoreResult, Web},
+    ports::{Embedder as _, Jobs as _, Judge, Painter, Reranker as _, Resources, Signals, StoreResult, Web},
     recall::Recall,
     router::Router,
     sighted::SightedModel,
@@ -27,8 +27,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     adapters::{
-        Anthropic, Browser, Easel, Endpoint, LonePainter, Ollama, OpenAi, QwenEmbedding, QwenGuard, Runner, Seat,
-        Speech, ThisComputer,
+        Anthropic, Browser, Easel, Endpoint, LonePainter, Ollama, OpenAi, QwenEmbedding, QwenGuard, QwenReranker,
+        Runner, Seat, Speech, ThisComputer,
     },
     config::{Config, Remote},
     http::App,
@@ -63,6 +63,7 @@ pub struct Outside {
     pub others: Vec<Provider>,
     pub judge: QwenGuard,
     pub embedder: QwenEmbedding,
+    pub reranker: QwenReranker,
     pub runner: Runner,
     pub speech: Option<Speech>,
     /// What this computer has left for the models.
@@ -101,6 +102,7 @@ impl Parts {
             store,
             judge: QwenGuard::new(ollama.clone(), config.guard_model.clone()),
             embedder: QwenEmbedding::new(ollama.clone(), config.embedding_model.clone()),
+            reranker: QwenReranker::new(ollama.clone(), config.reranking_model.clone()),
             ollama,
             others: others(config.anthropic.as_ref(), config.openai.as_ref())?,
             runner: Runner::new(Endpoint::new(&config.runner_url)?, config.runner_token.reveal().to_owned()),
@@ -115,13 +117,13 @@ impl Parts {
     }
 
     pub async fn join(outside: Outside) -> anyhow::Result<Self> {
-        let Outside { store, ollama, others, judge, embedder, runner, speech, .. } = outside;
+        let Outside { store, ollama, others, judge, embedder, reranker, runner, speech, .. } = outside;
         let Outside { resources, browser, easel, lexicons, rules, .. } = outside;
         let hanging_up = CancellationToken::new();
         let signals = PostgresSignals::listen(store.pool(), hanging_up.clone()).await?;
         let store = Arc::new(store);
         let seat = speech.clone().map(|speech| Seat { speech, settings: store.clone() });
-        let helpers = [judge.name(), embedder.name()].map(str::to_owned).into();
+        let helpers = [judge.name(), embedder.name(), reranker.name()].map(str::to_owned).into();
         let ollama = Arc::new(Ollama::new(ollama, resources.clone(), seat, easel.clone(), helpers));
         // There is one graphics card, so one answer or one picture at a time.
         let line = Arc::new(TurnQueue::new(ollama.clone(), ollama.clone()));
@@ -152,6 +154,7 @@ impl Parts {
             runs: store.clone(),
             settings: store.clone(),
             embedder: Arc::new(embedder),
+            reranker: Arc::new(reranker),
         };
         let mut tools = ToolRegistry::builtin();
         if painter.is_some() {

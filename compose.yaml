@@ -51,6 +51,7 @@ x-astor: &astor
     BROWSER_URL: unix:/run/browser/browser.sock
     GUARD_MODEL: ${GUARD_MODEL:-qwen3guard-gen:0.6b}
     EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+    RERANKING_MODEL: ${RERANKING_MODEL:-qwen3-reranker:0.6b}
     ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
     TZ: ${TZ:-UTC}
     LOG_FORMAT: ${LOG_FORMAT:-text}

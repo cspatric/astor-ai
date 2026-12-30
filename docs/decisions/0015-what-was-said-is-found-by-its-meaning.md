@@ -12,6 +12,10 @@ processor, while no answer is being written. A question is compared with all of 
 - A passage that the small model has not read yet is as close as its words usually tell: 0.3, and up to 0.5 more.
 - What gets less than 0.4 is left out.
 
+Then [Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B), which is as small, reads the question along
+with each of the first five, and says how likely it is to answer it. With less than 1%, the passage is left out. The
+rest goes from the most likely to the least. Without that model, or if it takes too long, all five stay as they were.
+
 **What it gives.** 186 questions about 111 conversations in eleven languages, all made up. Some of the conversations
 share words with a question and do not answer it, and 22 of the questions have no answer. For the other 164:
 
@@ -20,6 +24,17 @@ share words with a question and do not answer it, and 22 of the questions have n
 | By their words | 54% | 73% |
 | By their meaning | 79% | 96% |
 | By both | 85% | 98% |
+
+The reranker hardly changes which one comes first, except when the question is in another language than the answer: 70%
+of those instead of 55%. What it does is to leave out what only looks like an answer, which a small model believes too
+easily:
+
+| With the first five | The right one is there | Passages about something else | Bytes to read |
+|---|---|---|---|
+| As they were found | 161 of 164 | 3 | 1564 |
+| After the reranker | 159 of 164 | 1 | 854 |
+
+Of the 22 questions without an answer, 14 now get none, instead of 4.
 
 For somebody who types a search, there were 60 of a few words, with 75 conversations to find besides the ones that have
 the words. The same numbers find 39 of them, with one that has nothing to do with it in every second search.
@@ -31,11 +46,8 @@ from 70% to all of it.
 
 **What was turned down.**
 
-- *A reranker*, [Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B), a model that reads the question
-  along with each passage. With the first five, it moved the right one up 12 times, and down 10. It only helped when the
-  question was in another language than the answer, which then came first in 70% of them instead of 55%. Each search
-  took 4 to 5 seconds, and 1 GB more. The model that answers reads the five passages anyway, whatever their order. It is
-  worth another look if there is ever a card for it.
+- *The reranker for whoever types a search.* It takes 4 to 5 seconds, and the list has to follow what is typed.
+- *Leaving out more*, such as all that is less likely than 5%. The right one goes away with the rest: 155 of 164.
 - *An extension of Postgres for vectors*, or another database. They find the closest without looking at all of them, for
   whoever has millions. A person has thousands.
 - *All of the 1024 numbers* that the model gives. Half of them find as much, and a quarter finds less.
@@ -47,7 +59,8 @@ from 70% to all of it.
   with another day.
 
 **What it costs.** The small model takes 0.9 GB while it reads, and nothing after that. A search takes it 1 to 2
-seconds, nearly all of them to load. Comparing 20,000 passages, which is years of talking, takes 0.4 more, or 0.03 by
-their words alone. Reading takes a quarter to half a second for each passage, so a long past is read little by little.
-Passages take 4 KB each. Whoever changes the model has all of them read again. And a question that is only about a day,
-such as "what did we talk about on Monday?", finds nothing.
+seconds, nearly all of them to load. The reranker takes as much memory after it, and 4 to 5 seconds more. Comparing
+20,000 passages, which is years of talking, takes 0.4 more, or 0.03 by their words alone. Reading takes a quarter to
+half a second for each passage, so a long past is read little by little. Passages take 4 KB each. Whoever changes the
+model has all of them read again. And a question that is only about a day, such as "what did we talk about on Monday?",
+finds nothing.

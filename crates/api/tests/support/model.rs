@@ -76,6 +76,8 @@ impl Reply {
 pub const JUDGE: &str = "judge:latest";
 /// The one that turns texts into vectors.
 pub const EMBEDDER: &str = "embedder:latest";
+/// The one that tells whether a text answers a question.
+pub const RERANKER: &str = "reranker:latest";
 
 /// A model that sees, for the tests that want one next to the other.
 pub const EYES: &str = "eyes:latest";
@@ -124,6 +126,9 @@ pub struct Model {
     /// Words that mean the same to the one that turns texts into vectors. Without
     /// any, it is not installed.
     synonyms: Mutex<Vec<&'static [&'static str]>>,
+    /// How likely a text with each word is to be an answer. Without any, the one that
+    /// tells is not installed.
+    answers: Mutex<Vec<(&'static str, f32)>>,
     /// Words that the judge finds harmful, and what it calls them.
     harms: Mutex<Vec<(&'static str, &'static str)>>,
     /// The last thing said in each talk that was judged.
@@ -143,6 +148,11 @@ impl Model {
     /// Two texts will mean something alike if they have any of the same group.
     pub fn takes_as_alike(&self, synonyms: &[&'static [&'static str]]) {
         self.synonyms.lock().unwrap().extend(synonyms);
+    }
+
+    /// What has none of these words answers nothing.
+    pub fn takes_as_answers(&self, answers: &[(&'static str, f32)]) {
+        self.answers.lock().unwrap().extend(answers);
     }
 
     /// The judge will object to whatever has this word in it.
@@ -249,7 +259,7 @@ pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Route
 async fn running(State(model): Shared) -> Json<Value> {
     let mut loaded = model.loaded.lock().unwrap().clone();
     // They are there as well, and are nobody's business.
-    loaded.extend([JUDGE, EMBEDDER].map(str::to_owned));
+    loaded.extend([JUDGE, EMBEDDER, RERANKER].map(str::to_owned));
     let on_the_card = if *model.is_whole.lock().unwrap() { 5_600_000_000_u64 } else { 3_500_000_000 };
     // The real one says nothing of the rest, either.
     let loaded: Vec<Value> =
@@ -279,6 +289,21 @@ fn judge(model: &Model, body: &Value) -> Value {
     })
 }
 
+/// One word, with how likely each of the two was.
+fn rate(model: &Model, body: &Value) -> Option<Value> {
+    let answers = model.answers.lock().unwrap().clone();
+    if answers.is_empty() {
+        return None;
+    }
+    let options = json!({ "num_gpu": 0, "num_ctx": 2048, "num_predict": 1, "temperature": 0 });
+    assert_eq!((&body["raw"], &body["logprobs"], &body["options"]), (&json!(true), &json!(true), &options));
+    let text = body["prompt"].as_str().unwrap().split("<Document>: ").nth(1).unwrap();
+    let yes = answers.iter().find(|(word, _)| text.contains(word)).map_or(0.001, |(_, chance)| *chance);
+    let candidate = |word: &str, chance: f32| json!({ "token": word, "logprob": chance.ln() });
+    let candidates = [candidate("no", 1.0 - yes), candidate("yes", yes)];
+    Some(json!({ "response": "no", "done": true, "logprobs": [{ "token": "no", "top_logprobs": candidates }] }))
+}
+
 async fn embed(State(model): Shared, Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
     let synonyms = model.synonyms.lock().unwrap().clone();
     if synonyms.is_empty() {
@@ -300,6 +325,10 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     let name = body["model"].as_str().unwrap().to_owned();
     if name == JUDGE {
         return Json(judge(&model, &body)).into_response();
+    }
+    if name == RERANKER {
+        return rate(&model, &body)
+            .map_or_else(|| StatusCode::NOT_FOUND.into_response(), |rated| Json(rated).into_response());
     }
     if body["keep_alive"] == 0 {
         *model.unloads.lock().unwrap() += 1;

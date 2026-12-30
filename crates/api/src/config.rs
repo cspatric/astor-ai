@@ -22,6 +22,8 @@ pub struct Config {
     /// The model of Ollama that turns texts into vectors, to compare what they
     /// mean.
     pub embedding_model: String,
+    /// The model of Ollama that leaves out of a search what only looks like it.
+    pub reranking_model: String,
     pub runner_url: Address,
     pub runner_token: Secret,
     /// Without it, Astor neither listens nor speaks.
@@ -139,6 +141,7 @@ impl Config {
                 openai,
                 guard_model: get("GUARD_MODEL").unwrap_or_else(|| "qwen3guard-gen:0.6b".to_owned()),
                 embedding_model: get("EMBEDDING_MODEL").unwrap_or_else(|| "qwen3-embedding:0.6b".to_owned()),
+                reranking_model: get("RERANKING_MODEL").unwrap_or_else(|| "qwen3-reranker:0.6b".to_owned()),
                 runner_url,
                 runner_token,
                 speech_url,
@@ -181,6 +184,7 @@ mod tests {
         assert_eq!(config.allowed_hosts.len(), 3);
         assert_eq!((config.anthropic, config.openai), (None, None));
         assert_eq!((&*config.guard_model, &*config.embedding_model), ("qwen3guard-gen:0.6b", "qwen3-embedding:0.6b"));
+        assert_eq!(config.reranking_model, "qwen3-reranker:0.6b");
     }
 
     #[test]

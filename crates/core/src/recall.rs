@@ -3,7 +3,8 @@
 //! What was said is cut in passages when somebody looks for something, which takes
 //! no time. A small model reads them later, one by one, so that they can be found
 //! by what they mean. Until then, and without that model, their words are enough to
-//! find many of them.
+//! find many of them. Before the model that answers gets to read any, another small one
+//! leaves out those that only look alike.
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -17,7 +18,7 @@ use crate::{
         meaning::Meaning,
         recall::{Found, Question, passages},
     },
-    ports::{Embedder, Memories, Messages, Passages, Place, Runs, SettingsStore, Side, StoreResult},
+    ports::{Embedder, Memories, Messages, Passages, Place, Reranker, Runs, SettingsStore, Side, StoreResult},
 };
 
 /// What the small model is told that a text is for. The few words of a search are
@@ -30,6 +31,9 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Passages that the model that answers gets to read.
 const MOST_FOUND: usize = 5;
+/// What is less likely than this to answer the question is about something else. Low,
+/// because leaving out the answer is worse than reading a passage in vain.
+const HARDLY: f32 = 0.01;
 /// Conversations in a list.
 const MOST_RELATED: usize = 10;
 /// Whoever types a search is likely to change it.
@@ -49,6 +53,7 @@ pub struct Recall {
     pub runs: Arc<dyn Runs>,
     pub settings: Arc<dyn SettingsStore>,
     pub embedder: Arc<dyn Embedder>,
+    pub reranker: Arc<dyn Reranker>,
 }
 
 /// Something for the small model to read.
@@ -66,11 +71,35 @@ impl Recall {
         self.cut().await?;
         // The memory belongs to the model that is waiting for this.
         let meaning = read(self.embedder.as_ref(), TO_ANSWER, question, PATIENCE, Duration::ZERO).await;
-        let question = Question::new(question, meaning);
+        let asked = Question::new(question, meaning);
         let summarized = |message| reader.compaction.as_ref().is_some_and(|compaction| message <= compaction.upto);
-        let mut compared = self.passages.compare(&question).await?;
+        let mut compared = self.passages.compare(&asked).await?;
         compared.retain(|(place, _)| place.conversation_id != reader.id || summarized(place.message_id));
-        self.fetch(question.best(compared).into_iter().take(MOST_FOUND)).await
+        let found = self.fetch(asked.best(compared).into_iter().take(MOST_FOUND)).await?;
+        Ok(self.refine(question, found).await)
+    }
+
+    /// Leaves out what is about something else, and puts first what is most likely to
+    /// answer the question. Without the model that tells, or if it takes too long,
+    /// everything stays as it was found.
+    async fn refine(&self, question: &str, found: Vec<Found>) -> Vec<Found> {
+        if found.is_empty() {
+            return found;
+        }
+        let texts: Vec<String> = found.iter().map(|one| one.passage.in_full(&one.conversation.title)).collect();
+        let rated = self.reranker.rate(TO_ANSWER, question, &texts, Duration::ZERO);
+        let chances = match timeout(PATIENCE, rated).await {
+            Ok(Ok(chances)) if chances.len() == found.len() => chances,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "nobody can tell which of these answers the question");
+                return found;
+            }
+            _ => return found,
+        };
+        let mut rated: Vec<(f32, Found)> = chances.into_iter().zip(found).collect();
+        rated.retain(|(chance, _)| *chance >= HARDLY);
+        rated.sort_by(|(one, _), (other, _)| other.total_cmp(one));
+        rated.into_iter().map(|(_, found)| found).collect()
     }
 
     /// Conversations about what somebody is looking for, in whatever words, besides
