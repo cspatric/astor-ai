@@ -221,7 +221,7 @@ async fn pictures_are_offered_only_where_somebody_paints() {
     let chat = app.conversation("auto").await;
     assert_eq!(status(&app.exchange(&chat, "Paint me a beach").await), "completed");
     assert!(app.model.turns()[1].contains("Tell the user that you cannot paint now"));
-    assert_eq!(*app.model.unloads.lock().unwrap(), 0, "it has to stay, to say so");
+    assert!(app.model.unloads.lock().unwrap().is_empty(), "it has to stay, to say so");
 }
 
 /// What a remote model answers with a call for a picture, and then with a word.

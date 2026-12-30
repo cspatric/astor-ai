@@ -85,6 +85,10 @@ impl Endpoint {
     pub fn post(&self, path: &str) -> RequestBuilder {
         self.request(Method::POST, path)
     }
+
+    pub fn delete(&self, path: &str) -> RequestBuilder {
+        self.request(Method::DELETE, path)
+    }
 }
 
 #[cfg(test)]

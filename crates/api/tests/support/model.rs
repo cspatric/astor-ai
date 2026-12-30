@@ -21,7 +21,7 @@ use axum::{
     extract::State,
     http::StatusCode,
     response::{IntoResponse as _, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use futures_util::{StreamExt as _, stream};
 use serde_json::{Value, json};
@@ -81,6 +81,8 @@ pub const RERANKER: &str = "reranker:latest";
 
 /// A model that sees, for the tests that want one next to the other.
 pub const EYES: &str = "eyes:latest";
+/// The same one when there is nothing to see.
+pub const EYES_CLOSED: &str = "eyes:latest-astor-text";
 /// What it tells about any picture.
 pub const SEEN: &str = "A red kite over a field.";
 
@@ -108,10 +110,14 @@ pub struct Model {
     /// Whether it finds that the user only wants an answer, and not a file or a
     /// picture.
     pub sees_only_words: Mutex<bool>,
+    /// The names that were given to a file, and which file it was.
+    pub named: Mutex<Vec<(String, String)>>,
+    /// The models that the user has removed since the start.
+    pub removed: Mutex<Vec<&'static str>>,
     /// Names of the models in memory, as `/api/ps` reports them.
     pub loaded: Mutex<Vec<String>>,
-    /// How many times one was told to leave.
-    pub unloads: Mutex<usize>,
+    /// The models that were told to leave.
+    pub unloads: Mutex<Vec<String>>,
     /// Who was asked to be on the graphics card, and with how many layers.
     placed: Mutex<Vec<(String, Value)>>,
     /// Whether the one in memory has nothing outside of the graphics card.
@@ -226,9 +232,9 @@ pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Route
     if sees {
         tags.push(json!({ "name": EYES, "digest": "e", "size": 6_550_000_000_u64 }));
     }
-    let tags = json!({ "models": tags });
     let eyes = json!({
         "capabilities": ["completion", "vision"],
+        "modelfile": "FROM /blobs/sha256-02d4\nFROM /blobs/sha256-f836\nTEMPLATE {{ .Prompt }}",
         "parameters": "num_ctx    16384",
         "details": { "parameter_size": "9.7B", "quantization_level": "Q4_K_M" },
         "model_info": {
@@ -247,13 +253,39 @@ pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Route
     Router::new()
         .route("/api/generate", post(generate))
         .route("/api/embed", post(embed))
-        .route("/api/tags", get(async || Json(tags)))
+        .route("/api/tags", get(async |State(model): Shared| Json(installed(&model, tags))))
+        .route("/api/create", post(create))
+        .route("/api/delete", delete(remove))
         .route(
             "/api/show",
             post(async move |Json(asked): Json<Value>| Json(if asked["model"] == EYES { eyes } else { show })),
         )
         .route("/api/ps", get(running))
         .with_state(model)
+}
+
+fn installed(model: &Model, mut tags: Vec<Value>) -> Value {
+    let removed = model.removed.lock().unwrap().clone();
+    tags.retain(|tag| !removed.iter().any(|name| tag["name"] == *name));
+    tags.extend(model.named.lock().unwrap().iter().map(|(name, file)| {
+        let details = json!({ "parent_model": file });
+        json!({ "name": name, "digest": format!("{name} of {file}"), "size": 5_600_000_000_u64, "details": details })
+    }));
+    json!({ "models": tags })
+}
+
+async fn create(State(model): Shared, Json(body): Json<Value>) -> Json<Value> {
+    let (name, files) = (body["model"].as_str().unwrap(), body["files"].as_object().unwrap());
+    let (file, digest) = files.iter().next().unwrap();
+    assert_eq!((files.len(), digest, &body["stream"]), (1, &json!("sha256:02d4"), &json!(false)));
+    let mut named = model.named.lock().unwrap();
+    named.retain(|(other, _)| other != name);
+    named.push((name.to_owned(), file.clone()));
+    Json(json!({ "status": "success" }))
+}
+
+async fn remove(State(model): Shared, Json(body): Json<Value>) {
+    model.named.lock().unwrap().retain(|(name, _)| body["model"] != *name);
 }
 
 async fn running(State(model): Shared) -> Json<Value> {
@@ -321,8 +353,12 @@ async fn embed(State(model): Shared, Json(body): Json<Value>) -> Result<Json<Val
     Ok(Json(json!({ "embeddings": body["input"].as_array().unwrap().iter().map(vector).collect::<Vec<_>>() })))
 }
 
+fn name_of(body: &Value) -> String {
+    body["model"].as_str().unwrap().to_owned()
+}
+
 async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
-    let name = body["model"].as_str().unwrap().to_owned();
+    let name = name_of(&body);
     if name == JUDGE {
         return Json(judge(&model, &body)).into_response();
     }
@@ -331,11 +367,11 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
             .map_or_else(|| StatusCode::NOT_FOUND.into_response(), |rated| Json(rated).into_response());
     }
     if body["keep_alive"] == 0 {
-        *model.unloads.lock().unwrap() += 1;
+        model.unloads.lock().unwrap().push(name.clone());
         model.loaded.lock().unwrap().retain(|loaded| *loaded != name);
         return Json(json!({ "done": true, "done_reason": "unload" })).into_response();
     }
-    if model.too_large.lock().unwrap().contains(&name) {
+    if model.too_large.lock().unwrap().iter().any(|large| name.starts_with(large)) {
         let error = json!({ "error": "model requires more system memory (21.4 GiB) than is available (9.1 GiB)" });
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(error)).into_response();
     }
@@ -363,7 +399,8 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     *model.context.lock().unwrap() = body["options"]["num_ctx"].as_u64().unwrap();
     *model.linger.lock().unwrap() = body["keep_alive"].as_u64();
     if body.get("images").is_some() {
-        model.shown.lock().unwrap().push((body["model"].as_str().unwrap().to_owned(), body["images"].clone()));
+        assert_ne!(name_of(&body), EYES_CLOSED, "it was shown a picture");
+        model.shown.lock().unwrap().push((name_of(&body), body["images"].clone()));
     }
     let about_the_user = prompt.contains(PICK) || prompt.contains(COMPARE);
     let reply = if about_the_user {

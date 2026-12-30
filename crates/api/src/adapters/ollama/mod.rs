@@ -9,6 +9,7 @@ mod answer;
 mod assembler;
 mod card;
 mod dialect;
+mod eyes;
 mod parser;
 mod prompt;
 mod repetition;
@@ -159,12 +160,21 @@ impl Ollama {
         Self { endpoint, known, resources, too_large, voice, easel, helpers }
     }
 
+    async fn tags(&self) -> Result<Vec<Tag>, ModelError> {
+        Ok(self.ask::<Tags>(self.endpoint.get("/api/tags")).await?.models)
+    }
+
     /// Installed models whose tool-call format this project speaks.
     async fn described(&self) -> Result<Vec<Described>, ModelError> {
-        let tags: Tags = self.ask(self.endpoint.get("/api/tags")).await?;
+        let tags = self.tags().await?;
         let mut found = Vec::new();
-        for tag in tags.models {
-            found.extend(self.describe(&tag).await?);
+        for tag in &tags {
+            if !eyes::are_closed(&tag.name) {
+                found.extend(self.describe(tag).await?);
+            } else if !tags.iter().any(|other| other.name == eyes::owner(&tag.name)) {
+                // The user has removed the model, and wants the room on the disk.
+                self.forget(&tag.name).await;
+            }
         }
         found.sort_by_key(|described| std::cmp::Reverse(described.model.size_bytes));
         Ok(found)
@@ -175,6 +185,7 @@ impl Ollama {
         let named = |described: Option<Described>| {
             described.map(|mut described| {
                 described.model.id.clone_from(&tag.name);
+                described.name.clone_from(&tag.name);
                 described
             })
         };
@@ -194,6 +205,59 @@ impl Ollama {
     async fn lookup(&self, id: &str) -> Result<Described, ModelError> {
         let mut found = self.described().await?.into_iter();
         found.find(|described| is_called(&described.model.id, id)).ok_or_else(|| ModelError::Missing(id.to_owned()))
+    }
+
+    /// What to load for a request: with its eyes closed if there is nothing to see,
+    /// unless it is there with them open. Also what is in memory now.
+    async fn choose(&self, request: &Request) -> Result<(Described, Vec<LoadedModel>), ModelError> {
+        let (mut found, running) = (self.lookup(&request.model).await?, self.running().await?);
+        let is_here = |name: &str| running.iter().any(|loaded| loaded.name == name);
+        if let Some(rest) = &found.blind
+            && pictures(&request.messages).is_empty()
+            && !is_here(&found.name)
+        {
+            let closed = eyes::closed(&found.name);
+            let done = if is_here(&closed) { Ok(()) } else { self.close_the_eyes(&closed, rest).await };
+            match done {
+                Ok(()) => found.name = closed,
+                Err(error) => tracing::warn!(%error, model = found.name, "it keeps its eyes open"),
+            }
+        }
+        Ok((found, running))
+    }
+
+    /// Gives a name to a model without its eyes, if there is none for that file yet.
+    async fn close_the_eyes(&self, name: &str, rest: &str) -> Result<(), ModelError> {
+        // It says where a name comes from, once the model itself has been replaced.
+        let file = format!("{rest}.gguf");
+        if self.tags().await?.iter().any(|tag| tag.name == name && tag.details.parent_model == file) {
+            return Ok(());
+        }
+        let body = json!({ "model": name, "files": { file: format!("sha256:{rest}") }, "stream": false });
+        self.ask::<Value>(self.endpoint.post("/api/create").json(&body)).await?;
+        tracing::info!(name, "a model can do without its eyes");
+        Ok(())
+    }
+
+    async fn forget(&self, name: &str) {
+        let request = self.endpoint.delete("/api/delete").json(&json!({ "model": name }));
+        match request.timeout(QUICK).send().await {
+            Ok(_) => tracing::info!(name, "the model that this was for is gone"),
+            Err(error) => tracing::warn!(%error, name, "a name for a model that is gone was left"),
+        }
+    }
+
+    /// What is in memory, by the names that Ollama has.
+    async fn running(&self) -> Result<Vec<LoadedModel>, ModelError> {
+        let mut running = self.ask::<Running>(self.endpoint.get("/api/ps")).await?.models;
+        running.retain(|model| !self.helpers.iter().any(|helper| is_called(&model.name, helper)));
+        Ok(running)
+    }
+
+    async fn send_away(&self, name: &str) -> Result<(), ModelError> {
+        let body = json!({ "model": name, "keep_alive": 0 });
+        self.ask::<Value>(self.endpoint.post("/api/generate").json(&body)).await?;
+        Ok(())
     }
 
     async fn ask<T: serde::de::DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, ModelError> {
@@ -226,8 +290,8 @@ impl Ollama {
     /// for it. It is asked for nothing else: once this is over, all that is left is to
     /// read.
     async fn load(&self, request: &Request, on_written: OnWritten<'_>) -> Result<Described, ModelError> {
-        let (found, running) = (self.lookup(&request.model).await?, self.loaded().await?);
-        let here = running.iter().find(|loaded| loaded.name == found.model.id);
+        let (found, running) = self.choose(request).await?;
+        let here = running.iter().find(|loaded| loaded.name == found.name);
         let is_ready = match here {
             Some(here) => !(request.aloud && self.is_in_the_way(here).await),
             None => false,
@@ -238,7 +302,7 @@ impl Ollama {
             // Ollama may leave the new model waiting until the old one times out,
             // minutes later. A request still using the old one finishes.
             for other in running {
-                self.unload(&other.name).await?;
+                self.send_away(&other.name).await?;
             }
             self.place(&found, request).await?;
         }
@@ -252,8 +316,8 @@ impl Ollama {
             match self.start(found, request, Some(found.layers)).await {
                 // It was worth a try.
                 Err(ModelError::NoMemory(_)) => {
-                    tracing::info!(model = found.model.id, "it does not fit on the graphics card");
-                    self.too_large().insert((found.model.id.clone(), request.context_window), Instant::now());
+                    tracing::info!(model = found.name, "it does not fit on the graphics card");
+                    self.too_large().insert((found.name.clone(), request.context_window), Instant::now());
                 }
                 done => return done,
             }
@@ -267,7 +331,7 @@ impl Ollama {
     async fn start(&self, found: &Described, request: &Request, layers: Option<u32>) -> Result<(), ModelError> {
         let shape = Shape { layers, ..shape(found, request) };
         let body = json!({
-            "model": found.model.id,
+            "model": found.name,
             // Without any, it is only loaded.
             "prompt": "",
             "raw": true,
@@ -286,9 +350,13 @@ impl Ollama {
 
     /// Whether to try a model with nothing outside of the graphics card, where it
     /// writes about twice as fast. Ollama is more careful than it has to be, and
-    /// whether it fits is only known by trying.
+    /// whether it fits is only known by trying. With its eyes open it would only do so
+    /// without them on the card, and take five times as long to look at a picture.
     async fn may_have_it_all(&self, found: &Described, window: u32) -> bool {
-        let tried = self.too_large().get(&(found.model.id.clone(), window)).copied();
+        if found.blind.is_some() && !eyes::are_closed(&found.name) {
+            return false;
+        }
+        let tried = self.too_large().get(&(found.name.clone(), window)).copied();
         if tried.is_some_and(|when| when.elapsed() < SECOND_CHANCE) {
             return false;
         }
@@ -324,7 +392,7 @@ impl Ollama {
         let mut stop = found.dialect.stops().to_vec();
         stop.extend(request.stop.iter().map(String::as_str));
         let body = Generate {
-            model: &found.model.id,
+            model: &found.name,
             prompt,
             images: if found.model.sees { pictures(&request.messages) } else { Vec::new() },
             raw: true,
@@ -441,24 +509,27 @@ impl Models for Ollama {
     }
 
     async fn loaded(&self) -> Result<Vec<LoadedModel>, ModelError> {
-        let mut running: Running = self.ask(self.endpoint.get("/api/ps")).await?;
-        running.models.retain(|model| !self.helpers.iter().any(|helper| is_called(&model.name, helper)));
-        if running.models.is_empty() {
-            return Ok(running.models);
+        let mut running = self.running().await?;
+        if running.is_empty() {
+            return Ok(running);
         }
         // Ollama leaves out what is read from the file as needed, which is most of a
         // large model.
-        let tags: Tags = self.ask(self.endpoint.get("/api/tags")).await?;
-        for model in &mut running.models {
-            let file = tags.models.iter().find(|tag| tag.name == model.name).map_or(0, |tag| tag.size);
+        let tags = self.tags().await?;
+        for model in &mut running {
+            let file = tags.iter().find(|tag| tag.name == model.name).map_or(0, |tag| tag.size);
             model.size = model.size.max(file);
+            model.name.truncate(eyes::owner(&model.name).len());
         }
-        Ok(running.models)
+        Ok(running)
     }
 
     async fn unload(&self, id: &str) -> Result<(), ModelError> {
-        let body = json!({ "model": id, "keep_alive": 0 });
-        self.ask::<Value>(self.endpoint.post("/api/generate").json(&body)).await?;
+        for model in self.running().await? {
+            if is_called(eyes::owner(&model.name), id) {
+                self.send_away(&model.name).await?;
+            }
+        }
         Ok(())
     }
 }

@@ -13,7 +13,8 @@ use axum::{
 use serde_json::{Value, json};
 use support::{
     Setup, TestApp,
-    model::{EYES, Reply},
+    model::{EYES, EYES_CLOSED, Reply},
+    sent::{picture, shown},
     serve, status,
 };
 
@@ -91,7 +92,7 @@ async fn a_model_that_just_fits_has_the_card_for_itself() {
     let (app, speech, chat) = start().await;
     talk(&app, &chat, false).await;
     // Every layer, and the last one, which makes words of what comes out of them.
-    assert_eq!(app.model.placed(), [(EYES.to_owned(), json!(33))]);
+    assert_eq!(app.model.placed(), [(EYES_CLOSED.to_owned(), json!(33))]);
     assert_eq!(speech.asked(), [""; 0]);
     talk(&app, &chat, false).await;
     assert_eq!(app.model.placed().len(), 1, "it is left where it is");
@@ -136,7 +137,45 @@ async fn a_model_leaves_when_its_answer_is_read_aloud() {
     // This time the voice is in first, and there is room for both.
     talk(&app, &chat, true).await;
     assert_eq!(app.send("POST", "/v1/audio/speech", line).await.0, 200);
-    assert_eq!(app.model.loaded.lock().unwrap().as_slice(), [EYES]);
+    assert_eq!(app.model.loaded.lock().unwrap().as_slice(), [EYES_CLOSED]);
+}
+
+#[tokio::test]
+async fn a_model_only_opens_its_eyes_when_there_is_something_to_see() {
+    let (app, _, chat) = start().await;
+    let loaded = || app.model.loaded.lock().unwrap().clone();
+    talk(&app, &chat, false).await;
+    assert_eq!(loaded(), [EYES_CLOSED]);
+    assert_eq!(*app.model.named.lock().unwrap(), [(EYES_CLOSED.to_owned(), "02d4.gguf".to_owned())]);
+    let models = app.get("/v1/models").await;
+    let ids: Vec<_> = models["data"].as_array().unwrap().iter().map(|model| model["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["coder:latest", EYES], "nobody has to know");
+
+    let kite = picture(&app).await;
+    assert_eq!(status(&shown(&app, &chat, &kite, "what is this?").await), "completed");
+    assert_eq!(loaded(), [EYES]);
+    assert_eq!(app.model.placed().len(), 1, "they would find no place on the card beside all the rest");
+    // What was said without pictures does not make it leave and come back.
+    let other = app.start(json!({ "model": EYES })).await;
+    talk(&app, &other, false).await;
+    assert_eq!(loaded(), [EYES]);
+
+    assert_eq!(app.send("POST", "/v1/models/unload", json!({ "model": EYES })).await.0, 204);
+    assert_eq!(loaded(), Vec::<String>::new());
+    talk(&app, &other, false).await;
+    assert_eq!(app.send("POST", "/v1/models/unload", json!({ "model": EYES })).await.0, 204);
+    assert!(loaded().is_empty(), "by either of its names");
+}
+
+#[tokio::test]
+async fn a_name_that_astor_gave_goes_away_with_the_model() {
+    let (app, _, chat) = start().await;
+    *app.model.named.lock().unwrap() = vec![(EYES_CLOSED.to_owned(), "an older file.gguf".to_owned())];
+    talk(&app, &chat, false).await;
+    assert_eq!(app.model.named.lock().unwrap()[0].1, "02d4.gguf", "the model is not what it was");
+    app.model.removed.lock().unwrap().push(EYES);
+    assert_eq!(app.get("/v1/models").await["data"].as_array().unwrap().len(), 1);
+    assert!(app.model.named.lock().unwrap().is_empty(), "or its file would still take room on the disk");
 }
 
 #[tokio::test]

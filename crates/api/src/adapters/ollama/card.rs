@@ -6,7 +6,10 @@ use astor_core::domain::model::Model;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::dialect::{Dialect, Reasoning, Sampling};
+use super::{
+    dialect::{Dialect, Reasoning, Sampling},
+    eyes,
+};
 
 const DEFAULT_CONTEXT: u32 = 8192;
 const LONGEST_ANSWER: u32 = 8192;
@@ -21,12 +24,22 @@ pub struct Tag {
     pub digest: String,
     #[serde(default)]
     pub size: u64,
+    #[serde(default)]
+    pub details: Origin,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Origin {
+    /// What it was made from.
+    pub parent_model: String,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Show {
     capabilities: Vec<String>,
+    modelfile: String,
     parameters: String,
     details: Details,
     model_info: HashMap<String, Value>,
@@ -42,6 +55,10 @@ struct Details {
 #[derive(Debug, Clone)]
 pub struct Described {
     pub model: Model,
+    /// What Ollama has it as, with its eyes open or closed.
+    pub name: String,
+    /// All of it but the eyes, by the digest of that file, if it can do without them.
+    pub blind: Option<String>,
     pub dialect: Dialect,
     /// All of its parts that can go on the graphics card.
     pub layers: u32,
@@ -78,13 +95,16 @@ impl Described {
         let context_window = show.number("num_ctx").unwrap_or(DEFAULT_CONTEXT);
         let max_context_window =
             number("context_length").and_then(|tokens| u32::try_from(tokens).ok()).unwrap_or(context_window);
+        let sees = dialect.sees() && show.capabilities.iter().any(|able| able == "vision");
         Some(Self {
+            name: tag.name.clone(),
+            blind: eyes::all_but(&show.modelfile).filter(|_| sees).map(str::to_owned),
             model: Model {
                 id: tag.name.clone(),
                 label: label(title, &show.details.quantization_level),
                 thinks: dialect.reasoning() == Reasoning::Always,
                 can_think: dialect.reasoning() == Reasoning::Either,
-                sees: dialect.sees() && show.capabilities.iter().any(|able| able == "vision"),
+                sees,
                 codes: dialect.codes(),
                 parameters: show.details.parameter_size.clone(),
                 quantization: show.details.quantization_level.clone(),
@@ -157,7 +177,7 @@ mod tests {
     use super::{super::dialect::Reasoning, *};
 
     fn read(name: &str, parameters: &str, model_info: &Value) -> Option<Described> {
-        let tag = Tag { name: name.into(), digest: "d".into(), size: 7 };
+        let tag = Tag { name: name.into(), digest: "d".into(), size: 7, details: Origin::default() };
         let details = json!({ "parameter_size": "79.7B", "quantization_level": "IQ2_XXS" });
         let able = ["completion", "vision"];
         let show =
