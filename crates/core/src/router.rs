@@ -68,8 +68,6 @@ impl Chosen {
 struct Sorted {
     skill: Skill,
     is_hard: bool,
-    /// Whether it took the small model to know.
-    was_compared: bool,
 }
 
 /// What a message says, without what was pasted in it unless there is nothing else.
@@ -182,16 +180,13 @@ impl Router {
         let sorted = match asked.conversation.skill() {
             Some(skill) => {
                 let is_hard = skill == Skill::Thinking && asked.has_time();
-                Sorted { skill, is_hard, was_compared: false }
+                Sorted { skill, is_hard }
             }
             None => self.sort(asked, ongoing, &installed).await,
         };
-        let Sorted { skill, is_hard, was_compared } = sorted;
+        let Sorted { skill, is_hard } = sorted;
         let chosen = self.pick(asked, skill, last.as_ref(), installed, failed).await?;
         tracing::info!(?skill, is_hard, model = chosen.model.id, "chosen to answer");
-        if was_compared {
-            self.make_room(&chosen.model).await;
-        }
         Ok(Chosen { is_hard, ..chosen })
     }
 
@@ -207,7 +202,7 @@ impl Router {
     /// Finds out what the last message asks for.
     async fn sort(&self, asked: &Asked<'_>, ongoing: Option<Skill>, installed: &[Model]) -> Sorted {
         let Some(question) = asked.thread.iter().rev().find(|message| message.is_request()) else {
-            return Sorted { skill: Skill::Talk, is_hard: false, was_compared: false };
+            return Sorted { skill: Skill::Talk, is_hard: false };
         };
         let shown = routing::shown(&question.content, ongoing);
         // What is asked about a program may be whether it is safe.
@@ -232,7 +227,7 @@ impl Router {
         let has_pictures =
             asked.thread.iter().flat_map(|message| &message.content).any(|block| matches!(block, Block::Image { .. }));
         let skill = if skill == Skill::Talk && has_pictures { Skill::Sight } else { skill };
-        Sorted { skill, is_hard, was_compared: plain.is_none() }
+        Sorted { skill, is_hard }
     }
 
     /// What a message is about, going by what it means. When nobody can tell, it is
@@ -329,18 +324,6 @@ impl Router {
         instead_of.take_if(|instead| instead.model == model.id);
         with(&model, instead_of)
     }
-
-    /// Sends the small model away when a large one is about to come, which needs all
-    /// the memory there is.
-    async fn make_room(&self, model: &Model) {
-        const LARGE: u64 = 12_000_000_000;
-        if model.is_remote || model.size_bytes < LARGE {
-            return;
-        }
-        if let Err(error) = self.models.unload(self.embedder.name()).await {
-            tracing::warn!(%error, "the small model stays in memory");
-        }
-    }
 }
 
 #[cfg(test)]
@@ -392,8 +375,7 @@ mod tests {
         }
 
         async fn unload(&self, id: &str) -> Result<(), ModelError> {
-            self.loaded.lock().unwrap().push(format!("not {id}"));
-            Ok(())
+            unreachable!("{id} was told to leave")
         }
     }
 
@@ -610,7 +592,6 @@ mod tests {
         plain.settings.roles.security = None;
         assert_eq!(plain.choose(&router, &[]).await.0, "large");
         assert_eq!(around.read.lock().unwrap().len(), read, "nobody else could want that one");
-        assert_eq!(around.loaded.lock().unwrap().first().unwrap(), "not small", "all the memory is for the large one");
 
         // After a restart, only the message is left to read.
         let again = Around { kept: Mutex::new(around.kept.lock().unwrap().clone()), ..Around::new() };

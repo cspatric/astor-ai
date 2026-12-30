@@ -14,6 +14,8 @@ const CONTEXT: u32 = 2048;
 /// It writes 1024 numbers, the ones that say the most first. Half of them find
 /// as much as all of them, and take half the room.
 const DIMENSIONS: u32 = 512;
+/// How many tokens it reads at once. More would take more memory, and no less time.
+const BATCH: u32 = 512;
 
 pub struct QwenEmbedding(Helper);
 
@@ -45,7 +47,9 @@ impl Embedder for QwenEmbedding {
             "input": input,
             "dimensions": DIMENSIONS,
             "keep_alive": linger.as_secs(),
-            "options": { "num_gpu": 0, "num_ctx": CONTEXT },
+            // Mapped, its file is memory that the system can take back for a large model,
+            // so that it can stay next to one. Ollama would not do so on the processor.
+            "options": { "num_gpu": 0, "num_ctx": CONTEXT, "num_batch": BATCH, "use_mmap": true },
         });
         let Reply { embeddings } = self.0.ask("/api/embed", &body).await?;
         if embeddings.len() != texts.len() {
@@ -68,7 +72,8 @@ mod tests {
         if body["model"] != "installed" {
             return Err(StatusCode::NOT_FOUND);
         }
-        assert_eq!((&body["options"]["num_gpu"], &body["keep_alive"]), (&json!(0), &json!(30)));
+        let options = json!({ "num_gpu": 0, "num_ctx": 2048, "num_batch": 512, "use_mmap": true });
+        assert_eq!((&body["options"], &body["keep_alive"]), (&options, &json!(30)));
         let vector = |text: &Value| match text.as_str().unwrap() {
             "one" | "two" => [0, 1],
             "Instruct: Find\nQuery:one" | "Instruct: Find\nQuery:two" => [1, 0],

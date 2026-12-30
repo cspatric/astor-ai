@@ -58,8 +58,9 @@ from 70% to all of it.
 - *Looking for something before every answer*, without being asked. Each message would wait for it, and few have to do
   with another day.
 
-**What it costs.** The small model takes 0.9 GB while it reads, and nothing after that. A search takes it 1 to 2
-seconds, nearly all of them to load. The reranker takes as much memory after it, and 4 to 5 seconds more. Comparing
+**What it costs.** The small model takes 0.9 GB while it reads, 0.6 of them the file that the system can take back, and
+nothing after that. A search takes it 1 to 2 seconds, nearly all of them to load. The reranker takes as much memory
+after it, and 4 to 5 seconds more. Comparing
 20,000 passages, which is years of talking, takes 0.4 more, or 0.03 by their words alone. Reading takes a quarter to
 half a second for each passage, so a long past is read little by little. Passages take 4 KB each. Whoever changes the
 model has all of them read again. And a question that is only about a day, such as "what did we talk about on Monday?",

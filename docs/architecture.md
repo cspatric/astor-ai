@@ -319,8 +319,8 @@ decides what a passage is and which ones are the best.
 - **By meaning, and by words.** A small model turns each passage into a vector, and so does it with the question. Those
   that mean something alike point the same way, even in two languages. The words that they share, and above all the rare
   ones, such as a name, then decide which one goes first.
-- **The card belongs to the model that answers**, so the small one runs on the processor, takes 0.9 GB, and leaves as
-  soon as it has read the question.
+- **The card belongs to the model that answers**, so the small one runs on the processor. It takes 0.3 GB, next to a
+  file of 0.6 GB that the system can take back whenever a large model needs the room, and leaves with the other.
 - **What only looks like an answer stays out.** Another model as small reads the question along with each passage that
   was found, and tells which ones answer it. The one that answers has less to read, and less to be misled by.
 - **Nothing is behind.** What was said is cut in passages when somebody looks for something, which takes no time. Only
