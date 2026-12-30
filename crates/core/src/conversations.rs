@@ -9,7 +9,7 @@ use crate::{
         Kind, Problem,
         budget::Budget,
         change::Change,
-        conversation::{AUTO, Conversation, ConversationPatch, Effort, Mode, NewConversation},
+        conversation::{AUTO, Conversation, ConversationPatch, Effort, Mode, NewConversation, is_for_astor},
         memory::own_words,
         message::{Block, Message, NewMessage},
         notes::{self, Notes},
@@ -101,9 +101,9 @@ impl ConversationService {
     pub async fn create(&self, choices: Choices) -> Result<Conversation, Problem> {
         let settings = self.settings.load().await?;
         let model = match choices.model.or(settings.default_model) {
-            Some(id) if id != AUTO => self.models.find(&id).await?.id,
+            Some(id) if !is_for_astor(&id) => self.models.find(&id).await?.id,
             _ if self.models.installed().await?.is_empty() => return Err(ModelError::NoneInstalled.into()),
-            _ => AUTO.to_owned(),
+            choice => choice.unwrap_or_else(|| AUTO.to_owned()),
         };
         // Asking for the listing both checks the folder and resolves its path.
         let workspace = self.workspace.folders(&choices.workspace.unwrap_or_default()).await?;
@@ -124,7 +124,7 @@ impl ConversationService {
                 return Err(Problem::invalid("title_empty", "The title cannot be empty."));
             }
         }
-        if let Some(model) = patch.model.as_mut().filter(|model| *model != AUTO) {
+        if let Some(model) = patch.model.as_mut().filter(|model| !is_for_astor(model)) {
             *model = self.models.find(model).await?.id;
         }
         if let Some(workspace) = &mut patch.workspace {

@@ -49,7 +49,7 @@ These are the choices of a conversation. When you start one, what you leave out 
 
 | | |
 |---|---|
-| `model` | The id of a [model](#models-folders-and-settings), or `auto`, to leave the choice for each message to Astor |
+| `model` | The id of a [model](#models-folders-and-settings), or `auto`, to leave the choice for each message to Astor, or `thinking` or `coder`, for whoever does that here |
 | `workspace` | The folder where the agent works, inside the one that you allowed |
 | `mode` | How much it may do without asking: `plan` only looks, `ask` asks before every edit and command, `accept_edits` asks before commands and before edits to what other programs run by themselves, such as `.vscode` and `.husky`, and `auto` only asks when a call may be a quote from a file |
 | `effort` | How hard it works: `low`, `medium`, `high`, or `max` |
@@ -188,7 +188,7 @@ hour that follows, since its messages have everything. When there is nothing lef
 | Event | What it has |
 |---|---|
 | `status` | `phase`: `queued`, `loading_model`, `reading_prompt`, `looking`, `thinking`, `writing`, `running_tool`, `waiting_approval`, or `compacting` |
-| `model_chosen` | `model`, the one that answers when the choice was left to Astor. When it is not the most fitting one, `instead_of` has the `model` that is, and the `reason` why it cannot: `memory`, `context`, or `unavailable`. It may come again, if the first one fails |
+| `model_chosen` | `model`, the one that answers when none was chosen by its id. When it is not the most fitting one, `instead_of` has the `model` that is, and the `reason` why it cannot: `memory`, `context`, or `unavailable`. It may come again, if the first one fails |
 | `message_start` | `model`. A message begins |
 | `content_block_start` | `index` and `content_block`. When an `index` comes again, the block takes the place of the one that had it, and of those after it |
 | `content_block_delta` | `index` and `delta`: a `text_delta` with `text`, a `thinking_delta` with `thinking`, or an `input_json_delta` with `partial_json` |
@@ -362,7 +362,8 @@ Models come as the Messages API has them, in the `data` of a page, with `id`, `d
 thinks before it answers and shows what it thinks, for as long as the `effort` lets it, except when it is spoken to.
 With `can_think`, it only does so when the effort is `high` or `max`. Claude and the models of OpenAI keep what they
 think to themselves. With `sees`, it takes [pictures](#pictures) as well as words, and with `codes`, it was made to
-program.
+program. `roles` has what it does here, going by the settings below: any of `code`, `thinking`, `security`, `sight`, and
+`talk`.
 
 The context has three sizes: the one in use (`context_window`), the one that the model starts with
 (`default_context_window`), and the largest that it takes (`max_context_window`). Each token of context needs about
@@ -375,7 +376,7 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 |---|---|---|
 | `user_name` | | What to call the user in exported conversations |
 | `custom_instructions` | | Up to 4000 characters that every answer takes into account |
-| `default_model` | | For new conversations. Without one, `auto` |
+| `default_model` | | For new conversations, which take the same as [`model`](#conversations) there. Without one, `auto` |
 | `default_mode` | `ask` | |
 | `default_effort` | `medium` | |
 | `context_windows` | `{}` | Tokens of context by model id, from 4096 up |
@@ -384,7 +385,7 @@ appear when there is a key for them in the environment, with `just up-cloud`.
 | `web_access` | `true` | Let the agent search the internet and read its pages |
 | `recall_conversations` | `true` | Let the agent find what was said in other conversations. When it is off, nothing is kept to find them by, except for the words of `query` |
 | `guardrails` | all of them | See [guardrails](#guardrails) |
-| `roles` | `{}` | Who does what in `auto`, by the id of the model: `code`, `security`, `sight`, and `talk`, for everything else. `sight` also looks at [pictures](#pictures) for the models that cannot see. Without one, the most fitting on this computer: the largest that was made to program for `code` and `security`, and the lightest for the others |
+| `roles` | `{}` | Who does what when no model was chosen, by its id: `code`, `thinking`, `security`, `sight`, and `talk`, for everything else. `sight` also looks at [pictures](#pictures) for the models that cannot see. Without one, the most fitting on this computer: the largest that was made to program for `code` and `security`, the largest that thinks for `thinking`, and the lightest for the others. In `auto`, whoever talks also takes the hard questions, and thinks before it answers. They only go to another model if that one cannot, or if you chose one for `thinking` |
 | `release_after` | `1` | Minutes without use after which the model and the voice leave the memory and the graphics card, up to 480 |
 | `transcriber` | | Who understands speech, by its `id`, in the languages that it knows. Without one, the best there is for each |
 | `voices` | `{}` | Who reads the answers in each language, as in `{"en": "omnivoice/alice"}`. Without one, the first that speaks it |

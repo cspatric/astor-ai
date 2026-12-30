@@ -80,6 +80,31 @@ async fn a_model_chosen_by_the_user_is_not_replaced() {
 }
 
 #[tokio::test]
+async fn the_user_may_say_which_kind_of_work_it_is_and_not_who_does_it() {
+    let (app, chat) = start().await;
+    let models = app.get("/v1/models").await;
+    let roles =
+        |id: &str| models["data"].as_array().unwrap().iter().find(|one| one["id"] == id).unwrap()["roles"].clone();
+    assert_eq!((roles(CODER), roles(EYES)), (json!(["code", "security"]), json!(["thinking", "sight", "talk"])));
+
+    assert_eq!(app.send("PATCH", &chat, json!({ "model": "coder" })).await.0, 200);
+    assert_eq!(chosen(&app.exchange(&chat, "Tell me a joke").await), [(CODER, &Value::Null)]);
+    assert_eq!(app.send("PATCH", &chat, json!({ "model": "thinking" })).await.0, 200);
+    app.model.will_reply([Reply::thought("It has to be short.").and(&Reply::text("Knock, knock."))]);
+    let events = app.exchange(&chat, "Tell me a joke").await;
+    assert_eq!((status(&events), chosen(&events)), ("completed", vec![(EYES, &Value::Null)]));
+    assert!(app.model.turns().pop().unwrap().ends_with("<think>\n"), "it has time to think");
+    let answer = &app.get(&chat).await["messages"][3]["content"];
+    assert_eq!((&answer[0]["type"], &answer[1]["text"]), (&json!("thinking"), &json!("Knock, knock.")));
+
+    // It is about the work, so somebody else may do it.
+    app.model.too_large.lock().unwrap().push(EYES.into());
+    let events = app.exchange(&chat, "Another one").await;
+    let why = json!({ "model": EYES, "reason": "memory" });
+    assert_eq!((status(&events), chosen(&events).pop().unwrap()), ("completed", (CODER, &why)));
+}
+
+#[tokio::test]
 async fn the_choice_can_be_the_one_for_new_conversations() {
     let (app, _) = start().await;
     let model = async |settings: Value| {
@@ -89,5 +114,6 @@ async fn the_choice_can_be_the_one_for_new_conversations() {
     };
     assert_eq!(model(json!({ "default_model": "auto" })).await, "auto");
     assert_eq!(model(json!({ "default_model": EYES })).await, EYES);
+    assert_eq!(model(json!({ "default_model": "thinking" })).await, "thinking");
     assert_eq!(model(json!({ "default_model": null })).await, "auto");
 }

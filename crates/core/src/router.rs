@@ -152,7 +152,8 @@ impl Router {
         if let Some(last) = asked.last(&installed) {
             return Ok(last.clone());
         }
-        let able = routing::candidates(Skill::Talk, &asked.settings.roles, installed);
+        let skill = asked.conversation.skill().unwrap_or(Skill::Talk);
+        let able = routing::candidates(skill, &asked.settings.roles, installed);
         able.into_iter().next().ok_or(ModelError::NoneInstalled)
     }
 
@@ -161,22 +162,31 @@ impl Router {
         if !asked.conversation.is_automatic() {
             return Ok(Chosen::simply(self.named(asked).await?));
         }
+        let is_for_thinking = asked.conversation.skill() == Some(Skill::Thinking);
         let mut installed = self.installed(asked.settings).await?;
         installed.retain(|model| failed.iter().all(|one| one.model != model.id));
         let answers = || asked.thread.iter().rev().filter(|message| message.run_id == Some(run));
         let began = answers().find_map(|message| message.model.as_deref());
         if let Some(at) = installed.iter().position(|model| Some(model.id.as_str()) == began) {
-            let is_hard = answers().any(thought);
+            let is_hard = (is_for_thinking && asked.has_time()) || answers().any(thought);
             return Ok(Chosen { is_hard, ..Chosen::simply(installed.swap_remove(at)) });
         }
         // With only one there is nothing to choose.
         if installed.len() < 2 {
             let model = installed.pop().ok_or(ModelError::NoneInstalled)?;
-            return Ok(Chosen { instead_of: failed.first().cloned(), ..Chosen::simply(model) });
+            let is_hard = is_for_thinking && asked.has_time();
+            return Ok(Chosen { instead_of: failed.first().cloned(), is_hard, ..Chosen::simply(model) });
         }
         let last = asked.last(&installed).cloned();
         let ongoing = last.as_ref().and_then(|last| routing::ongoing(last, &asked.settings.roles));
-        let Sorted { skill, is_hard, was_compared } = self.sort(asked, ongoing, &installed).await;
+        let sorted = match asked.conversation.skill() {
+            Some(skill) => {
+                let is_hard = skill == Skill::Thinking && asked.has_time();
+                Sorted { skill, is_hard, was_compared: false }
+            }
+            None => self.sort(asked, ongoing, &installed).await,
+        };
+        let Sorted { skill, is_hard, was_compared } = sorted;
         let chosen = self.pick(asked, skill, last.as_ref(), installed, failed).await?;
         tracing::info!(?skill, is_hard, model = chosen.model.id, "chosen to answer");
         if was_compared {
@@ -344,7 +354,7 @@ mod tests {
     use crate::{
         domain::{
             computer::{Card, Computer, Memory},
-            conversation::{AUTO, Mode},
+            conversation::{AUTO, CODER, Mode, THINKING},
             model::LoadedModel,
             notes,
             prompt::ImageSource,
@@ -551,6 +561,11 @@ mod tests {
             self
         }
 
+        fn with(mut self, model: &str) -> Self {
+            self.conversation.model = model.into();
+            self
+        }
+
         async fn ask(&self, router: &Router, failed: &[(&str, Unfit)]) -> Chosen {
             let Self { conversation, thread, settings } = self;
             let failed: Vec<_> =
@@ -695,6 +710,29 @@ mod tests {
             half.thread[1].run_id = Some(RUN);
             assert_eq!(half.thinks(&router).await, ("light".into(), thought), "as it began");
         }
+    }
+
+    #[tokio::test]
+    async fn the_user_may_say_which_kind_of_work_it_is() {
+        let (around, router) = Around::with_a_thinker().router();
+        let hello = |model| Talk::new().say("Oi, tudo bem?").with(model);
+        assert_eq!(hello(THINKING).thinks(&router).await, ("deep".into(), true));
+        assert_eq!(hello(CODER).thinks(&router).await, ("large".into(), false));
+        assert_eq!(Talk::new().say("Invadiram a minha conta").with(CODER).choose(&router, &[]).await.0, "large");
+        let mut half = hello(THINKING).answered("deep", 900);
+        half.thread[1].run_id = Some(RUN);
+        assert_eq!(half.thinks(&router).await, ("deep".into(), true));
+        let Talk { conversation, thread, settings } = &Talk::new().with(CODER);
+        assert_eq!(router.find(&Asked { conversation, thread, settings }).await.unwrap().id, "large");
+        assert!(around.read.lock().unwrap().is_empty(), "there was nothing to find out");
+
+        // Whoever takes the place of the one that thinks does it as well.
+        let (_, router) = Around { free: GB, ..Around::with_a_thinker() }.router();
+        let chosen = hello(THINKING).ask(&router, &[]).await;
+        let instead_of = Some(Instead { model: "deep".into(), reason: Unfit::Memory });
+        assert_eq!((&*chosen.model.id, chosen.is_hard, chosen.instead_of), ("light", true, instead_of));
+        let (_, router) = Around { models: vec![Model::named("only")], ..Around::new() }.router();
+        assert_eq!(hello(CODER).thinks(&router).await, ("only".into(), false));
     }
 
     #[tokio::test]

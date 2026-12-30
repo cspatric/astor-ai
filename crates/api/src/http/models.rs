@@ -4,7 +4,13 @@
 use std::sync::Arc;
 
 use astor_core::{
-    domain::{model::Model, prompt::Tool, tools::Access},
+    domain::{
+        model::Model,
+        prompt::Tool,
+        routing::{Skill, who_does},
+        settings::Settings,
+        tools::Access,
+    },
     gateway::ProviderStatus,
     ports::Models as _,
 };
@@ -34,12 +40,17 @@ pub struct Info {
     retires_at: Value,
     line: Value,
     capabilities: Value,
+    /// What it is asked to do when Astor chooses, if there is memory for it.
+    roles: Vec<Skill>,
     #[serde(flatten)]
     model: Model,
 }
 
-impl From<Model> for Info {
-    fn from(model: Model) -> Self {
+impl Info {
+    fn new(model: Model, installed: &[Model], settings: &Settings) -> Self {
+        let does = |skill: &Skill| who_does(*skill, &settings.roles, installed).as_ref() == Some(&model.id);
+        let roles = Skill::ALL.iter().copied().filter(does).collect();
+        let model = settings.apply_to(model);
         Self {
             r#type: "model",
             max_input_tokens: model.context_window,
@@ -49,6 +60,7 @@ impl From<Model> for Info {
             retires_at: Value::Null,
             line: Value::Null,
             capabilities: Value::Null,
+            roles,
             model,
         }
     }
@@ -67,13 +79,14 @@ pub async fn list(State(app): Shared) -> ApiResult<Answer<Page>> {
     let (settings, models) = (app.settings.load().await?, app.gateway.installed().await?);
     let id = |model: Option<&Model>| model.map(|model| model.id.clone());
     let (first_id, last_id) = (id(models.first()), id(models.last()));
-    let data = models.into_iter().map(|model| settings.apply_to(model).into()).collect();
+    let data = models.iter().map(|model| Info::new(model.clone(), &models, &settings)).collect();
     Ok(Answer(Page { data, has_more: false, first_id, last_id }))
 }
 
 pub async fn show(State(app): Shared, Path(id): Path<String>) -> ApiResult<Answer<Info>> {
-    let (settings, model) = (app.settings.load().await?, app.gateway.find(&id).await?);
-    Ok(Answer(settings.apply_to(model).into()))
+    let model = app.gateway.find(&id).await?;
+    let (settings, installed) = (app.settings.load().await?, app.gateway.installed().await?);
+    Ok(Answer(Info::new(model, &installed, &settings)))
 }
 
 #[derive(Serialize)]

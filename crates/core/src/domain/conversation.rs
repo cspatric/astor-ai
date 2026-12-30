@@ -4,9 +4,20 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::domain::routing::Skill;
+
 /// What a conversation has in the place of a model when Astor chooses for each
 /// message: see `routing.rs`.
 pub const AUTO: &str = "auto";
+/// The same when the user wants whoever does one kind of work, whichever model that
+/// is by then. The id of a model is never one of these.
+pub const THINKING: &str = "thinking";
+pub const CODER: &str = "coder";
+
+/// Whether this is for Astor to find a model, and not the id of one.
+pub fn is_for_astor(model: &str) -> bool {
+    [AUTO, THINKING, CODER].contains(&model)
+}
 
 words! {
     /// How much the agent may do without asking.
@@ -48,7 +59,7 @@ pub struct Conversation {
     pub id: Uuid,
     pub title: String,
     pub titled_by_user: bool,
-    /// The id of one, or [`AUTO`].
+    /// The id of one, [`AUTO`], [`THINKING`], or [`CODER`].
     pub model: String,
     pub workspace: String,
     pub mode: Mode,
@@ -68,8 +79,18 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    /// Whether Astor finds who answers. A model that the user named is never replaced.
     pub fn is_automatic(&self) -> bool {
-        self.model == AUTO
+        is_for_astor(&self.model)
+    }
+
+    /// The one kind of work that all of its messages are for, if the user said so.
+    pub fn skill(&self) -> Option<Skill> {
+        match self.model.as_str() {
+            THINKING => Some(Skill::Thinking),
+            CODER => Some(Skill::Code),
+            _ => None,
+        }
     }
 }
 

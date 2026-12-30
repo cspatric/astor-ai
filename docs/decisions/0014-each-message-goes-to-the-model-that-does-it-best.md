@@ -12,11 +12,17 @@ message, in this order:
 3. A file with a program in it, some code, or a folder ask for the one that programs. Words such as "pentest" or a CVE
    ask for the one that knows about security. So does a question about a file, if it is whether the file is safe. The
    next step tells, without the name of the file: there is nothing about security in `insurance.py`.
-4. For any other message, [Qwen3-Embedding-0.6B][embedding] says what it is about. It compares the message with 78
+4. For any other message, [Qwen3-Embedding-0.6B][embedding] says what it is about. It compares the message with 102
    examples in English, and the 3 closest ones of each kind decide. A picture goes to a model that sees. A diagram goes
    to the one that talks: they all draw it well, and that one has it sooner. So does a request to paint, because it is
    another model that paints. What comes after an answer is also compared with 6 replies, such as "great, thank you!".
    Words like these mean so little that some would go to the one that programs, which takes a minute to say "welcome".
+5. A hard question, such as a problem of logic, stays with the one that talks, which then thinks before it answers. If
+   it cannot think, or the user wants somebody else for that, the question goes to who can. Nobody thinks when the
+   effort is low, nor when the question was spoken: it would take a minute of silence.
+
+A conversation can also have `thinking` or `coder` in the place of a model. The first step still counts, and then all
+of it goes to whoever does that.
 
 The settings say who does each kind of work, in `roles`. Then comes whether they can: a model needs 85% of the size of
 its file, counting the memory that is free and all of the graphics card, and a context where the conversation fits.
@@ -25,15 +31,21 @@ When the first one cannot, or fails to load, the next one answers, and the page 
 A model that the user chooses is never replaced, and nothing goes to a model that lives elsewhere unless it has one of
 the roles.
 
-**What it gives.** Of 276 messages in eleven languages, written for this, 262 went to the right model. The hardest to
-tell from programming are questions about programs, such as who made Linux, and requests for a picture. Of 77 about a
-file, 26 of the 27 on security went to the right one, and 48 of the 50 on anything else. The first message ever waits
-from 4 to 10 seconds for the examples to be read, once. After that it takes 60 to 180 ms, and up to 2 seconds when the
-small model has to load. The 85% was also measured: with a model of 26 GB and that much of it in memory, 16 tokens a
-second still come out. With less, the disk is read for every word.
+**What it gives.** Of 276 messages in eleven languages, written for this, 262 went to the right model, and of 141 more
+with hard questions among them, 127 were taken for what they are. The hardest to tell from programming are questions
+about programs, such as who made Linux, and requests for a picture. Of 77 about a file, 26 of the 27 on security went to
+the right one, and 48 of the 50 on anything else. The first message ever waits from 4 to 10 seconds for the examples to
+be read, once. After that it takes 60 to 180 ms, and up to 2 seconds when the small model has to load. The 85% was also
+measured: with a model of 26 GB and that much of it in memory, 16 tokens a second still come out. With less, the disk is
+read for every word.
+
+Thinking first is worth it: out of 16 problems, Qwen3.5 9B solved 12 right away, in 22 seconds each, and 15 when it had
+up to 1024 tokens to think, in 49.
 
 **What was turned down.**
 
+- *Sending every hard question to the largest model that thinks.* It takes a minute to load and as long again to think,
+  when the one that is already there gets nearly all of them. Whoever wants that one asks for `thinking`.
 - *Asking a large model where the message should go.* It would have to be loaded, and that is what takes long.
 - *Only words and patterns.* They know a file by its name, but "my page is ugly, make it better" has none, and there
   would be lists to keep in every language.
