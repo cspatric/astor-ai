@@ -39,7 +39,7 @@ async fn what_it_thinks_is_shown_apart_from_what_it_says() {
     let chat = app.conversation("ask").await;
     let events = app.exchange(&chat, "hi").await;
     let phases: Vec<_> = of_kind(&events, "status").iter().map(|event| &event["phase"]).collect();
-    assert_eq!(phases, ["loading_model", "thinking", "writing"]);
+    assert_eq!(phases, ["loading_model", "reading_prompt", "thinking", "writing"]);
     let started: Vec<_> = of_kind(&events, "content_block_start").iter().map(|event| &event["content_block"]).collect();
     assert_eq!(started, [&json!({ "type": "thinking", "thinking": "" }), &json!({ "type": "text", "text": "" })]);
     assert_eq!(of_kind(&events, "content_block_delta")[0]["delta"]["type"], "thinking_delta");

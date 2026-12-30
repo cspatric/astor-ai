@@ -357,6 +357,9 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     let prompt = body["prompt"].as_str().unwrap_or_default().to_owned();
     assert_eq!(body["raw"], true);
     assert_eq!(body["think"], false, "or the thoughts would not be where they are looked for");
+    if prompt.is_empty() {
+        return Json(json!({ "done": true, "done_reason": "load" })).into_response();
+    }
     *model.context.lock().unwrap() = body["options"]["num_ctx"].as_u64().unwrap();
     *model.linger.lock().unwrap() = body["keep_alive"].as_u64();
     if body.get("images").is_some() {

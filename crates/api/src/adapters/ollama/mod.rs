@@ -89,22 +89,30 @@ struct Generate<'a> {
     shift: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     format: Option<&'a Value>,
-    /// Seconds in memory after this. Without it, Ollama uses its own idea.
     #[serde(skip_serializing_if = "Option::is_none")]
     keep_alive: Option<u64>,
     options: Options<'a>,
 }
 
+/// What a model is loaded with. Asked for with anything else later, it would be loaded
+/// again.
 #[derive(Debug, Serialize)]
-struct Options<'a> {
-    num_ctx: u32,
+struct Shape {
+    #[serde(rename = "num_ctx")]
+    window: u32,
     /// How many tokens it reads at once.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    num_batch: Option<u32>,
+    #[serde(rename = "num_batch", skip_serializing_if = "Option::is_none")]
+    batch: Option<u32>,
     /// How many layers go to the graphics card. Without it, Ollama decides, and
     /// leaves a model that is in memory where it is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    num_gpu: Option<u32>,
+    #[serde(rename = "num_gpu", skip_serializing_if = "Option::is_none")]
+    layers: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+struct Options<'a> {
+    #[serde(flatten)]
+    shape: Shape,
     num_predict: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
@@ -202,19 +210,10 @@ impl Ollama {
         on_written: OnWritten<'_>,
     ) -> Result<StopReason, ModelError> {
         let prompt = found.dialect.render(request.system.as_deref(), &request.tools, &request.messages);
-        let mut on_the_card = self.load(found, request, on_written).await?;
         loop {
-            let end = match self.write(found, request, &prompt, answer, on_the_card, on_written).await {
+            let end = match self.write(found, request, &prompt, answer, on_written).await {
                 // It was not the prompt, but all that came after it.
                 Err(ModelError::ContextOverflow) if answer.has_begun() => return Ok(StopReason::MaxTokens),
-                // It was worth a try.
-                Err(ModelError::NoMemory(_)) if on_the_card.is_some() => {
-                    tracing::info!(model = found.model.id, "it does not fit on the graphics card");
-                    self.too_large().insert((found.model.id.clone(), request.context_window), Instant::now());
-                    on_the_card = None;
-                    self.seat_the_voice().await;
-                    continue;
-                }
                 end => end?,
             };
             if let Some(stop) = answer.settle(end, on_written) {
@@ -223,34 +222,61 @@ impl Ollama {
         }
     }
 
-    /// Makes room for a model, which Ollama then loads with the first request.
-    /// Tells how many of its layers have to be on the graphics card, when that is
-    /// not left to Ollama.
-    async fn load(
-        &self,
-        found: &Described,
-        request: &Request,
-        on_written: OnWritten<'_>,
-    ) -> Result<Option<u32>, ModelError> {
-        let loaded = self.loaded().await?;
-        if let Some(here) = loaded.iter().find(|loaded| loaded.name == found.model.id)
-            && !(request.aloud && self.is_in_the_way(here).await)
-        {
-            on_written(Written::Phase(Phase::ReadingPrompt));
-            return Ok(None);
+    /// Has the model for a request in memory, if it is not there already, and makes room
+    /// for it. It is asked for nothing else: once this is over, all that is left is to
+    /// read.
+    async fn load(&self, request: &Request, on_written: OnWritten<'_>) -> Result<Described, ModelError> {
+        let (found, running) = (self.lookup(&request.model).await?, self.loaded().await?);
+        let here = running.iter().find(|loaded| loaded.name == found.model.id);
+        let is_ready = match here {
+            Some(here) => !(request.aloud && self.is_in_the_way(here).await),
+            None => false,
+        };
+        if !is_ready {
+            on_written(Written::Phase(Phase::LoadingModel));
+            OptionFuture::from(self.easel.as_ref().map(Easel::idle)).await;
+            // Ollama may leave the new model waiting until the old one times out,
+            // minutes later. A request still using the old one finishes.
+            for other in running {
+                self.unload(&other.name).await?;
+            }
+            self.place(&found, request).await?;
         }
-        on_written(Written::Phase(Phase::LoadingModel));
-        OptionFuture::from(self.easel.as_ref().map(Easel::idle)).await;
-        // Ollama may leave the new model waiting until the old one times out,
-        // minutes later. A request still using the old one finishes.
-        for other in loaded {
-            self.unload(&other.name).await?;
-        }
+        on_written(Written::Phase(Phase::ReadingPrompt));
+        Ok(found)
+    }
+
+    /// Loads a model where it works best.
+    async fn place(&self, found: &Described, request: &Request) -> Result<(), ModelError> {
         if !request.aloud && self.may_have_it_all(found, request.context_window).await {
-            return Ok(Some(found.layers));
+            match self.start(found, request, Some(found.layers)).await {
+                // It was worth a try.
+                Err(ModelError::NoMemory(_)) => {
+                    tracing::info!(model = found.model.id, "it does not fit on the graphics card");
+                    self.too_large().insert((found.model.id.clone(), request.context_window), Instant::now());
+                }
+                done => return done,
+            }
         }
         self.seat_the_voice().await;
-        Ok(None)
+        self.start(found, request, None).await
+    }
+
+    /// `layers` is how many of them go to the graphics card, or nothing for Ollama to
+    /// decide.
+    async fn start(&self, found: &Described, request: &Request, layers: Option<u32>) -> Result<(), ModelError> {
+        let shape = Shape { layers, ..shape(found, request) };
+        let body = json!({
+            "model": found.model.id,
+            // Without any, it is only loaded.
+            "prompt": "",
+            "raw": true,
+            "think": false,
+            "keep_alive": stay(request),
+            "options": shape,
+        });
+        self.generate(&found.model.id, &body).await?.bytes().await.map_err(failed)?;
+        Ok(())
     }
 
     /// Whether a voice that is about to speak finds no place because of this one.
@@ -280,35 +306,37 @@ impl Ollama {
         }
     }
 
-    /// One request, which goes on from what the answer already has.
-    async fn write(
+    async fn generate(&self, model: &str, body: &(impl Serialize + Sync)) -> Result<Response, ModelError> {
+        let response = self.endpoint.post("/api/generate").json(body).send().await.map_err(failed)?;
+        if response.status().is_success() { Ok(response) } else { Err(refused(response, model).await) }
+    }
+
+    /// Has a model that is loaded write up to `room` tokens after a prompt.
+    async fn ask_for(
         &self,
         found: &Described,
         request: &Request,
         prompt: &str,
-        answer: &mut Answer,
-        on_the_card: Option<u32>,
-        on_written: OnWritten<'_>,
-    ) -> Result<End, ModelError> {
-        let (model, sampling) = (&found.model, found.sampling(answer.thinks()));
+        room: u32,
+        thinks: bool,
+    ) -> Result<Response, ModelError> {
+        let sampling = found.sampling(thinks);
         let mut stop = found.dialect.stops().to_vec();
         stop.extend(request.stop.iter().map(String::as_str));
         let body = Generate {
-            model: &model.id,
-            prompt: &format!("{prompt}{}", answer.raw()),
-            images: if model.sees { pictures(&request.messages) } else { Vec::new() },
+            model: &found.model.id,
+            prompt,
+            images: if found.model.sees { pictures(&request.messages) } else { Vec::new() },
             raw: true,
             think: false,
             stream: true,
             truncate: false,
             shift: false,
             format: request.format.as_ref(),
-            keep_alive: Some(request.linger.as_secs()).filter(|seconds| *seconds > 0),
+            keep_alive: stay(request),
             options: Options {
-                num_ctx: request.context_window,
-                num_batch: found.batch,
-                num_gpu: on_the_card,
-                num_predict: answer.room(),
+                shape: shape(found, request),
+                num_predict: room,
                 temperature: request.temperature.or(sampling.temperature),
                 top_p: request.top_p.or(sampling.top_p),
                 top_k: sampling.top_k,
@@ -319,9 +347,20 @@ impl Ollama {
                 stop,
             },
         };
-        let response = self.endpoint.post("/api/generate").json(&body).send().await.map_err(failed)?;
-        let response =
-            if response.status().is_success() { response } else { return Err(refused(response, &model.id).await) };
+        self.generate(&found.model.id, &body).await
+    }
+
+    /// One request, which goes on from what the answer already has.
+    async fn write(
+        &self,
+        found: &Described,
+        request: &Request,
+        prompt: &str,
+        answer: &mut Answer,
+        on_written: OnWritten<'_>,
+    ) -> Result<End, ModelError> {
+        let prompt = format!("{prompt}{}", answer.raw());
+        let response = self.ask_for(found, request, &prompt, answer.room(), answer.thinks()).await?;
         let mut lines = Lines::new(Box::pin(response.bytes_stream()));
         while let Some(line) = lines.next::<Chunk>().await {
             let chunk = line.map_err(broken)?;
@@ -353,6 +392,16 @@ impl Ollama {
     }
 }
 
+fn shape(found: &Described, request: &Request) -> Shape {
+    Shape { window: request.context_window, batch: found.batch, layers: None }
+}
+
+/// How many seconds a model stays in memory after this. Without them, Ollama has an
+/// idea of its own.
+fn stay(request: &Request) -> Option<u64> {
+    Some(request.linger.as_secs()).filter(|seconds| *seconds > 0)
+}
+
 /// Whether a model answers to this, since the latest version needs no name.
 fn is_called(model: &str, name: &str) -> bool {
     model == name || model.strip_suffix(":latest") == Some(name)
@@ -369,7 +418,7 @@ impl LanguageModel for Ollama {
         let found = tokio::select! {
             biased;
             () = cancel.cancelled() => return Ok(Completion::cancelled()),
-            found = self.lookup(&request.model) => found?,
+            found = self.load(&request, on_written) => found?,
         };
         let mut answer = Answer::new(found.dialect, &request);
         let stop = tokio::select! {
