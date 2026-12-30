@@ -58,7 +58,8 @@ impl Talk {
             messages: vec![Message { role: Role::User, blocks, raw: None }],
             max_tokens: thinking_tokens + 400,
             thinking_tokens,
-            temperature: Some(0.2),
+            // As the agent does: the others have their own.
+            temperature: (!self.model.thinks && !self.model.can_think).then_some(0.2),
             ..Request::default()
         }
     }
