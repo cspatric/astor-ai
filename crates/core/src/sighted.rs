@@ -16,7 +16,7 @@ use crate::{
     domain::{
         file::Contents,
         model::Model,
-        prompt::{Block, ImageSource, Message, Role, plain_text},
+        prompt::{Block, ImageSource, Message, Role, StopReason, plain_text},
         run::Phase,
     },
     ports::{
@@ -112,12 +112,13 @@ impl SightedModel {
             context_window: eyes.context_window,
             messages: vec![Message { role: Role::User, blocks: vec![shown, Block::text(DESCRIBE)], raw: None }],
             max_tokens: LONGEST_DESCRIPTION,
+            urgency: request.urgency,
             purpose: Purpose::Chore,
             linger: LINGER,
             ..Request::default()
         };
         let seen = self.model.complete(question, cancel, &mut |_| {}).await?;
-        if cancel.is_cancelled() {
+        if cancel.is_cancelled() || seen.stop_reason == StopReason::Cancelled {
             return Ok(None);
         }
         let description = plain_text(&seen.blocks);
@@ -163,7 +164,6 @@ mod tests {
         domain::{
             file::{File, NewFile},
             model::LoadedModel,
-            prompt::StopReason,
             settings::{Roles, Settings},
         },
         ports::StoreResult,
@@ -187,7 +187,12 @@ mod tests {
             _: OnWritten<'_>,
         ) -> Result<Completion, ModelError> {
             let said = format!("{} says", request.model);
+            // As the gateway does with whoever is not at home.
+            let is_too_soon = request.urgency == Urgency::Soon && request.model == "elsewhere";
             self.asked.lock().unwrap().push(request);
+            if is_too_soon {
+                return Ok(Completion::cancelled());
+            }
             let blocks = vec![Block::text(said)];
             Ok(Completion { blocks, stop_reason: StopReason::EndTurn, ..Completion::cancelled() })
         }
@@ -314,6 +319,15 @@ mod tests {
             let (who, ..) = world.ask("coder", Some(chosen), Urgency::Interactive).await.unwrap();
             assert_eq!(who, [expected, "coder"], "{chosen}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_picture_that_nobody_has_looked_at_yet_is_left_for_later() {
+        let world = Arc::new(World::default());
+        let (who, ..) = world.ask("coder", Some("elsewhere"), Urgency::Soon).await.unwrap();
+        assert_eq!((who, world.description.lock().unwrap().take()), (vec!["elsewhere".to_owned()], None));
+        let (who, ..) = world.ask("coder", None, Urgency::Soon).await.unwrap();
+        assert_eq!(who, ["light", "coder"]);
     }
 
     #[tokio::test]

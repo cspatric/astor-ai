@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     domain::model::{LoadedModel, Model},
-    ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Request},
+    ports::{Completion, LanguageModel, ModelError, Models, OnWritten, Request, Urgency},
 };
 
 /// Somebody who serves models.
@@ -99,6 +99,11 @@ impl LanguageModel for ModelGateway {
         on_written: OnWritten<'_>,
     ) -> Result<Completion, ModelError> {
         let (provider, own) = self.route(&request.model);
+        // The user has not sent anything yet. The others are always ready, and one of
+        // them may only be the way to somebody far away, who charges for reading.
+        if request.urgency == Urgency::Soon && provider.id != self.home.id {
+            return Ok(Completion::cancelled());
+        }
         let request = Request { model: own.to_owned(), ..request };
         provider.model.complete(request, cancel, on_written).await
     }
@@ -231,6 +236,17 @@ mod tests {
         assert_eq!(ask("claude").await, claude, "as programs written for that service ask for it");
         assert!(matches!(gateway.find("gpt").await, Err(ModelError::Missing(id)) if id == "gpt"));
         assert!(matches!(gateway.find("anthropic/qwen").await, Err(ModelError::Missing(_))));
+    }
+
+    #[tokio::test]
+    async fn nobody_else_hears_of_a_message_before_it_is_sent() {
+        let gateway = gateway(&["qwen"]);
+        let ahead = async |model: &str| {
+            let request = Request { model: model.to_owned(), urgency: Urgency::Soon, ..Request::default() };
+            gateway.complete(request, &CancellationToken::new(), &mut |_| {}).await.unwrap().blocks
+        };
+        assert_eq!(ahead("qwen").await, [Block::text("ollama qwen")]);
+        assert_eq!(ahead("anthropic/claude").await, []);
     }
 
     #[tokio::test]
