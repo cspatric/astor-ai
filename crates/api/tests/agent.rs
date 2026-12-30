@@ -775,7 +775,7 @@ async fn getting_ready_stops_when_nobody_wants_it_any_more() {
     let chat = app.conversation("ask").await;
     for unload in [false, true] {
         app.model.forget();
-        app.model.will_reply([Reply::text(&"a very long wait ".repeat(200)).slow(), Reply::text("Hello.")]);
+        app.model.will_reply([Reply::text(&"a very long wait ".repeat(2000)).slow(), Reply::text("Hello.")]);
         app.send("POST", &format!("{chat}/warm-up"), json!({})).await;
         eventually(async || (app.model.turns().len() == 1).then_some(())).await;
         let (method, path, body) = if unload {
@@ -783,11 +783,10 @@ async fn getting_ready_stops_when_nobody_wants_it_any_more() {
         } else {
             ("DELETE", format!("{chat}/warm-up"), Value::Null)
         };
-        let asked = std::time::Instant::now();
+        let cut_short = app.model.cut_short();
         assert_eq!(app.send(method, &path, body).await.0, 204);
-        // The model does one thing at a time, so this has to wait for the other.
-        app.exchange(&chat, "Hi.").await;
-        assert!(asked.elapsed() < std::time::Duration::from_secs(5), "it went on for {:?}", asked.elapsed());
+        eventually(async || (app.model.cut_short() > cut_short).then_some(())).await;
+        assert_eq!(status(&app.exchange(&chat, "Hi.").await), "completed");
     }
 }
 

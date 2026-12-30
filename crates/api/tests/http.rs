@@ -62,15 +62,14 @@ async fn conversations_can_be_listed_searched_changed_and_deleted() {
 #[tokio::test]
 async fn deleting_a_conversation_stops_its_answer() {
     let app = TestApp::new().await;
-    app.model.will_reply([Reply::text(&"words ".repeat(400)).slow()]);
+    app.model.will_reply([Reply::text(&"words ".repeat(9000)).slow()]);
     let chat = app.conversation("ask").await;
     let run = app.say(&chat, "talk a lot").await;
     app.follow(&run, 0).until("content_block_delta").await;
     assert_eq!(app.send("DELETE", &chat, Value::Null).await.0, 204);
-    let started = std::time::Instant::now();
+    eventually(async || (app.model.cut_short() == 1).then_some(())).await;
     let next = app.conversation("ask").await;
     assert_eq!(status(&app.exchange(&next, "hi").await), "completed");
-    assert!(started.elapsed().as_secs() < 5, "the model was still busy with the other one");
 }
 
 #[tokio::test]
@@ -232,10 +231,9 @@ async fn speaks_the_messages_api() {
 async fn a_long_answer_does_not_hold_the_shutdown() {
     for stream in [true, false] {
         let app = TestApp::with(Setup { worker: false, ..Setup::default() }).await;
-        app.model.will_reply([Reply::text(&"words ".repeat(900)).slow()]);
+        app.model.will_reply([Reply::text(&"words ".repeat(9000)).slow()]);
         let messages = json!([{ "role": "user", "content": "talk a lot" }]);
         let body = json!({ "model": "coder", "max_tokens": 9000, "stream": stream, "messages": messages });
-        let started = std::time::Instant::now();
         let (answer, ()) = tokio::join!(app.send("POST", "/v1/messages", body), async {
             eventually(async || (!app.model.turns().is_empty()).then_some(())).await;
             app.closing.cancel();
@@ -243,7 +241,7 @@ async fn a_long_answer_does_not_hold_the_shutdown() {
         // Half of an answer must not look like all of it.
         assert_eq!(answer.0, if stream { 200 } else { 502 });
         assert!(answer.1.to_string().contains("answer_incomplete"), "{}", answer.1);
-        assert!(started.elapsed().as_secs() < 5, "it wrote to the end");
+        eventually(async || (app.model.cut_short() == 1).then_some(())).await;
     }
 }
 

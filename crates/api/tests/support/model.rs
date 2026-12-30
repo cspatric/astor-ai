@@ -23,7 +23,7 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::{delete, get, post},
 };
-use futures_util::{StreamExt as _, stream};
+use futures_util::stream;
 use serde_json::{Value, json};
 
 pub struct Reply {
@@ -143,6 +143,8 @@ pub struct Model {
     harms: Mutex<Vec<(&'static str, &'static str)>>,
     /// The last thing said in each talk that was judged.
     judged: Mutex<Vec<String>>,
+    /// How many times whoever asked went away before the end.
+    cut_short: Mutex<usize>,
 }
 
 impl Model {
@@ -168,6 +170,11 @@ impl Model {
     /// The judge will object to whatever has this word in it.
     pub fn will_object(&self, word: &'static str, category: &'static str) {
         self.harms.lock().unwrap().push((word, category));
+    }
+
+    /// How many replies nobody wanted until the end.
+    pub fn cut_short(&self) -> usize {
+        *self.cut_short.lock().unwrap()
     }
 
     pub fn judged(&self) -> Vec<String> {
@@ -469,9 +476,25 @@ async fn generate(State(model): Shared, Json(body): Json<Value>) -> Response {
     }
     let pieces = pieces.iter().map(|piece| json!({ "response": piece, "done": false }));
     let lines: Vec<String> = pieces.chain([last]).map(|line| line.to_string()).collect();
-    Body::from_stream(stream::iter(lines).then(move |line| async move {
+    let saying = Saying { rest: lines.into_iter(), model };
+    Body::from_stream(stream::unfold(saying, move |mut saying| async move {
+        let line = saying.rest.next()?;
         tokio::time::sleep(reply.pause).await;
-        Ok::<_, std::io::Error>(line + "\n")
+        Some((Ok::<_, std::io::Error>(line + "\n"), saying))
     }))
     .into_response()
+}
+
+/// A reply that is being given.
+struct Saying {
+    rest: std::vec::IntoIter<String>,
+    model: Arc<Model>,
+}
+
+impl Drop for Saying {
+    fn drop(&mut self) {
+        if self.rest.len() > 0 {
+            *self.model.cut_short.lock().unwrap() += 1;
+        }
+    }
 }
