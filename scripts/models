@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Downloads the models that listen, speak, and paint. Every file is pinned and checked.
-# usage: scripts/models [--languages] [--guard] [--lifelike] [--omnivoice] [--painter] [FOLDER]
+# usage: scripts/models [--languages] [--guard] [--reranker] [--lifelike] [--omnivoice] [--painter] [FOLDER]
 #
 # With --languages, also gets a transcriber that knows 16 more languages, such as
 # Russian, Turkish, and Hindi.
 # With --guard, also gives Ollama the small model that judges what is said, for the
 # guardrails. It runs on the processor.
+# With --reranker, also the one that tells which passages of other conversations answer a
+# question. It runs there too.
 # With --lifelike, also gets the voices that breathe, which need a graphics card.
 # With --omnivoice, the ones with the best intonation, for the same card. Their
 # license, CC BY-NC 4.0, does not allow commercial use.
@@ -15,13 +17,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 # Where the settings say, unless they say nothing.
 setting() { sed -n "s/^$1=//p" "$here/.env" 2> /dev/null || true; }
-folder=$(setting MODELS) languages= guard= lifelike= omnivoice= painter=
+folder=$(setting MODELS) languages= guard= reranker= lifelike= omnivoice= painter=
 folder=${folder:-models}
 [[ $folder = /* ]] || folder=$here/$folder
 for argument; do
   case $argument in
     --languages) languages=yes ;;
     --guard) guard=yes ;;
+    --reranker) reranker=yes ;;
     --lifelike) lifelike=yes ;;
     --omnivoice) omnivoice=yes ;;
     --painter) painter=yes ;;
@@ -84,19 +87,29 @@ imitate() {
   done
 }
 
-# Tells what Astor should decline. Ollama keeps its own copy.
+# Gives Ollama a small model that it does not have to offer. It keeps its own copy.
+give() {
+  local name=$1 file=${1//[:\/]/-}.gguf
+  if ollama show "$name" > /dev/null 2>&1; then return 0; fi
+  fetch "ollama/$file" "$2" "$3"
+  echo "FROM ./$file" > "$folder/ollama/Modelfile"
+  ollama create "$name" --file "$folder/ollama/Modelfile"
+  rm "$folder/ollama/$file" "$folder/ollama/Modelfile"
+}
+address=${OLLAMA_ADDRESS:-$(setting OLLAMA_ADDRESS)}
+export OLLAMA_HOST=${address:-127.0.0.1:11434}
+
+# Tells what Astor should decline.
 if [ "$guard" ]; then
-  name=${GUARD_MODEL:-$(setting GUARD_MODEL)} address=${OLLAMA_ADDRESS:-$(setting OLLAMA_ADDRESS)}
-  name=${name:-qwen3guard-gen:0.6b}
-  export OLLAMA_HOST=${address:-127.0.0.1:11434}
-  if ! ollama show "$name" > /dev/null 2>&1; then
-    fetch guard/qwen3guard-gen-0.6b-Q8_0.gguf \
-      127e8833aa16c6839613cd08df5409440302e8c61e90617914b3100f2141411a \
-      mradermacher/Qwen3Guard-Gen-0.6B-GGUF/resolve/2a59799e089fba3807d534a89c6b95bdf38ee76a/Qwen3Guard-Gen-0.6B.Q8_0.gguf
-    echo "FROM ./qwen3guard-gen-0.6b-Q8_0.gguf" > "$folder/guard/Modelfile"
-    ollama create "$name" --file "$folder/guard/Modelfile"
-    rm -r "$folder/guard"
-  fi
+  name=${GUARD_MODEL:-$(setting GUARD_MODEL)}
+  give "${name:-qwen3guard-gen:0.6b}" 127e8833aa16c6839613cd08df5409440302e8c61e90617914b3100f2141411a \
+    mradermacher/Qwen3Guard-Gen-0.6B-GGUF/resolve/2a59799e089fba3807d534a89c6b95bdf38ee76a/Qwen3Guard-Gen-0.6B.Q8_0.gguf
+fi
+# Tells what answers a question from what only looks like it.
+if [ "$reranker" ]; then
+  name=${RERANKING_MODEL:-$(setting RERANKING_MODEL)}
+  give "${name:-qwen3-reranker:0.6b}" c525a7449243f690a7062e6377d6cf5adbb289354bd4316312367cd20e187ab7 \
+    mradermacher/Qwen3-Reranker-0.6B-GGUF/resolve/6727da811d2cc45b078b744bffaaab122a0691da/Qwen3-Reranker-0.6B.Q8_0.gguf
 fi
 
 # Speaks on the graphics card, as a person would.
