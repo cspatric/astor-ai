@@ -78,6 +78,7 @@ pub const JUDGE: &str = "judge:latest";
 pub const EMBEDDER: &str = "embedder:latest";
 /// The one that tells whether a text answers a question.
 pub const RERANKER: &str = "reranker:latest";
+pub const HELPERS: [&str; 3] = [JUDGE, EMBEDDER, RERANKER];
 
 /// A model that sees, for the tests that want one next to the other.
 pub const EYES: &str = "eyes:latest";

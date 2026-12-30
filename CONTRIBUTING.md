@@ -22,6 +22,7 @@ MODEL=qwen3-coder:30b cargo test -p astor-api --test live_internet -- --ignored 
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_recall -- --ignored --nocapture    # does it look for what was said before?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_creations -- --ignored --nocapture # does it make what can be shown?
 MODEL=qwen3-coder:30b cargo test -p astor-api --test live_asides -- --ignored --nocapture    # does it judge itself well?
+TALK=qwen3.5:9b cargo test -p astor-api --test live_wait -- --ignored --nocapture             # how long until it begins?
 just eval --models qwen3-coder:30b                                                            # does it do the job?
 ```
 

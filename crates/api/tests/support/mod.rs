@@ -43,6 +43,8 @@ use uuid::Uuid;
 use model::Model;
 
 const TOKEN: &str = "a token for tests";
+/// The ones that the installer brings.
+const REAL_HELPERS: [&str; 3] = ["qwen3guard-gen:0.6b", "qwen3-embedding:0.6b", "qwen3-reranker:0.6b"];
 const TIMING: Timing = Timing {
     lease: Duration::from_secs(2),
     fallback_poll: Duration::from_millis(200),
@@ -53,6 +55,8 @@ const TIMING: Timing = Timing {
 #[derive(Clone)]
 struct Around {
     ollama: String,
+    /// Who judges, who tells what texts mean, and who tells which of them answer a question.
+    helpers: [&'static str; 3],
     runner: String,
     speech: Option<String>,
     browser: Option<String>,
@@ -80,13 +84,14 @@ impl Around {
     async fn parts(&self, store: Store) -> Parts {
         let at = |address: &String| Endpoint::new(&address.parse::<Address>().unwrap()).unwrap();
         let speech = self.speech.as_ref().map(at).map(Speech::new);
+        let [judge, embedder, reranker] = self.helpers;
         let outside = Outside {
             store,
             ollama: at(&self.ollama),
             others: others(self.anthropic.as_ref(), self.openai.as_ref()).unwrap(),
-            judge: QwenGuard::new(at(&self.ollama), model::JUDGE.into()),
-            embedder: QwenEmbedding::new(at(&self.ollama), model::EMBEDDER.into()),
-            reranker: QwenReranker::new(at(&self.ollama), model::RERANKER.into()),
+            judge: QwenGuard::new(at(&self.ollama), judge.into()),
+            embedder: QwenEmbedding::new(at(&self.ollama), embedder.into()),
+            reranker: QwenReranker::new(at(&self.ollama), reranker.into()),
             runner: Runner::new(at(&self.runner), TOKEN.into()),
             resources: Arc::new(LargeComputer(ThisComputer { speech: speech.clone() })),
             speech,
@@ -109,6 +114,8 @@ pub struct Setup<'a> {
     pub speech: Option<&'a str>,
     pub browser: Option<&'a str>,
     pub painter: Option<&'a str>,
+    /// The real one, in place of the scripted model.
+    pub ollama: Option<&'a str>,
     /// Where else there are models.
     pub anthropic: Option<&'a str>,
     pub openai: Option<&'a str>,
@@ -125,6 +132,7 @@ impl Default for Setup<'_> {
             speech: None,
             browser: None,
             painter: None,
+            ollama: None,
             anthropic: None,
             openai: None,
             worker: true,
@@ -155,8 +163,10 @@ impl TestApp {
         let root = astor_runner::Root::new(folder.path()).unwrap();
         let commands = astor_runner::Commands::new(runner_program());
         let runner = astor_runner::router(Arc::new(astor_runner::Runner { root, token: TOKEN.into(), commands }));
+        let scripted = serve(model::ollama(model.clone(), setup.window, setup.thinks, setup.sees)).await;
         let around = Around {
-            ollama: serve(model::ollama(model.clone(), setup.window, setup.thinks, setup.sees)).await,
+            helpers: if setup.ollama.is_some() { REAL_HELPERS } else { model::HELPERS },
+            ollama: setup.ollama.map_or(scripted, str::to_owned),
             runner: serve(runner).await,
             speech: setup.speech.map(str::to_owned),
             browser: setup.browser.map(str::to_owned),
