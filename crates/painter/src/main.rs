@@ -27,20 +27,26 @@ async fn serve(listen: &str) -> anyhow::Result<()> {
     let program = env::var_os("SD_CLI").context("SD_CLI is not set: it says where stable-diffusion.cpp is")?;
     let models = env::var_os("MODELS").unwrap_or_else(|| "models/painter".into());
     let app = router(Engine::new(program.into(), models.into()));
+    // Whoever finds it ready may ask it to end.
+    let shutdown = shutdown();
     let listener = TcpListener::bind(listen).await.with_context(|| format!("cannot listen on {listen}"))?;
     tracing::info!(%listen, "painter ready");
     // A picture takes minutes, so nobody waits for the last one.
     tokio::select! {
         served = axum::serve(listener, app) => Ok(served?),
-        () = shutdown() => Ok(()),
+        () = shutdown => Ok(()),
     }
 }
 
-async fn shutdown() {
+/// Listens from the moment that it is called, not only once somebody waits for it.
+fn shutdown() -> impl Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt()).expect("SIGINT handler");
     let mut terminate = signal(SignalKind::terminate()).expect("SIGTERM handler");
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = terminate.recv() => {}
+    async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
     }
 }

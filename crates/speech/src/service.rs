@@ -42,20 +42,26 @@ async fn serve(languages: Languages) -> anyhow::Result<()> {
     let speech = Arc::new(Speech::open(Path::new(&models), languages, THREADS.into())?);
     tokio::spawn(speech.clone().rest());
 
+    // Whoever finds it ready may ask it to end.
+    let shutdown = shutdown();
     let listener = TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;
     tracing::info!(%listen, "speech ready");
     // No graceful shutdown: an open microphone would hold it.
     tokio::select! {
         served = axum::serve(listener, router(speech)) => Ok(served?),
-        () = shutdown() => Ok(()),
+        () = shutdown => Ok(()),
     }
 }
 
-async fn shutdown() {
+/// Listens from the moment that it is called, not only once somebody waits for it.
+fn shutdown() -> impl Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt()).expect("SIGINT handler");
     let mut terminate = signal(SignalKind::terminate()).expect("SIGTERM handler");
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = terminate.recv() => {}
+    async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
     }
 }

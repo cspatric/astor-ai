@@ -32,24 +32,30 @@ async fn serve(listen: &str) -> anyhow::Result<()> {
     let searxng = env::var("SEARXNG_URL").context("SEARXNG_URL is not set")?;
     let engine = Searxng::new(&searxng).with_context(|| format!("SEARXNG_URL cannot be {searxng}"))?;
     let app = router(Arc::new(Browser::new(Arc::new(engine), Arc::new(Internet), Limits::default())?));
+    // Whoever finds it ready may ask it to end.
+    let shutdown = shutdown();
     if let Some(path) = listen.strip_prefix("unix:") {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path).with_context(|| format!("cannot listen on {path}"))?;
         tracing::info!(%listen, "browser ready");
-        axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
+        axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
     } else {
         let listener = TcpListener::bind(listen).await.with_context(|| format!("cannot listen on {listen}"))?;
         tracing::info!(%listen, "browser ready");
-        axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
+        axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
     }
     Ok(())
 }
 
-async fn shutdown() {
+/// Listens from the moment that it is called, not only once somebody waits for it.
+fn shutdown() -> impl Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt()).expect("SIGINT handler");
     let mut terminate = signal(SignalKind::terminate()).expect("SIGTERM handler");
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = terminate.recv() => {}
+    async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
     }
 }

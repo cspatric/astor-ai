@@ -55,29 +55,35 @@ async fn serve() -> anyhow::Result<()> {
 
     let runner = Arc::new(Runner { root, token, commands });
     let app = router(runner.clone());
+    // Whoever finds it ready may ask it to end.
+    let shutdown = shutdown(runner);
     if let Some(path) = listen.strip_prefix("unix:") {
         let _ = std::fs::remove_file(path);
         let listener = UnixListener::bind(path).with_context(|| format!("cannot listen on {path}"))?;
-        axum::serve(listener, app).with_graceful_shutdown(shutdown(runner)).await?;
+        axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
     } else {
         let listener = TcpListener::bind(&listen).await.with_context(|| format!("cannot listen on {listen}"))?;
-        axum::serve(listener, app).with_graceful_shutdown(shutdown(runner)).await?;
+        axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
     }
     Ok(())
 }
 
-/// Ends when the runner is told to stop, and passes that on to its commands.
-async fn shutdown(runner: Arc<Runner>) {
+/// Ends when the runner is told to stop, and passes that on to its commands. Listens from
+/// the moment that it is called, not only once somebody waits for it.
+fn shutdown(runner: Arc<Runner>) -> impl Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt()).expect("SIGINT handler");
     let mut terminate = signal(SignalKind::terminate()).expect("SIGTERM handler");
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = terminate.recv() => {}
+    async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+        runner.commands.stop();
+        // A thread, because the runtime itself waits for the tools before it ends.
+        thread::spawn(|| {
+            thread::sleep(MAX_FAREWELL);
+            std::process::exit(1);
+        });
     }
-    runner.commands.stop();
-    // A thread, because the runtime itself waits for the tools before it ends.
-    thread::spawn(|| {
-        thread::sleep(MAX_FAREWELL);
-        std::process::exit(1);
-    });
 }
