@@ -251,6 +251,18 @@ async fn a_drawing_without_an_end_is_a_loop() {
         assert_eq!(app.model.turns().len(), times);
     }
 
+    // Nor does it get anywhere when all that changes is the number of the step.
+    let step = "(Optional) Water the plants\nFill the can first, and go from pot to pot:\n```bash\nwater --all --slowly --from left --to right\n```\n\n";
+    let app = TestApp::new().await;
+    let steps: Vec<String> = (1..200).map(|at| format!("### {at}. {step}")).collect();
+    app.model.will_reply([Reply::text(&steps.concat())]);
+    let chat = app.conversation("ask").await;
+    app.exchange(&chat, "what else can I do?").await;
+    let saved = &app.get(&chat).await["messages"][1];
+    let kept = saved["content"][0]["text"].as_str().unwrap();
+    assert_eq!(saved["stop_reason"], "repetition");
+    assert!(kept.contains("### 20. (Optional)") && !kept.contains("### 40. (Optional)"), "{kept}");
+
     // What has to be in a format would begin again instead of going on.
     let app = TestApp::new().await;
     app.model.will_reply([Reply::text(&"=".repeat(20_000))]);

@@ -30,6 +30,18 @@ async fn last_message(app: &TestApp, chat: &str) -> Value {
 }
 
 #[tokio::test]
+async fn what_it_drafts_over_and_over_may_still_be_said() {
+    let app = thinker().await;
+    let rooms = (1..60).map(|at| format!("## {at}. Room {at}\nSweep the floor of room {at}, and then mop it.\n"));
+    let guide = rooms.collect::<Vec<_>>().concat();
+    app.model.will_reply([thought(&guide.repeat(3), &guide)]);
+    let chat = app.conversation("ask").await;
+    app.exchange(&chat, "how do I clean the house?").await;
+    let saved = last_message(&app, &chat).await;
+    assert_eq!((&saved["stop_reason"], &saved["content"][1]["text"]), (&json!("end_turn"), &json!(guide.trim_end())));
+}
+
+#[tokio::test]
 async fn what_it_thinks_is_shown_apart_from_what_it_says() {
     let app = thinker().await;
     let model = app.get("/v1/models/thinker").await;

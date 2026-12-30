@@ -202,6 +202,8 @@ impl Answer {
 
     fn enter(&mut self, phase: Phase, on_written: OnWritten<'_>) {
         if self.phase.replace(phase) != Some(phase) {
+            // It may well say what it has thought over many times.
+            self.repetition = Watch::default();
             on_written(Written::Phase(phase));
         }
     }
