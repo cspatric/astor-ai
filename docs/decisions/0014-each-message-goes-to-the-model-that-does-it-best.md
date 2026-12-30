@@ -42,6 +42,11 @@ read for every word.
 Thinking first is worth it: out of 16 problems, Qwen3.5 9B solved 12 right away, in 22 seconds each, and 15 when it had
 up to 1024 tokens to think, in 49.
 
+GLM 4.7 Flash gets a temperature of 0.3 when it answers right away, and not the 1.0 that its makers recommend for most
+tasks. It was asked 16 questions about defence, three times at each, and the 96 answers were read without knowing which
+was which. At 0.3 there was nothing wrong in 30 of the 48, and at 1.0 in 20. What is left is a reason to check what it
+says.
+
 **What was turned down.**
 
 - *Sending every hard question to the largest model that thinks.* It takes a minute to load and as long again to think,

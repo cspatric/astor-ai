@@ -231,4 +231,12 @@ mod tests {
         let Model { label, can_think, context_bytes_per_token, .. } = read("x/some:q4_K", "", &info).unwrap().model;
         assert_eq!((label.as_str(), can_think, context_bytes_per_token), ("GLM 4.7 Flash", true, 47 * 576 * 2));
     }
+
+    #[test]
+    fn glm_is_cooler_when_it_answers_right_away() {
+        let info = json!({ "general.architecture": "glm4moelite" });
+        let found = read("x/some:q4_K", "temperature                    1", &info).unwrap();
+        assert_eq!(found.sampling(false), Sampling { temperature: Some(0.3), top_p: Some(0.95), top_k: None });
+        assert_eq!(found.sampling(true), Sampling { temperature: None, top_p: Some(0.95), top_k: None });
+    }
 }

@@ -122,6 +122,9 @@ impl Dialect {
             Self::General(Reasoning::Either) | Self::Qwen35 | Self::Qwen38 if !thinks => plain,
             Self::General(_) => thoughtful(0.6),
             Self::Qwen35 | Self::Qwen38 => thoughtful(1.0),
+            // They recommend 1.0 for most tasks. Cooler, it gets fewer details wrong
+            // when it answers right away.
+            Self::Glm if !thinks => Sampling { temperature: Some(0.3), top_p: Some(0.95), top_k: None },
             Self::Glm => Sampling { top_k: None, ..thoughtful(1.0) },
         }
     }
