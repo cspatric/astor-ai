@@ -12,11 +12,12 @@ mod permissions;
 mod studio;
 
 use std::{
+    pin::pin,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 pub use context::ContextManager;
@@ -209,13 +210,14 @@ impl AgentRuntime {
             if let Some(status) = work.stopped()? {
                 return Ok(status);
             }
-            let scene = match self.scene(work.run.conversation_id, Some((work.run.id, &failed))).await {
+            let scene = match self.next_scene(work, &failed).await {
                 // Nobody is left to try. What went wrong first says the most.
                 Err(AgentError::Model(ModelError::NoneInstalled)) if let Some(error) = failure.take() => {
                     return Err(error);
                 }
                 scene => scene?,
             };
+            let Some(scene) = scene else { continue };
             let (is_automatic, model) = (scene.conversation.is_automatic(), scene.model.id.clone());
             if is_automatic && answering.as_ref() != Some(&model) {
                 work.emit(RunEvent::ModelChosen { model: model.clone(), instead_of: scene.instead_of.clone() });
@@ -232,6 +234,26 @@ impl AgentRuntime {
                     earlier = None;
                 }
                 Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// What the next step of an answer starts from, or nothing when it is told to stop
+    /// before anybody knows who gives it.
+    async fn next_scene(&self, work: &Work<'_>, failed: &[Instead]) -> Result<Option<Scene>, AgentError> {
+        /// What takes longer than this is a model being loaded, be it only the small one
+        /// that tells who answers.
+        const A_MOMENT: Duration = Duration::from_secs(1);
+        let mut scene = pin!(self.scene(work.run.conversation_id, Some((work.run.id, failed))));
+        let mut is_told = false;
+        loop {
+            tokio::select! {
+                scene = &mut scene => return scene.map(Some),
+                () = work.stop.token().cancelled() => return Ok(None),
+                () = sleep(A_MOMENT), if !is_told => {
+                    is_told = true;
+                    work.phase(Phase::LoadingModel);
+                }
             }
         }
     }
