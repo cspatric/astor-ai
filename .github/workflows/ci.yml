@@ -15,9 +15,15 @@ jobs:
     services:
       db:
         image: postgres:18-alpine
-        env: { POSTGRES_USER: astor, POSTGRES_HOST_AUTH_METHOD: trust }
+        # In memory, as with `just db`: a slow disk is no part of what is tested.
+        env:
+          POSTGRES_USER: astor
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_INITDB_ARGS: -c fsync=off -c max_connections=300
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U astor" --health-interval 2s --health-retries 20
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -U astor" --health-interval 2s --health-retries 20
     env:
       DATABASE_URL: postgres://astor@localhost:5432/astor
     steps:
