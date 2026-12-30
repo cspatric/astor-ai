@@ -10,6 +10,10 @@ use super::dialect::{Dialect, Reasoning, Sampling};
 
 const DEFAULT_CONTEXT: u32 = 8192;
 const LONGEST_ANSWER: u32 = 8192;
+/// How much a model made of experts reads at once. They stay in the memory of the
+/// computer, and all of them go to the graphics card and back for each piece: with four
+/// times as much in it, reading takes half as long.
+const PIECE_FOR_EXPERTS: u32 = 2048;
 
 #[derive(Deserialize)]
 pub struct Tag {
@@ -41,6 +45,8 @@ pub struct Described {
     pub dialect: Dialect,
     /// All of its parts that can go on the graphics card.
     pub layers: u32,
+    /// How many tokens it reads at once, when that is not what Ollama has for all.
+    pub batch: Option<u32>,
     /// What the model says about itself, and Ollama goes by when it is told nothing.
     said: Sampling,
 }
@@ -93,6 +99,7 @@ impl Described {
             dialect,
             // And the last one, which turns what comes out of them into words.
             layers: u32::try_from(blocks).unwrap_or(0) + 1,
+            batch: number("expert_count").is_some_and(|experts| experts > 0).then_some(PIECE_FOR_EXPERTS),
             said: Sampling {
                 temperature: show.number("temperature"),
                 top_p: show.number("top_p"),
@@ -164,7 +171,8 @@ mod tests {
             "general.architecture": "qwen3next", "general.base_model.0.name": "Qwen3 Next 80B A3B Thinking",
             "general.basename": "Qwen3-Next-80B-A3B-Thinking", "general.finetune": "Thinking",
             "qwen3next.block_count": 48, "qwen3next.context_length": 262_144, "qwen3next.attention.head_count_kv": 2,
-            "qwen3next.attention.key_length": 256, "qwen3next.attention.value_length": 256
+            "qwen3next.attention.key_length": 256, "qwen3next.attention.value_length": 256,
+            "qwen3next.expert_count": 512
         })
     }
 
@@ -176,6 +184,7 @@ mod tests {
         assert_eq!(found.model.context_bytes_per_token, 12 * 2 * 512 * 2, "one layer in four");
         assert_eq!(found.sampling(true), Sampling { temperature: Some(0.6), top_p: Some(0.95), top_k: Some(20) });
         assert!(!found.model.sees, "whatever Ollama says, its prompt has no place for a picture");
+        assert_eq!(found.batch, Some(PIECE_FOR_EXPERTS));
     }
 
     #[test]
@@ -201,6 +210,7 @@ mod tests {
         let found = found.unwrap();
         let Model { label, thinks, can_think, sees, context_bytes_per_token, .. } = &found.model;
         assert_eq!((label.as_str(), *thinks, *can_think, *sees), ("Qwen3.5 9B", false, true, true));
+        assert_eq!(found.batch, None, "all of it can be on the card");
         assert_eq!(*context_bytes_per_token, 8 * 4 * 512 * 2);
         assert_eq!(found.sampling(true), Sampling::default());
         assert_eq!(found.sampling(false), Sampling { temperature: Some(0.7), top_p: Some(0.8), top_k: Some(20) });

@@ -230,6 +230,11 @@ starts with exactly the same bytes. Everything here protects that:
 - When the thread fills most of the window, 65% unless the settings say otherwise, its start gives way to a summary. The
   request for that summary extends the prompt that was just read, so it is cheap too.
 
+A model made of experts, as the largest ones are, reads 2,048 tokens at once, and not the 512 that Ollama would give it.
+Most of it stays in the memory of the computer, and each time that it reads, those parts go through the card. With fewer
+trips, Qwen3 Coder Next reads 463 tokens a second instead of 264, and GLM 4.7 Flash 565 instead of 242. Other models
+would get nothing from it, and lose a part of the card.
+
 ### Models that think
 
 Some models write down what they think before they answer. That is a block of its own: it is shown apart, and judged by

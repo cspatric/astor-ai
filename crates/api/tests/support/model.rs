@@ -241,7 +241,7 @@ pub fn ollama(model: Arc<Model>, window: u32, thinks: bool, sees: bool) -> Route
         "details": { "parameter_size": "79.7B", "quantization_level": "IQ2_M" },
         "model_info": {
             "general.architecture": "qwen3next", "general.base_model.0.name": title,
-            "qwen3next.context_length": 262_144
+            "qwen3next.context_length": 262_144, "qwen3next.expert_count": 512
         }
     });
     Router::new()

@@ -98,6 +98,9 @@ struct Generate<'a> {
 #[derive(Debug, Serialize)]
 struct Options<'a> {
     num_ctx: u32,
+    /// How many tokens it reads at once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    num_batch: Option<u32>,
     /// How many layers go to the graphics card. Without it, Ollama decides, and
     /// leaves a model that is in memory where it is.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -303,6 +306,7 @@ impl Ollama {
             keep_alive: Some(request.linger.as_secs()).filter(|seconds| *seconds > 0),
             options: Options {
                 num_ctx: request.context_window,
+                num_batch: found.batch,
                 num_gpu: on_the_card,
                 num_predict: answer.room(),
                 temperature: request.temperature.or(sampling.temperature),
