@@ -35,6 +35,8 @@ pub(super) struct Scene {
     pub model: Model,
     /// Who should have been there in its place.
     pub instead_of: Option<Instead>,
+    /// Whether what was asked deserves a thought at any effort.
+    pub is_hard: bool,
     pub settings: Settings,
     /// Said to the model after the thread, for one step only, and never kept.
     pub aside: Option<&'static str>,
@@ -55,7 +57,8 @@ pub(super) enum Functions {
 
 impl Scene {
     pub fn budget(&self) -> Budget {
-        Budget::new(&self.model, self.settings.summarize_at, self.conversation.effort)
+        let budget = Budget::new(&self.model, self.settings.summarize_at, self.conversation.effort);
+        if self.is_hard { budget.for_a_hard_question(&self.model) } else { budget }
     }
 
     pub fn compaction(&self) -> Option<&Compaction> {

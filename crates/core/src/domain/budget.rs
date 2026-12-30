@@ -30,6 +30,12 @@ impl Budget {
         }
     }
 
+    /// With time to think for whoever can, even at an effort that saves it.
+    #[must_use]
+    pub const fn for_a_hard_question(self, model: &Model) -> Self {
+        Self { thinks: model.thinks || model.can_think, ..self }
+    }
+
     /// Follows changes made while the agent works, keeping what it has learned.
     #[must_use]
     pub fn or_as_learned_by(self, earlier: Option<&Self>) -> Self {
@@ -111,6 +117,16 @@ mod tests {
         assert_eq!(budget.thinking_tokens(20_000, 32_000), (16_384 - 10_000 - 128) / 2);
         assert_eq!([budget.thinking_tokens(1024, 51_900), budget.thinking_tokens(10, 1000)], [0, 0], "not worth it");
         assert_eq!(self::budget(Effort::Max).thinking_tokens(1024, 1000), 0, "it cannot");
+    }
+
+    #[test]
+    fn a_hard_question_gets_a_thought_from_whoever_can() {
+        let thinks = |model: &Model| {
+            Budget::new(model, 65, Effort::Medium).for_a_hard_question(model).thinking_tokens(1024, 1000) > 0
+        };
+        assert!(thinks(&Model { can_think: true, ..Model::named("m") }));
+        assert!(thinks(&Model { thinks: true, ..Model::named("m") }));
+        assert!(!thinks(&Model::named("m")));
     }
 
     #[test]

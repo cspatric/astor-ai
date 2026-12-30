@@ -277,12 +277,12 @@ impl AgentRuntime {
             None => Vec::new(),
         };
         let asked = Asked { conversation: &conversation, thread: &thread, settings: &settings };
-        let Chosen { model, instead_of } = match answer {
+        let Chosen { model, instead_of, is_hard } = match answer {
             Some((run, failed)) => self.router.choose(&asked, run, failed).await?,
-            None => Chosen { model: self.router.find(&asked).await?, instead_of: None },
+            None => Chosen::simply(self.router.find(&asked).await?),
         };
         let functions = Functions::default();
-        Ok(Scene { conversation, thread, model, instead_of, settings, aside: None, functions })
+        Ok(Scene { conversation, thread, model, instead_of, is_hard, settings, aside: None, functions })
     }
 
     /// Does what the last message asked for, and saves the results as one

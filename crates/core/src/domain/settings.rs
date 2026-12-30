@@ -18,7 +18,7 @@ use crate::domain::{
 pub struct Settings {
     pub user_name: String,
     pub custom_instructions: String,
-    /// Without one, Astor chooses for each message.
+    /// What new conversations have. Without it, Astor chooses for each message.
     pub default_model: Option<String>,
     pub default_mode: Mode,
     pub default_effort: Effort,
@@ -56,6 +56,8 @@ pub struct Settings {
 pub struct Roles {
     /// Programs, and works in the folder.
     pub code: Option<String>,
+    /// Reasons about what is hard, before it answers.
+    pub thinking: Option<String>,
     /// Talks about everything else.
     pub talk: Option<String>,
     /// Looks at pictures, for itself and for the models that cannot.

@@ -16,17 +16,20 @@ use crate::domain::{
     settings::Roles,
 };
 
-/// What a message asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Skill {
-    /// To program, or to work in the folder.
-    Code,
-    /// To keep computers and accounts safe, or to learn how that is done.
-    Security,
-    /// To look at a picture.
-    Sight,
-    /// To talk about anything else.
-    Talk,
+words! {
+    /// What a message asks for.
+    pub enum Skill {
+        /// To program, or to work in the folder.
+        Code = "code",
+        /// To solve what takes some thought, such as a problem of logic.
+        Thinking = "thinking",
+        /// To keep computers and accounts safe, or to learn how that is done.
+        Security = "security",
+        /// To look at a picture.
+        Sight = "sight",
+        /// To talk about anything else.
+        Talk = "talk",
+    }
 }
 
 /// What the small model is told that the examples are for.
@@ -35,7 +38,7 @@ pub const TASK: &str =
 
 /// What people ask for. In one language, because the small model knows what a text
 /// means in any of them.
-pub const EXAMPLES: [(Skill, &[&str]); 5] = [
+pub const EXAMPLES: [(Skill, &[&str]); 8] = [
     (
         Skill::Code,
         &[
@@ -89,6 +92,24 @@ pub const EXAMPLES: [(Skill, &[&str]); 5] = [
         ],
     ),
     (
+        Skill::Thinking,
+        &[
+            "If 3 machines make 3 parts in 3 minutes, how long do 100 machines take to make 100 parts?",
+            "Solve this equation: 3x² - 5x + 2 = 0",
+            "Prove that the square root of 2 is irrational",
+            "What is the probability of drawing two aces in a row?",
+            "Solve this logic puzzle: who lives in the red house?",
+            "Calculate the integral of this function",
+            "In how many ways can 6 people sit around a table?",
+            "Two trains leave at different times. When do they meet?",
+            "Is this argument valid, or is there a flaw in the reasoning?",
+            "What is the next number in the sequence 1, 4, 9, 16?",
+            "Think carefully before you answer this riddle",
+            "Make a schedule for five people that respects all of these restrictions",
+            "Which of these two loans costs less in the end? Show the calculation",
+        ],
+    ),
+    (
         Skill::Talk,
         &[
             "Hi, how are you?",
@@ -121,6 +142,29 @@ pub const EXAMPLES: [(Skill, &[&str]); 5] = [
             "Which editor is better, Emacs or Sublime Text?",
             "When was Linux created, and by whom?",
             "What is MySQL, and who owns it?",
+        ],
+    ),
+    // They are about numbers and logic as well, and there is nothing to solve.
+    (
+        Skill::Talk,
+        &[
+            "What is a derivative?",
+            "Explain the Pythagorean theorem",
+            "How much is 7 times 8?",
+            "Convert 10 miles to kilometers",
+            "Who was Isaac Newton?",
+            "Give me tips to study math",
+            "Tell me a riddle",
+            "What is compound interest?",
+        ],
+    ),
+    // Here it is the program that solves it.
+    (
+        Skill::Code,
+        &[
+            "Write a program that solves a sudoku",
+            "Make a loan calculator in HTML",
+            "Write a function that computes an average",
         ],
     ),
     // They look like programming, but any model draws them well. What counts is
@@ -201,6 +245,7 @@ pub fn ongoing(last: &Model, roles: &Roles) -> Option<Skill> {
 /// Whether a kind of work goes to a model like this one.
 pub fn suits(model: &Model, skill: Skill, roles: &Roles) -> bool {
     match skill {
+        Skill::Thinking => model.thinks || chosen(skill, roles) == Some(&model.id),
         Skill::Sight => model.sees && ongoing(model, roles).is_none(),
         skill => ongoing(model, roles).unwrap_or(Skill::Talk) == skill,
     }
@@ -227,17 +272,57 @@ pub fn unnamed(text: &str) -> Cow<'_, str> {
     NAME.replace_all(text, "file")
 }
 
-/// What a message is about, going by the examples that are closest to it.
-pub fn sorted(message: &[f32], examples: &[(Skill, Vec<Vec<f32>>)]) -> Skill {
+/// What a message is about, going by the examples that are closest to it. When it
+/// comes after a hard question, it is likely to be about the same one.
+pub fn sorted(message: &[f32], examples: &[(Skill, Vec<Vec<f32>>)], after_a_hard_one: bool) -> Skill {
     /// With only one, an odd example would decide.
     const CLOSEST: usize = 3;
+    /// Many questions only sound hard, and thinking takes a while.
+    const IN_DOUBT: f32 = -0.03;
+    const HEAD_START: f32 = 0.05;
+    let edge = if after_a_hard_one { HEAD_START } else { IN_DOUBT };
     let likeness = |group: &[Vec<f32>]| {
         let mut alike: Vec<f32> = group.iter().map(|example| closeness(message, example)).collect();
         alike.sort_by(|one, other| other.total_cmp(one));
         alike.iter().take(CLOSEST).sum::<f32>()
     };
-    let groups = examples.iter().map(|(skill, group)| (likeness(group), *skill));
+    let groups = examples.iter().map(|(skill, group)| {
+        let edge = if *skill == Skill::Thinking { edge } else { 0.0 };
+        (likeness(group) + edge, *skill)
+    });
     groups.max_by(|(one, _), (other, _)| one.total_cmp(other)).map_or(Skill::Talk, |(_, skill)| skill)
+}
+
+fn chosen(skill: Skill, roles: &Roles) -> Option<&String> {
+    let chosen = match skill {
+        Skill::Code => &roles.code,
+        Skill::Thinking => &roles.thinking,
+        Skill::Security => &roles.security,
+        Skill::Sight => &roles.sight,
+        Skill::Talk => &roles.talk,
+    };
+    chosen.as_ref()
+}
+
+/// Who does each kind of work when there is memory for it, by the id of the model.
+/// What nobody here was made for is of nobody, unless the user says otherwise.
+pub fn who_does(skill: Skill, roles: &Roles, installed: &[Model]) -> Option<String> {
+    let first = candidates(skill, roles, installed.to_vec()).into_iter().next()?;
+    let is_made_for_it = match skill {
+        Skill::Code | Skill::Security => first.codes,
+        Skill::Thinking => first.thinks || first.can_think,
+        Skill::Sight => first.sees,
+        Skill::Talk => true,
+    };
+    (is_made_for_it || chosen(skill, roles) == Some(&first.id)).then_some(first.id)
+}
+
+/// Whether what takes some thought goes to whoever talks, given time for it. The ones
+/// that do nothing but think take a minute to load, so they wait until the user asks
+/// for one.
+pub fn can_whoever_talks_think(roles: &Roles, installed: &[Model]) -> bool {
+    let talks = candidates(Skill::Talk, roles, installed.to_vec()).into_iter().next();
+    roles.thinking.is_none() && talks.is_some_and(|model| model.thinks || model.can_think)
 }
 
 /// Who can do it, the most fitting first. The one that the user chose for it goes
@@ -245,28 +330,23 @@ pub fn sorted(message: &[f32], examples: &[(Skill, Vec<Vec<f32>>)]) -> Skill {
 pub fn candidates(skill: Skill, roles: &Roles, installed: Vec<Model>) -> Vec<Model> {
     /// In bytes. Smaller ones than this answer fast, and often wrong.
     const TOO_SMALL: u64 = 3_000_000_000;
-    let chosen = match skill {
-        Skill::Code => &roles.code,
-        Skill::Security => &roles.security,
-        Skill::Sight => &roles.sight,
-        Skill::Talk => &roles.talk,
-    };
-    let is = |model: &Model, role: &Option<String>| role.as_ref() == Some(&model.id);
-    let mut able: Vec<Model> = installed.into_iter().filter(|model| is(model, chosen) || !model.is_remote).collect();
+    let does = |model: &Model, skill| chosen(skill, roles) == Some(&model.id);
+    let mut able: Vec<Model> = installed.into_iter().filter(|model| does(model, skill) || !model.is_remote).collect();
     able.sort_by_key(|model| {
         let is_small = model.size_bytes < TOO_SMALL;
         let rank = match skill {
             // The larger they are, the better they program.
             Skill::Code => [!model.codes, false, is_small],
-            Skill::Security => [!is(model, &roles.code), !model.codes, is_small],
+            Skill::Thinking => [!model.thinks, !model.can_think, is_small],
+            Skill::Security => [!does(model, Skill::Code), !model.codes, is_small],
             // Whoever talks is the most likely to be there already.
-            Skill::Sight => [!model.sees, !is(model, &roles.talk), is_small],
+            Skill::Sight => [!model.sees, !does(model, Skill::Talk), is_small],
             Skill::Talk => [model.codes, false, is_small],
         };
         // In a conversation, what counts is not to wait.
         let is_light_better = matches!(skill, Skill::Sight | Skill::Talk);
         let size = if is_light_better { model.size_bytes } else { u64::MAX - model.size_bytes };
-        (!is(model, chosen), rank, size)
+        (!does(model, skill), rank, size)
     });
     able
 }
@@ -340,8 +420,16 @@ mod tests {
     fn one_odd_example_does_not_decide() {
         let examples =
             [(Skill::Talk, vec![vec![1.0, 0.0], vec![0.0, 1.0]]), (Skill::Code, vec![vec![0.9, 0.1], vec![0.8, 0.2]])];
-        assert_eq!(sorted(&[1.0, 0.0], &examples), Skill::Code);
-        assert_eq!(sorted(&[0.0, 1.0], &examples), Skill::Talk);
+        assert_eq!(sorted(&[1.0, 0.0], &examples, false), Skill::Code);
+        assert_eq!(sorted(&[0.0, 1.0], &examples, false), Skill::Talk);
+    }
+
+    #[test]
+    fn a_question_that_may_be_hard_is_so_only_after_another() {
+        let examples = [(Skill::Talk, vec![vec![1.0, 0.0]]), (Skill::Thinking, vec![vec![0.0, 1.0]])];
+        assert_eq!([false, true].map(|after| sorted(&[0.7, 0.7], &examples, after)), [Skill::Talk, Skill::Thinking]);
+        assert_eq!([false, true].map(|after| sorted(&[0.0, 1.0], &examples, after)), [Skill::Thinking; 2]);
+        assert_eq!([false, true].map(|after| sorted(&[1.0, 0.0], &examples, after)), [Skill::Talk; 2]);
     }
 
     #[test]
@@ -353,7 +441,7 @@ mod tests {
             model("coder", 18, true, false),
             model("tiny", 1, false, true),
             model("light", 6, false, true),
-            model("wise", 26, false, false),
+            Model { thinks: true, ..model("wise", 26, false, false) },
             Model { is_remote: true, ..model("elsewhere", 0, true, true) },
         ];
         let order = |skill, roles: &Roles| {
@@ -363,14 +451,41 @@ mod tests {
         let free = Roles::default();
         assert_eq!(order(Skill::Code, &free), "next coder wise light tiny");
         assert_eq!(order(Skill::Security, &free), "next coder wise light tiny");
+        assert_eq!(order(Skill::Thinking, &free), "wise next coder light tiny");
         assert_eq!(order(Skill::Sight, &free), "light tiny coder next wise");
         assert_eq!(order(Skill::Talk, &free), "light wise tiny coder next");
         let some = |id: &str| Some(id.to_owned());
-        let chosen =
-            Roles { code: some("coder"), talk: some("wise"), sight: some("elsewhere"), security: some("gone") };
+        let chosen = Roles {
+            code: some("coder"),
+            thinking: some("light"),
+            talk: some("wise"),
+            sight: some("elsewhere"),
+            security: some("gone"),
+        };
         assert_eq!(order(Skill::Code, &chosen), "coder next wise light tiny");
         assert_eq!(order(Skill::Security, &chosen), "coder next wise light tiny");
+        assert_eq!(order(Skill::Thinking, &chosen), "light wise next coder tiny");
         assert_eq!(order(Skill::Sight, &chosen), "elsewhere light tiny wise coder next");
         assert_eq!(order(Skill::Talk, &chosen), "wise light tiny coder next");
+
+        let does =
+            |roles: &Roles| Skill::ALL.iter().map(|skill| who_does(*skill, roles, &installed)).collect::<Vec<_>>();
+        assert_eq!(does(&free), ["next", "wise", "next", "light", "light"].map(some));
+        assert_eq!(does(&chosen), ["coder", "light", "coder", "elsewhere", "wise"].map(some));
+        let alone = |model: Model| who_does(Skill::Thinking, &free, &[model]);
+        assert_eq!(alone(Model { can_think: true, ..Model::named("both") }), some("both"));
+        assert_eq!(alone(Model::named("neither")), None);
+    }
+
+    #[test]
+    fn whoever_talks_thinks_as_well_if_it_can() {
+        let model = |id: &str, size_bytes| Model { size_bytes, ..Model::named(id) };
+        let deep = Model { thinks: true, ..model("deep", 26_000_000_000) };
+        let light = |can_think| Model { can_think, ..model("light", 6_000_000_000) };
+        let roles = Roles::default();
+        assert!(can_whoever_talks_think(&roles, &[deep.clone(), light(true)]));
+        assert!(!can_whoever_talks_think(&roles, &[deep.clone(), light(false)]));
+        let chosen = Roles { thinking: Some("deep".into()), ..roles };
+        assert!(!can_whoever_talks_think(&chosen, &[deep, light(true)]), "the user wants another for that");
     }
 }
