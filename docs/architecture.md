@@ -94,7 +94,8 @@ security. Unless the user picks one, the [`Router`](../crates/core/src/router.rs
   is about.
 - **Then by who can.** A model without enough memory, or with a context that is too short, gives its place to the next
   one, and so does one that fails to load. The event `model_chosen` says who answers, and in whose place.
-- **It changes models as little as it can.** Loading one takes up to a minute, and then it has everything to read.
+- **It changes models as little as it can.** Loading one takes up to a minute, and then it has everything to read. So a
+  hard question stays with whoever talks, who thinks before it answers.
 
 [Decision 14](decisions/0014-each-message-goes-to-the-model-that-does-it-best.md) has the order, and how often it is
 right.
@@ -315,6 +316,8 @@ decides what a passage is and which ones are the best.
   ones, such as a name, then decide which one goes first.
 - **The card belongs to the model that answers**, so the small one runs on the processor, takes 0.9 GB, and leaves as
   soon as it has read the question.
+- **What only looks like an answer stays out.** Another model as small reads the question along with each passage that
+  was found, and tells which ones answer it. The one that answers has less to read, and less to be misled by.
 - **Nothing is behind.** What was said is cut in passages when somebody looks for something, which takes no time. Only
   reading them does, and until then they are found by their words, as they are without the small model.
 - **It is read when nobody needs the computer.** The end of an answer leaves an `index` job for when the big model has

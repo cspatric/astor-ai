@@ -28,7 +28,8 @@ written in Rust.
 - **A voice.** You can talk to it and interrupt it. On a computer with an NVIDIA card, it breathes and changes its tone
   as a person does; on any other, a lighter voice takes its place.
 - **The right model for each message.** One programs, another talks and sees, and another knows about security. Astor
-  chooses, says who answered, and falls back on another one when the memory is not enough. Or you choose.
+  chooses, says who answered, lets it think first about what is hard, and falls back on another one when the memory is
+  not enough. Or you choose.
 - **Pictures.** With that card, it also paints what you describe, and changes the pictures in your folder.
 - **The shape of the Claude API.** Content blocks, events, tools, stop reasons, and errors follow the Messages API, so
   its SDKs work with your local models, and Claude fits behind the same door as they do.
@@ -46,9 +47,9 @@ ollama pull qwen3-coder:30b
 ollama pull qwen3-embedding:0.6b    # finds what you talked about by its meaning: 0.6 GB, on the processor
 
 git clone https://github.com/cspatric/astor-ai && cd astor-ai
-just setup ~/projects    # the folder where the agent may work; writes .env
-just models --guard      # the models that listen, speak, and judge what is said: 1.5 GB
-just up                  # builds everything the first time, then http://localhost:8780
+just setup ~/projects             # the folder where the agent may work; writes .env
+just models --guard --reranker    # the models that listen, speak, judge what is said, and refine searches: 2.1 GB
+just up                           # builds everything the first time, then http://localhost:8780
 ```
 
 Start a conversation in one of your folders, say something, and follow the answer as it is written (this uses `jq`):
@@ -117,6 +118,9 @@ the talking:
 ```bash
 curl -s $api/settings | jq '.roles.security = "glm-4.7-flash:latest"' | curl -X PUT $api/settings -H "$json" -d @-
 ```
+
+A conversation can also have `coder` or `thinking` as its `model`, for whoever does that here, or the id of a model,
+which then answers everything.
 
 ### Other models
 
@@ -249,8 +253,8 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 - In Ollama, it speaks the formats of GLM-4.7-Flash, Qwen3.5, Qwen3.8, and the Qwen3 models that are a mixture of
   experts: Coder, Coder Next, and the general ones, such as 30B and Next 80B. Another family needs a new dialect, in
   [`crates/api/src/adapters/ollama`](crates/api/src/adapters/ollama), or a server of the Chat Completions API.
-- The models with "thinking" in their name always think before they answer. Those that can do without, only when the
-  effort is high.
+- The models with "thinking" in their name always think before they answer. Those that can do without only do it when
+  the effort is high, or when a question is hard and Astor chose who answers.
 - One answer is written at a time: there is one graphics card. Others wait in line, and nothing is lost.
 - It reads what a site sends, without running its scripts, so some pages say little. It does not read PDFs, nor sites
   that ask programs to stay away.
@@ -260,11 +264,11 @@ just eval     # thirteen real tasks on real files, with the models you have; nee
 ## License
 
 [Apache 2.0](LICENSE). The models are downloaded separately, each under its own license: Cohere Transcribe, Qwen3-ASR,
-Phonon, Qwen3-TTS, Qwen3Guard, and Qwen3-Embedding under Apache 2.0, Silero VAD under MIT, and Smart Turn under BSD
-2-Clause. The lifelike voices run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
-[omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under
-[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use. Searches go through
-[SearXNG](https://github.com/searxng/searxng), which runs in a container of its own, under AGPL 3.0, with nothing changed
-but its settings. Pictures come from Qwen-Image and Qwen-Image-Edit, with the Lightning weights of lightx2v and with
-Qwen2.5-VL, all under Apache 2.0, and run on [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp),
-under MIT.
+Phonon, Qwen3-TTS, Qwen3Guard, Qwen3-Embedding, and Qwen3-Reranker under Apache 2.0, Silero VAD under MIT, and Smart
+Turn under BSD 2-Clause. The lifelike voices run on [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) and
+[omnivoice.cpp](https://github.com/ServeurpersoCom/omnivoice.cpp), under MIT. OmniVoice, which is optional, is under [CC
+BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/): it is not for commercial use. Searches go through
+[SearXNG](https://github.com/searxng/searxng), which runs in a container of its own, under AGPL 3.0, with nothing
+changed but its settings. Pictures come from Qwen-Image and Qwen-Image-Edit, with the Lightning weights of lightx2v and
+with Qwen2.5-VL, all under Apache 2.0, and run on
+[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), under MIT.
